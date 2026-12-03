@@ -50,11 +50,14 @@ enum stm32_core_id {
                                                            // (RM0473 Section 33.4.1) WB JTAG
                                                            // (RM0453 Section 38.3.8) WL JTAG
     STM32_CORE_ID_M33_SWD       = ((uint32_t) 0x0be02477), // (RM0438 Section 52.2.10) L5 SW-DP
-                                                           // (RM0456 Section 65.3.3) U5 SW-DP
+                                                           // (RM0487 Section 57.3.3) U3 SW-DP
+                                                           // (RM0456 Section 75.3.3) U5 SW-DP
     STM32_CORE_ID_M33_JTAGD     = ((uint32_t) 0x0be01477), // (RM0438 Section 52.2.10) L5 JTAG-DP
-                                                           // (RM0456 Section 65.3.3) U5 JTAG-DP
+                                                           // (RM0487 Section 57.3.3) U3 JTAG-DP
+                                                           // (RM0456 Section 75.3.3) U5 JTAG-DP
     STM32_CORE_ID_M33_JTAG      = ((uint32_t) 0x0ba04477), // (RM0438 Section 52.2.8) L5 JTAG
-                                                           // (RM0456 Section 56.3.1) U5 JTAG
+                                                           // (RM0487 Section 57.3.1) U3 JTAG
+                                                           // (RM0456 Section 75.3.1) U5 JTAG
 };
 
 /* STM32 flash types */
@@ -70,11 +73,12 @@ enum stm32_flash_type {
     STM32_FLASH_TYPE_H7        =  8,
     STM32_FLASH_TYPE_L0_L1     =  9,
     STM32_FLASH_TYPE_L4        = 10,
-    STM32_FLASH_TYPE_L5_U5     = 11,
+    STM32_FLASH_TYPE_L5        = 11,
     STM32_FLASH_TYPE_WB_WL     = 12,
     STM32_FLASH_TYPE_WB0       = 13,
     STM32_FLASH_TYPE_H5        = 14,
     STM32_FLASH_TYPE_C5        = 15,
+    STM32_FLASH_TYPE_U5        = 16,
 };
 
 /* STM32 chip-ids */
@@ -250,6 +254,11 @@ enum stm32_chipids {
 
 #define STM32H7_RCC_AHB1ENR         ((uint32_t) 0x58024538)
 #define STM32H7_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN
+
+#define STM32U5_RCC_AHB1ENR         ((uint32_t) 0x46020c88) // RM0456, p.145,553
+#define STM32U5_RCC_AHB1_DMAEN      ((uint32_t) 0x00040001) // GPDMAEN | DMA2DEN // RM0456, p.553
+#define STM32U5_RCC_AHB3ENR         ((uint32_t) 0x46020c94) // RM0456, p.145,561
+#define STM32U5_RCC_AHB3_DMAEN      ((uint32_t) 0x00000200) // LPDMA1EN // RM0456, p.561
 
 #define STM32WB_RCC_AHB1ENR         ((uint32_t) 0x58000048)
 #define STM32WB_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN

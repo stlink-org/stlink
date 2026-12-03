@@ -562,8 +562,8 @@ static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
         cr_reg = STM32_FLASH_L4_CR;
         x &= ~STM32_FLASH_L4_CR_OPBITS;
         x |= (1 << STM32_FLASH_L4_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
         x |= (1 << FLASH_CR_PG);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
@@ -594,75 +594,85 @@ static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
 }
 
 static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
-    uint32_t rcc, rcc_dma_mask, value;
-
-    rcc = rcc_dma_mask = value = 0;
+    uint32_t rcc[RCC_DMA_BKP_COUNT_MAX] = {0};
+    uint32_t rcc_dma_mask[RCC_DMA_BKP_COUNT_MAX] = {0};
+    uint8_t  rcc_count = 1; // Chips that use more than one register for enabling DMAs need to set this accordingly.
+    uint32_t value = 0;
 
     switch (sl->flash_type) {
     case STM32_FLASH_TYPE_C0:
-        rcc = STM32C0_RCC_AHBENR;
-        rcc_dma_mask = STM32C0_RCC_DMAEN;
+        rcc[0] = STM32C0_RCC_AHBENR;
+        rcc_dma_mask[0] = STM32C0_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_F0_F1_F3:
     case STM32_FLASH_TYPE_F1_XL:
-        rcc = STM32F1_RCC_AHBENR;
-        rcc_dma_mask = STM32F1_RCC_DMAEN;
+        rcc[0] = STM32F1_RCC_AHBENR;
+        rcc_dma_mask[0] = STM32F1_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_F2_F4:
     case STM32_FLASH_TYPE_F7:
-        rcc = STM32F4_RCC_AHB1ENR;
-        rcc_dma_mask = STM32F4_RCC_DMAEN;
+        rcc[0] = STM32F4_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32F4_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_G0:
-        rcc = STM32G0_RCC_AHBENR;
-        rcc_dma_mask = STM32G0_RCC_DMAEN;
+        rcc[0] = STM32G0_RCC_AHBENR;
+        rcc_dma_mask[0] = STM32G0_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_G4:
     case STM32_FLASH_TYPE_L4:
-        rcc = STM32G4_RCC_AHB1ENR;
-        rcc_dma_mask = STM32G4_RCC_DMAEN;
+        rcc[0] = STM32G4_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32G4_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_L0_L1:
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
-            rcc = STM32L1_RCC_AHBENR;
-            rcc_dma_mask = STM32L1_RCC_DMAEN;
+        if(get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR) {
+            rcc[0] = STM32L1_RCC_AHBENR;
+            rcc_dma_mask[0] = STM32L1_RCC_DMAEN;
         } else {
-            rcc = STM32L0_RCC_AHBENR;
-            rcc_dma_mask = STM32L0_RCC_DMAEN;
+            rcc[0] = STM32L0_RCC_AHBENR;
+            rcc_dma_mask[0] = STM32L0_RCC_DMAEN;
         }
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        rcc = STM32L5_RCC_AHB1ENR;
-        rcc_dma_mask = STM32L5_RCC_DMAEN;
+    case STM32_FLASH_TYPE_L5:
+        rcc[0] = STM32L5_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32L5_RCC_DMAEN;
+        break;
+    case STM32_FLASH_TYPE_U5:
+        rcc_count = 2;
+        rcc[0] = STM32U5_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32U5_RCC_AHB1_DMAEN;
+        rcc[1] = STM32U5_RCC_AHB3ENR;
+        rcc_dma_mask[1] = STM32U5_RCC_AHB3_DMAEN;
         break;
     case STM32_FLASH_TYPE_H7:
-        rcc = STM32H7_RCC_AHB1ENR;
-        rcc_dma_mask = STM32H7_RCC_DMAEN;
+        rcc[0] = STM32H7_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32H7_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_WB_WL:
-        rcc = STM32WB_RCC_AHB1ENR;
-        rcc_dma_mask = STM32WB_RCC_DMAEN;
+        rcc[0] = STM32WB_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32WB_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_WB0:
-        rcc = STM32WB0_RCC_AHBENR;
-        rcc_dma_mask = STM32WB0_RCC_AHB_DMAEN;
+        rcc[0] = STM32WB0_RCC_AHBENR;
+        rcc_dma_mask[0] = STM32WB0_RCC_AHB_DMAEN;
         break;
     case STM32_FLASH_TYPE_C5:
-        rcc = STM32C5_RCC_AHB1ENR;
-        rcc_dma_mask = STM32C5_RCC_DMAEN;
+        rcc[0] = STM32C5_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32C5_RCC_DMAEN;
         break;
     default:
         return;
     }
 
-    if(!stlink_read_debug32(sl, rcc, &value)) {
-        if(bckpRstr) {
-            value = (value & (~rcc_dma_mask)) | fl->rcc_dma_bkp;
-        } else {
-            fl->rcc_dma_bkp = value & rcc_dma_mask;
-            value &= ~rcc_dma_mask;
+    for (uint8_t i = 0; i < rcc_count && i < RCC_DMA_BKP_COUNT_MAX; i++) {
+        if(!stlink_read_debug32(sl, rcc[i], &value)) {
+            if(bckpRstr) {
+                value = (value & (~rcc_dma_mask[i])) | fl->rcc_dma_bkp[i];
+            } else {
+                fl->rcc_dma_bkp[i] = value & rcc_dma_mask[i];
+                value &= ~rcc_dma_mask[i];
+            }
+            stlink_write_debug32(sl, rcc[i], value);
         }
-        stlink_write_debug32(sl, rcc, value);
     }
 }
 
@@ -734,7 +744,8 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL ||
                sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
-               sl->flash_type == STM32_FLASH_TYPE_L5_U5 ||
+               sl->flash_type == STM32_FLASH_TYPE_L5 ||
+               sl->flash_type == STM32_FLASH_TYPE_U5 ||
                sl->flash_type == STM32_FLASH_TYPE_C5 ||
                sl->flash_type == STM32_FLASH_TYPE_C0) {
         ILOG("Starting Flash write for WB/WL/G0/G4/L5/U5/C0/C5\n");
@@ -884,11 +895,12 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL ||
                sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
-               sl->flash_type == STM32_FLASH_TYPE_L5_U5 ||
+               sl->flash_type == STM32_FLASH_TYPE_L5 ||
+               sl->flash_type == STM32_FLASH_TYPE_U5 ||
                sl->flash_type == STM32_FLASH_TYPE_C0) {
 
         // L5/U5 program in 16-byte units.
-        if(sl->flash_type == STM32_FLASH_TYPE_L5_U5 && (len % 16)) {
+        if((sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) && (len % 16)) {
             WLOG("Aligning data size to 16 bytes\n");
             len += 16 - len % 16;
         }
@@ -1075,7 +1087,8 @@ int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
         (sl->flash_type == STM32_FLASH_TYPE_G4) ||
         (sl->flash_type == STM32_FLASH_TYPE_H7) ||
         (sl->flash_type == STM32_FLASH_TYPE_L4) ||
-        (sl->flash_type == STM32_FLASH_TYPE_L5_U5) ||
+        (sl->flash_type == STM32_FLASH_TYPE_L5) ||
+        (sl->flash_type == STM32_FLASH_TYPE_U5) ||
         (sl->flash_type == STM32_FLASH_TYPE_H5) ||
         (sl->flash_type == STM32_FLASH_TYPE_WB_WL) ||
         (sl->flash_type == STM32_FLASH_TYPE_C5)) {

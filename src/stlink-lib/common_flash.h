@@ -63,7 +63,7 @@ uint32_t get_stm32l0_flash_base(stlink_t *sl);
  * @param sl device handle
  * @return   the register address
  */
-uint32_t get_stm32l5_flash_cr(stlink_t *sl);
+uint32_t get_stm32l5_u5_flash_cr(stlink_t *sl);
 
 /**
  * Address of the flash status register (NSSR or SECSR) of an STM32L5/U5.
@@ -71,7 +71,7 @@ uint32_t get_stm32l5_flash_cr(stlink_t *sl);
  * @param sl device handle
  * @return   the register address
  */
-uint32_t get_stm32l5_flash_sr(stlink_t *sl);
+uint32_t get_stm32l5_u5_flash_sr(stlink_t *sl);
 
 /** @} */
 /** @endcond */

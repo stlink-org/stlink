@@ -88,7 +88,7 @@ uint32_t get_stm32l0_flash_base(stlink_t *sl) {
     case STM32_CHIPID_L1_MD_PLUS:
     case STM32_CHIPID_L1_MD_PLUS_HD:
     case STM32_CHIPID_L152_RE:
-        return (STM32_FLASH_Lx_REGS_ADDR);
+        return (STM32_FLASH_L1_REGS_ADDR);
 
     default:
         WLOG("Flash base use default L0 address\n");
@@ -101,24 +101,24 @@ uint32_t get_stm32l0_flash_base(stlink_t *sl) {
  * With TrustZone enabled, secure pages are erased and programmed through the secure
  * registers (SECCR, SECSR, SECKEYR), see stlink_flash_secure_enable().
  */
-uint32_t get_stm32l5_flash_cr(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_SECCR : STM32_FLASH_L5_NSCR);
+uint32_t get_stm32l5_u5_flash_cr(stlink_t *sl) {
+    return (sl->flash_secure ? STM32_FLASH_L5_U5_SECCR : STM32_FLASH_L5_U5_NSCR);
 }
 
-uint32_t get_stm32l5_flash_sr(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_SECSR : STM32_FLASH_L5_NSSR);
+uint32_t get_stm32l5_u5_flash_sr(stlink_t *sl) {
+    return (sl->flash_secure ? STM32_FLASH_L5_U5_SECSR : STM32_FLASH_L5_U5_NSSR);
 }
 
-static uint32_t get_stm32l5_flash_sr_error_mask(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_SECSR_ERROR_MASK : STM32_FLASH_L5_NSSR_ERROR_MASK);
+static uint32_t get_stm32l5_u5_flash_sr_error_mask(stlink_t *sl) {
+    return (sl->flash_secure ? STM32_FLASH_L5_U5_SECSR_ERROR_MASK : STM32_FLASH_L5_U5_NSSR_ERROR_MASK);
 }
 
-static uint32_t get_stm32l5_flash_keyr(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_SECKEYR : STM32_FLASH_L5_NSKEYR);
+static uint32_t get_stm32l5_u5_flash_keyr(stlink_t *sl) {
+    return (sl->flash_secure ? STM32_FLASH_L5_U5_SECKEYR : STM32_FLASH_L5_U5_NSKEYR);
 }
 
 bool stlink_is_secure_flash_addr(stlink_t *sl, stm32_addr_t addr) {
-    return (sl->flash_type == STM32_FLASH_TYPE_L5_U5 &&
+    return ((sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) &&
             addr >= STM32_FLASH_SECURE_BASE && addr < STM32_FLASH_SECURE_BASE + sl->flash_size);
 }
 
@@ -134,7 +134,7 @@ bool stlink_is_secure_flash_addr(stlink_t *sl, stm32_addr_t addr) {
 int32_t stlink_flash_secure_enable(stlink_t *sl) {
     uint32_t optr;
 
-    if(sl->flash_type != STM32_FLASH_TYPE_L5_U5) {
+    if(sl->flash_type != STM32_FLASH_TYPE_L5 && sl->flash_type != STM32_FLASH_TYPE_U5) {
         ELOG("The secure flash alias is only supported for STM32L5/U5 devices\n");
         return (-1);
     }
@@ -145,20 +145,20 @@ int32_t stlink_flash_secure_enable(stlink_t *sl) {
         return (-1);
     }
 
-    if(stlink_read_debug32(sl, STM32_FLASH_L5_OPTR, &optr)) {
+    if(stlink_read_debug32(sl, STM32_FLASH_L5_U5_OPTR, &optr)) {
         ELOG("Failed to read FLASH_OPTR\n");
         return (-1);
     }
 
-    if(!(optr & (1u << STM32_FLASH_L5_OPTR_TZEN))) {
+    if(!(optr & (1u << STM32_FLASH_L5_U5_OPTR_TZEN))) {
         ELOG("TrustZone is disabled (FLASH_OPTR.TZEN = 0), the flash has no secure alias. "
              "Use the non-secure address range starting at %#010x instead\n", STM32_FLASH_BASE);
         return (-1);
     }
 
-    if((optr & STM32_FLASH_L5_OPTR_RDP_MASK) != STM32_FLASH_L5_OPTR_RDP_LEVEL_0) {
+    if((optr & STM32_FLASH_L5_U5_OPTR_RDP_MASK) != STM32_FLASH_L5_U5_OPTR_RDP_LEVEL_0) {
         ELOG("Secure flash access requires RDP level 0 (FLASH_OPTR.RDP = %#04x)\n",
-             optr & STM32_FLASH_L5_OPTR_RDP_MASK);
+             optr & STM32_FLASH_L5_U5_OPTR_RDP_MASK);
         return (-1);
     }
 
@@ -186,8 +186,8 @@ uint32_t read_flash_cr(stlink_t *sl, uint32_t bank) {
         reg = (bank == BANK_1) ? STM32_FLASH_H7_CR1 : STM32_FLASH_H7_CR2;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         reg = STM32_FLASH_L4_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        reg = get_stm32l5_flash_cr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        reg = get_stm32l5_u5_flash_cr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         reg = STM32_FLASH_H5_NSCR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
@@ -243,9 +243,9 @@ void lock_flash(stlink_t *sl) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         cr_reg = STM32_FLASH_L4_CR;
         cr_lock_shift = STM32_FLASH_L4_CR_LOCK;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
-        cr_lock_shift = STM32_FLASH_L5_NSCR_NSLOCK;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
+        cr_lock_shift = STM32_FLASH_L5_U5_NSCR_NSLOCK;
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
         cr_lock_shift = STM32_FLASH_H5_NSCR_LOCK;
@@ -301,8 +301,8 @@ static inline int32_t write_flash_sr(stlink_t *sl, uint32_t bank, uint32_t val) 
         sr_reg = get_stm32l0_flash_base(sl) + FLASH_SR_OFF;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         sr_reg = STM32_FLASH_L4_SR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        sr_reg = get_stm32l5_flash_sr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        sr_reg = get_stm32l5_u5_flash_sr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         // FLASH_NSSR is read-only, flags are cleared through FLASH_NSCCR
         sr_reg = STM32_FLASH_H5_NSCCR;
@@ -351,7 +351,7 @@ void clear_flash_error(stlink_t *sl) {
         }
         break;
     case STM32_FLASH_TYPE_L0_L1:
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
+        if(get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR) {
             write_flash_sr(sl, BANK_1, STM32_FLASH_L1_SR_ERROR_MASK);
         } else {
             write_flash_sr(sl, BANK_1, STM32_FLASH_L0_SR_ERROR_MASK);
@@ -360,8 +360,9 @@ void clear_flash_error(stlink_t *sl) {
     case STM32_FLASH_TYPE_L4:
         write_flash_sr(sl, BANK_1, STM32_FLASH_L4_SR_ERROR_MASK);
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        write_flash_sr(sl, BANK_1, get_stm32l5_flash_sr_error_mask(sl));
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U5:
+        write_flash_sr(sl, BANK_1, get_stm32l5_u5_flash_sr_error_mask(sl));
         break;
     case STM32_FLASH_TYPE_H5:
         // H5 has a dedicated clear-control register; writing 1 clears the flag.
@@ -402,8 +403,8 @@ uint32_t read_flash_sr(stlink_t *sl, uint32_t bank) {
         sr_reg = get_stm32l0_flash_base(sl) + FLASH_SR_OFF;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         sr_reg = STM32_FLASH_L4_SR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        sr_reg = get_stm32l5_flash_sr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        sr_reg = get_stm32l5_u5_flash_sr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         sr_reg = STM32_FLASH_H5_NSSR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
@@ -449,8 +450,8 @@ uint32_t is_flash_busy(stlink_t *sl) {
         sr_busy_shift = STM32_FLASH_H7_SR_QW;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         sr_busy_shift = STM32_FLASH_L4_SR_BSY;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        sr_busy_shift = STM32_FLASH_L5_NSSR_BSY;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        sr_busy_shift = STM32_FLASH_L5_U5_NSSR_BSY;
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         sr_busy_shift = STM32_FLASH_H5_NSSR_BSY;
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
@@ -544,7 +545,7 @@ int32_t check_flash_error(stlink_t *sl) {
         break;
     case STM32_FLASH_TYPE_L0_L1:
         res = read_flash_sr(sl, BANK_1);
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
+        if(get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR) {
             res &= STM32_FLASH_L1_SR_ERROR_MASK;
         } else {
             res &= STM32_FLASH_L0_SR_ERROR_MASK;
@@ -559,11 +560,12 @@ int32_t check_flash_error(stlink_t *sl) {
         PROGERR = (1 << STM32_FLASH_L4_SR_PROGERR);
         PGAERR = (1 << STM32_FLASH_L4_SR_PGAERR);
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        res = read_flash_sr(sl, BANK_1) & get_stm32l5_flash_sr_error_mask(sl);
-        WRPERR = (1 << STM32_FLASH_L5_NSSR_NSWRPERR);
-        PROGERR = (1 << STM32_FLASH_L5_NSSR_NSPROGERR);
-        PGAERR = (1 << STM32_FLASH_L5_NSSR_NSPGAERR);
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U5:
+        res = read_flash_sr(sl, BANK_1) & get_stm32l5_u5_flash_sr_error_mask(sl);
+        WRPERR = (1 << STM32_FLASH_L5_U5_NSSR_NSWRPERR);
+        PROGERR = (1 << STM32_FLASH_L5_U5_NSSR_NSPROGERR);
+        PGAERR = (1 << STM32_FLASH_L5_U5_NSSR_NSPGAERR);
         break;
     case STM32_FLASH_TYPE_H5:
         res = read_flash_sr(sl, BANK_1) & STM32_FLASH_H5_NSSR_ERROR_MASK;
@@ -648,9 +650,9 @@ static inline uint32_t is_flash_locked(stlink_t *sl) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         cr_reg = STM32_FLASH_L4_CR;
         cr_lock_shift = STM32_FLASH_L4_CR_LOCK;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
-        cr_lock_shift = STM32_FLASH_L5_NSCR_NSLOCK;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
+        cr_lock_shift = STM32_FLASH_L5_U5_NSCR_NSLOCK;
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
         cr_lock_shift = STM32_FLASH_H5_NSCR_LOCK;
@@ -705,7 +707,7 @@ static void unlock_flash(stlink_t *sl) {
         flash_key2 = STM32_FLASH_L0_PEKEY2;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         key_reg = STM32_FLASH_L4_KEYR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5) {
         // Set voltage scaling to range 0 to perform flash operations (RM0438 p. 183)
         uint32_t mask = (0b11 << STM32L5_PWR_CR1_VOS);
         uint32_t val;
@@ -713,7 +715,9 @@ static void unlock_flash(stlink_t *sl) {
             val &= ~mask;
             stlink_write_debug32(sl, STM32L5_PWR_CR1, val);
         }
-        key_reg = get_stm32l5_flash_keyr(sl);
+        key_reg = get_stm32l5_u5_flash_keyr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_U5) {
+        key_reg = get_stm32l5_u5_flash_keyr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         key_reg = STM32_FLASH_H5_NSKEYR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
@@ -792,9 +796,10 @@ int32_t lock_flash_option(stlink_t *sl) {
         optcr_reg = STM32_FLASH_L4_CR;
         optlock_shift = STM32_FLASH_L4_CR_OPTLOCK;
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        optcr_reg = STM32_FLASH_L5_NSCR;
-        optlock_shift = STM32_FLASH_L5_NSCR_OPTLOCK;
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U5:
+        optcr_reg = STM32_FLASH_L5_U5_NSCR;
+        optlock_shift = STM32_FLASH_L5_U5_NSCR_OPTLOCK;
         break;
     case STM32_FLASH_TYPE_WB_WL:
         optcr_reg = STM32_FLASH_WB_CR;
@@ -871,9 +876,10 @@ static bool is_flash_option_locked(stlink_t *sl) {
         optcr_reg = STM32_FLASH_L4_CR;
         optlock_shift = STM32_FLASH_L4_CR_OPTLOCK;
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        optcr_reg = STM32_FLASH_L5_NSCR;
-        optlock_shift = STM32_FLASH_L5_NSCR_OPTLOCK;
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U5:
+        optcr_reg = STM32_FLASH_L5_U5_NSCR;
+        optlock_shift = STM32_FLASH_L5_U5_NSCR_OPTLOCK;
         break;
     case STM32_FLASH_TYPE_WB_WL:
         optcr_reg = STM32_FLASH_WB_CR;
@@ -929,8 +935,9 @@ static int32_t unlock_flash_option(stlink_t *sl) {
     case STM32_FLASH_TYPE_L4:
         optkey_reg = STM32_FLASH_L4_OPTKEYR;
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        optkey_reg = STM32_FLASH_L5_OPTKEYR;
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U5:
+        optkey_reg = STM32_FLASH_L5_U5_OPTKEYR;
         break;
     case STM32_FLASH_TYPE_WB_WL:
         optkey_reg = STM32_FLASH_WB_OPT_KEYR;
@@ -1007,8 +1014,8 @@ void clear_flash_cr_pg(stlink_t *sl, uint32_t bank) {
         bit = STM32_FLASH_H7_CR_PG;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         cr_reg = STM32_FLASH_L4_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
         bit = STM32_FLASH_H5_NSCR_PG;
@@ -1081,8 +1088,8 @@ static void set_flash_cr_per(stlink_t *sl, uint32_t bank) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4) {
         cr_reg = STM32_FLASH_Gx_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
         cr_reg = STM32_FLASH_WB_CR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
@@ -1106,8 +1113,8 @@ static void clear_flash_cr_per(stlink_t *sl, uint32_t bank) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4) {
         cr_reg = STM32_FLASH_Gx_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
         cr_reg = STM32_FLASH_WB_CR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
@@ -1159,9 +1166,9 @@ static void set_flash_cr_strt(stlink_t *sl, uint32_t bank) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         cr_reg = STM32_FLASH_L4_CR;
         cr_strt = (1 << STM32_FLASH_L4_CR_STRT);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
-        cr_strt = (1 << STM32_FLASH_L5_NSCR_NSSTRT);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
+        cr_strt = (1 << STM32_FLASH_L5_U5_NSCR_NSSTRT);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
         cr_strt = (1 << STM32_FLASH_H5_NSCR_STRT);
@@ -1212,10 +1219,10 @@ static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
         cr_reg = STM32_FLASH_L4_CR;
         cr_mer = (1 << STM32_FLASH_L4_CR_MER1) | (1 << STM32_FLASH_L4_CR_MER2);
         cr_pg = (1 << STM32_FLASH_L4_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        cr_reg = get_stm32l5_flash_cr(sl);
-        cr_mer = (1 << STM32_FLASH_L5_NSCR_NSMER1) | (1 << STM32_FLASH_L5_NSCR_NSMER2);
-        cr_pg = (1 << STM32_FLASH_L5_NSCR_NSPG);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u5_flash_cr(sl);
+        cr_mer = (1 << STM32_FLASH_L5_U5_NSCR_NSMER1) | (1 << STM32_FLASH_L5_U5_NSCR_NSMER2);
+        cr_pg = (1 << STM32_FLASH_L5_U5_NSCR_NSPG);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
         cr_mer = (1 << STM32_FLASH_H5_NSCR_MER);
@@ -1384,7 +1391,8 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
     } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
-               sl->flash_type == STM32_FLASH_TYPE_L5_U5 ||
+               sl->flash_type == STM32_FLASH_TYPE_L5 ||
+               sl->flash_type == STM32_FLASH_TYPE_U5 ||
                sl->flash_type == STM32_FLASH_TYPE_WB_WL ||
                sl->flash_type == STM32_FLASH_TYPE_C0 ||
                sl->flash_type == STM32_FLASH_TYPE_C5) {
@@ -1454,28 +1462,28 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
 
             // STM32L5
             // STM32U5
-        } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
+        } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
             // STM32L5x2xx has two banks with 2k pages or single with 4k pages
             // STM32U535, STM32U545, STM32U575 or STM32U585 have 2 banks with 8k pages
             // (secure pages are erased through the secure alias and FLASH_SECCR, same bit layout)
             uint32_t flash_page;
             uint32_t offset = flashaddr - sl->flash_base;
-            stlink_read_debug32(sl, get_stm32l5_flash_cr(sl), &val);
+            stlink_read_debug32(sl, get_stm32l5_u5_flash_cr(sl), &val);
             if((sl->flash_pgsz == 0x800 || sl->flash_pgsz == 0x2000) && offset >= sl->flash_size/2) {
                 flash_page = (offset - sl->flash_size/2) / sl->flash_pgsz;
                 // set bank 2 for erasure
-                val |= (1 << STM32_FLASH_L5_NSCR_NSBKER);
+                val |= (1 << STM32_FLASH_L5_U5_NSCR_NSBKER);
             } else {
                 flash_page = (offset / sl->flash_pgsz);
                 // set bank 1 for erasure
-                val &= ~(1 << STM32_FLASH_L5_NSCR_NSBKER);
+                val &= ~(1 << STM32_FLASH_L5_U5_NSCR_NSBKER);
             }
             // sec 7.9.9 for U5, 6.9.9 for L5 (for L7 we have 7 bits instead of 8 bits for U5 but
             // the bit position for 8th bit reserved.
             // Maybe the best solution is to handle each one separately.
             val &= ~(0xFF << 3);
             val |= ((flash_page & 0xFF) << 3) | (1 << FLASH_CR_PER);
-            stlink_write_debug32(sl, get_stm32l5_flash_cr(sl), val);
+            stlink_write_debug32(sl, get_stm32l5_u5_flash_cr(sl), val);
 
             // STM32WB
             // STM32WL

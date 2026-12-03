@@ -100,7 +100,7 @@ static void stop_wdg_in_debug(stlink_t *sl) {
         break;
     case STM32_FLASH_TYPE_L0_L1:
     case STM32_FLASH_TYPE_G0:
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
+        if(get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR) {
             dbgmcu_cr = STM32L1_DBGMCU_APB1_FZ;
             set = (1 << STM32L1_DBGMCU_APB1_FZ_IWDG_STOP) |
                   (1 << STM32L1_DBGMCU_APB1_FZ_WWDG_STOP);
@@ -1390,7 +1390,7 @@ int32_t stlink_load_device_params(stlink_t *sl) {
 
     if(sl->chip_id == STM32_CHIPID_L5x2xx) {
         uint32_t flash_optr;
-        stlink_read_debug32(sl, STM32_FLASH_L5_OPTR, &flash_optr);
+        stlink_read_debug32(sl, STM32_FLASH_L5_U5_OPTR, &flash_optr);
 
         if(sl->flash_size == 512*1024 && (flash_optr & (1 << 22)) != 0) {
             sl->flash_pgsz = 0x800;
