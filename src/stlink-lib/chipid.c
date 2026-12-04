@@ -138,6 +138,8 @@ void process_chipfile(char *fname) {
                 ts->flash_type = STM32_FLASH_TYPE_L4;
             } else if(strcmp(value, "L5") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_L5;
+            } else if(strcmp(value, "U3") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_U3;
             } else if(strcmp(value, "U5") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_U5;
             } else if(strcmp(value, "WB_WL") == 0) {

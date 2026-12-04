@@ -575,9 +575,10 @@ bool stlink_is_core_halted(stlink_t *sl);
  *
  * Also freezes the watchdogs while the core is halted (DBGMCU), so the target
  * is not reset by them during a debug session: the independent and the window
- * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, WB and WL, the
- * independent watchdog on STM32H7. On STM32WB0, which has no such freeze bit,
- * the watchdog is disabled instead. Other families are left unchanged.
+ * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, L5, U3, U5, WB
+ * and WL, the independent watchdog on STM32H7. On STM32WB0, which has no such
+ * freeze bit, the watchdog is disabled instead. Other families are left
+ * unchanged.
  *
  * @param sl device handle
  * @return   0 on success, -1 on error

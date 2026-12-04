@@ -24,7 +24,7 @@ Example to read and write option bytes:
 ./st-flash --debug write option_bytes_dump.bin 0x1FFF7800
 ```
 
-### st-flash: Secure flash on STM32L5/U5 with TrustZone enabled
+### st-flash: Secure flash on STM32L5/U3/U5 with TrustZone enabled
 
 When TrustZone is enabled (`FLASH_OPTR.TZEN = 1`), the secure part of the flash is accessed through the secure alias starting at `0x0C000000`. `st-flash` detects addresses within this range and then erases, writes and reads the flash through the secure flash registers using secure transfers:
 

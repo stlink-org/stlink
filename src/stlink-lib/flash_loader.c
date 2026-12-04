@@ -19,6 +19,8 @@
 #include "logging.h"
 #include "progress.h"
 #include "read_write.h"
+#include "stlink.h"
+#include "stm32.h"
 
 
 #define FLASH_REGS_BANK2_OFS      0x40
@@ -544,6 +546,68 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     return (ret);
 }
 
+/*
+ * STM32U3/U5: Burst write programming
+ *
+ * Allows programming 32 words at a time instead of double/quad words.
+ */
+static int32_t stm32u3_u5_write_32_words(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
+    int32_t ret;
+    uint32_t reg_val_cr;
+    uint32_t reg_addr_cr = get_stm32l5_u3_u5_flash_cr(sl);
+
+    if (addr & 0x7F) {
+        return -1;
+    }
+
+    if (is_flash_waiting_for_data_write(sl)) {
+        return -1;
+    }
+
+    /* Enable burst write programming mode. */
+    ret = stlink_read_debug32(sl, reg_addr_cr, &reg_val_cr);
+    if (ret) {
+        return ret;
+    }
+    reg_val_cr |= 1 << STM32_FLASH_U3_U5_NSCR_BWR;
+    ret = stlink_write_debug32(sl, reg_addr_cr, reg_val_cr);
+    if (ret) {
+        return ret;
+    }
+
+    const uint8_t data_chunk_words = 32;
+    const uint8_t data_chunk_size = data_chunk_words * sizeof(uint32_t);
+    uint32_t data[data_chunk_words];
+    for (uint32_t off = 0; off < len; off += data_chunk_size) {
+        if ((off % sl->flash_pgsz) >= (sl->flash_pgsz - data_chunk_size)) {
+            stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1),
+                                  (len / sl->flash_pgsz), false);
+        }
+
+        memset(&data, 0xFF, data_chunk_size);
+        memcpy(&data, base + off, (len - off) < data_chunk_size ? (len - off) : data_chunk_size);
+        for (uint8_t i = 0; i < data_chunk_words; i++) {
+            stlink_write_debug32(sl, addr + off + i * sizeof(uint32_t), data[i]);
+        }
+
+        if (is_flash_waiting_for_data_write(sl)) {
+            /* WDW bit must have been cleared at this point. */
+            return -1;
+        }
+
+        wait_flash_busy(sl);
+    }
+
+    /* Disable burst write programming mode. */
+    reg_val_cr &= ~(1 << STM32_FLASH_U3_U5_NSCR_BWR);
+    ret = stlink_write_debug32(sl, reg_addr_cr, reg_val_cr);
+    if (ret) {
+        return ret;
+    }
+
+    return 0;
+}
+
 static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
     uint32_t cr_reg, x;
 
@@ -562,8 +626,9 @@ static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
         cr_reg = STM32_FLASH_L4_CR;
         x &= ~STM32_FLASH_L4_CR_OPBITS;
         x |= (1 << STM32_FLASH_L4_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u5_flash_cr(sl);
+    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
+            sl->flash_type == STM32_FLASH_TYPE_U5) {
+        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
         x |= (1 << FLASH_CR_PG);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
         cr_reg = STM32_FLASH_H5_NSCR;
@@ -635,6 +700,10 @@ static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
     case STM32_FLASH_TYPE_L5:
         rcc[0] = STM32L5_RCC_AHB1ENR;
         rcc_dma_mask[0] = STM32L5_RCC_DMAEN;
+        break;
+    case STM32_FLASH_TYPE_U3:
+        rcc[0] = STM32U3_RCC_AHB1ENR1;
+        rcc_dma_mask[0] = STM32U3_RCC_AHB1_DMAEN;
         break;
     case STM32_FLASH_TYPE_U5:
         rcc_count = 2;
@@ -745,10 +814,17 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
                sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
                sl->flash_type == STM32_FLASH_TYPE_L5 ||
+               sl->flash_type == STM32_FLASH_TYPE_U3 ||
                sl->flash_type == STM32_FLASH_TYPE_U5 ||
                sl->flash_type == STM32_FLASH_TYPE_C5 ||
                sl->flash_type == STM32_FLASH_TYPE_C0) {
-        ILOG("Starting Flash write for WB/WL/G0/G4/L5/U5/C0/C5\n");
+        ILOG("Starting Flash write for WB/WL/G0/G4/L5/U3/U5/C0/C5\n");
+
+        if ((sl->flash_type == STM32_FLASH_TYPE_U3 || sl->flash_type == STM32_FLASH_TYPE_U5) &&
+                is_flash_waiting_for_data_write(sl)) {
+            ELOG("WDW bit not clear\n");
+            return -1;
+        }
 
         unlock_flash_if(sl);         // unlock flash if necessary
         set_flash_cr_pg(sl, BANK_1); // set PG 'allow programming' bit
@@ -896,40 +972,55 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
                sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
                sl->flash_type == STM32_FLASH_TYPE_L5 ||
+               sl->flash_type == STM32_FLASH_TYPE_U3 ||
                sl->flash_type == STM32_FLASH_TYPE_U5 ||
                sl->flash_type == STM32_FLASH_TYPE_C0) {
 
-        // L5/U5 program in 16-byte units.
-        if((sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U5) && (len % 16)) {
-            WLOG("Aligning data size to 16 bytes\n");
-            len += 16 - len % 16;
-        }
         DLOG("Starting %3u page write\n", len / sl->flash_pgsz);
-        for(off = 0; off < len; off += sizeof(uint32_t)) {
-            uint32_t data;
-
-            if((off % sl->flash_pgsz) > (sl->flash_pgsz - 5)) {
-                stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1), (len / sl->flash_pgsz), false);
-            }
-
-            // write_uint32((unsigned char *)&data, *(uint32_t *)(base + off));
-            data = 0;
-            memcpy(&data, base + off, (len - off) < 4 ? (len - off) : 4);
-            stlink_write_debug32(sl, addr + off, data);
-
-            // STM32G0: programming starts only once both words of a double-word are
-            // written; CFGBSY stays set in between, so only wait after the 2nd word.
-            if(sl->flash_type != STM32_FLASH_TYPE_G0 || ((addr + off) & 0x04)) {
-                wait_flash_busy(sl); // wait for 'busy' bit in FLASH_SR to clear
-            }
+        uint8_t data_chunk_words;
+        switch (sl->flash_type) {
+        case STM32_FLASH_TYPE_U5:
+            data_chunk_words = 4;
+            break;
+        default:
+            data_chunk_words = 2;
+            break;
         }
-        stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, false);
+        const uint8_t data_chunk_size = data_chunk_words * sizeof(uint32_t);
+        uint32_t data[data_chunk_words];
+        for (off = 0; off < len; off += data_chunk_size) {
+            /* Write as many on 32-word boundaries aligned 32-word blocks as possible with burst write. */
+            if ((sl->flash_type == STM32_FLASH_TYPE_U3 || sl->flash_type == STM32_FLASH_TYPE_U5) &&
+                !((addr + off) & 0x7F) && len - off >= 32 * sizeof(uint32_t)) {
+                const uint32_t burst_write_len = (len - off) - ((len - off) % (32 * sizeof(uint32_t)));
+                int32_t ret = stm32u3_u5_write_32_words(sl, addr + off, base + off, burst_write_len);
+                if (ret) {
+                    return ret;
+                }
+                off += burst_write_len - data_chunk_size;
+                continue;
+            }
 
-        // flash writes happen as 2 words at a time: complete a pending double-word
-        if((addr + off) & 0x04) {
-            stlink_write_debug32(sl, addr + off, 0); // write a single word of zeros
+            if ((off % sl->flash_pgsz) >= (sl->flash_pgsz - data_chunk_size)) {
+                stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1),
+                                      (len / sl->flash_pgsz), false);
+            }
+
+            memset(&data, 0xFF, data_chunk_size);
+            memcpy(&data, base + off, (len - off) < data_chunk_size ? (len - off) : data_chunk_size);
+            for (uint8_t i = 0; i < data_chunk_words; i++) {
+                stlink_write_debug32(sl, addr + off + i * sizeof(uint32_t), data[i]);
+            }
+
+            if (sl->flash_type == STM32_FLASH_TYPE_U3 || sl->flash_type == STM32_FLASH_TYPE_U5) {
+                if (is_flash_waiting_for_data_write(sl)) {
+                    /* WDW bit must have been cleared at this point. */
+                    return -1;
+                }
+            }
             wait_flash_busy(sl); // wait for 'busy' bit in FLASH_SR to clear
         }
+        stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, false);
     } else if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
         uint32_t val;
         uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
@@ -1088,6 +1179,7 @@ int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
         (sl->flash_type == STM32_FLASH_TYPE_H7) ||
         (sl->flash_type == STM32_FLASH_TYPE_L4) ||
         (sl->flash_type == STM32_FLASH_TYPE_L5) ||
+        (sl->flash_type == STM32_FLASH_TYPE_U3) ||
         (sl->flash_type == STM32_FLASH_TYPE_U5) ||
         (sl->flash_type == STM32_FLASH_TYPE_H5) ||
         (sl->flash_type == STM32_FLASH_TYPE_WB_WL) ||

@@ -14,6 +14,7 @@
 
 
 #include "trace.h"
+#include "stm32.h"
 
 
 // We use a global flag to allow communicating to the main thread from the
@@ -211,25 +212,35 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
     stlink_write_debug32(stlink, STM32_REG_DWT_FUNCTION3, 0);
     stlink_write_debug32(stlink, STM32_REG_DWT_CTRL, 0);
 
-    uint32_t dbg_cr_reg = STM32_REG_DBGMCU_CR;
-    uint32_t dbg_cr_val = STM32_REG_DBGMCU_CR_TRACE_IOEN;
+    uint32_t dbg_cr_reg;
+    uint32_t dbg_cr_val = STM32_REG_DBGMCU_CR_DBG_STOP | STM32_REG_DBGMCU_CR_DBG_STANDBY |
+                          STM32_REG_DBGMCU_CR_TRACE_MODE_ASYNC;
 
-    if (stlink->chip_id == STM32_CHIPID_H5xx ||
-        stlink->chip_id == STM32_CHIPID_H52_H53xx) {
+    switch (stlink->chip_id) {
+    case STM32_CHIPID_H5xx:
+    case STM32_CHIPID_H52_H53xx:
         dbg_cr_reg = STM32_REG_DBGMCU_CR_H5;
-        dbg_cr_val = STM32_REG_DBGMCU_CR_TRACE_IOEN_H5 | STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5;
-    } else if (stlink->chip_id == STM32_CHIPID_U535_U545 ||
-               stlink->chip_id == STM32_CHIPID_U575_U585 ||
-               stlink->chip_id == STM32_CHIPID_U5Fx_U5Gx ||
-               stlink->chip_id == STM32_CHIPID_L5x2xx) {
-        dbg_cr_reg = STM32_REG_DBGMCU_CR_L5_U5;
-        dbg_cr_val = STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U5 | STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U5;
+        dbg_cr_val |= STM32_REG_DBGMCU_CR_TRACE_IOEN_H5 | STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5;
+        break;
+    case STM32_CHIPID_L5x2xx:
+    case STM32_CHIPID_U356_U366:
+    case STM32_CHIPID_U375_U385:
+    case STM32_CHIPID_U3B5_U3C5:
+    case STM32_CHIPID_U535_U545:
+    case STM32_CHIPID_U575_U585:
+    case STM32_CHIPID_U59x_U5Ax:
+    case STM32_CHIPID_U5Fx_U5Gx:
+        dbg_cr_reg = STM32_REG_DBGMCU_CR_L5_U3_U5;
+        dbg_cr_val |=
+            STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5 | STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5;
+        break;
+    default:
+        dbg_cr_reg = STM32_REG_DBGMCU_CR;
+        dbg_cr_val |= STM32_REG_DBGMCU_CR_TRACE_IOEN | STM32_REG_DBGMCU_CR_DBG_SLEEP;
+        break;
     }
 
-    stlink_write_debug32(stlink, dbg_cr_reg,
-        dbg_cr_val | STM32_REG_DBGMCU_CR_DBG_SLEEP | STM32_REG_DBGMCU_CR_DBG_STOP |
-            STM32_REG_DBGMCU_CR_DBG_STANDBY |
-            STM32_REG_DBGMCU_CR_TRACE_MODE_ASYNC);
+    stlink_write_debug32(stlink, dbg_cr_reg, dbg_cr_val);
 
     if(stlink_trace_enable(stlink, trace_frequency)) {
         ELOG("Unable to turn on tracing in stlink\n");

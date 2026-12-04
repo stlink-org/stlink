@@ -63,7 +63,7 @@ uint32_t get_stm32l0_flash_base(stlink_t *sl);
  * @param sl device handle
  * @return   the register address
  */
-uint32_t get_stm32l5_u5_flash_cr(stlink_t *sl);
+uint32_t get_stm32l5_u3_u5_flash_cr(stlink_t *sl);
 
 /**
  * Address of the flash status register (NSSR or SECSR) of an STM32L5/U5.
@@ -71,7 +71,7 @@ uint32_t get_stm32l5_u5_flash_cr(stlink_t *sl);
  * @param sl device handle
  * @return   the register address
  */
-uint32_t get_stm32l5_u5_flash_sr(stlink_t *sl);
+uint32_t get_stm32l5_u3_u5_flash_sr(stlink_t *sl);
 
 /** @} */
 /** @endcond */
@@ -154,6 +154,13 @@ uint32_t is_flash_busy(stlink_t *sl);
  * @param sl device handle
  */
 void wait_flash_busy(stlink_t *sl);
+
+/**
+ * Check whether the flash controller is waiting for more data to write.
+ * @param sl device handle
+ * @return   the busy bit(s), 0 if idle
+ */
+uint32_t is_flash_waiting_for_data_write(stlink_t *sl);
 
 /**
  * Check the flash status register(s) for errors and log them.
