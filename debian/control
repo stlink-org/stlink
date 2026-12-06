@@ -1,6 +1,6 @@
 Source: stlink
 Maintainer: Luca Boccassi <bluca@debian.org>
-Build-Depends: debhelper-compat (= 14), cmake, libusb-1.0-0-dev, libgtk-3-dev, pkgconf, systemd-dev
+Build-Depends: debhelper, debhelper-compat (= 14), pkgconf, systemd-dev, cmake (>= 3.20.0), libusb-1.0-0-dev (>= 1.0.24), libgtk-4-dev (>= 4.6)
 Standards-Version: 4.7.4
 Section: electronics
 Homepage: https://github.com/stlink-org/stlink
