@@ -54,6 +54,18 @@ struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chip_id) {
     return (params);
 }
 
+void stlink_register_chipid(struct stlink_chipid_params *params) {
+    if(params == NULL) { return; }
+ 
+    // linking an entry a second time would close the list to a loop
+    for(struct stlink_chipid_params *entry = devicelist; entry != NULL; entry = entry->next) {
+        if(entry == params) { return; }
+    }
+ 
+    params->next = devicelist;
+    devicelist = params;
+}
+
 void process_chipfile(char *fname) {
     FILE *fp;
     char *p, buf[256];
