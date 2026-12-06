@@ -22,6 +22,13 @@ Use hexadecimal format for the \f[I]ADDR\f[R] and \f[I]SIZE\f[R].
 .TP
 write \f[I]FILE\f[R] \f[I]ADDR\f[R]
 Write firmware \f[I]FILE\f[R] to device starting from \f[I]ADDR\f[R]
+.RS
+.PP
+Before programming, the target is reset through SWD and halted at the
+reset vector, so that the firmware on the target cannot interfere with
+the flash loader.
+This step is skipped with --hot-plug and --connect-under-reset.
+.RE
 .TP
 read \f[I]FILE\f[R] \f[I]ADDR\f[R] \f[I]SIZE\f[R]
 Read firmware from device starting from \f[I]ADDR\f[R] up to
@@ -41,19 +48,43 @@ Print version information
 TODO
 .TP
 --reset
-Trigger a reset both before and after flashing
+Reset the target after the command has finished
+.TP
+--connect-under-reset
+Pull reset low while connecting
+.TP
+--hot-plug
+Connect without reset
 .TP
 --opt
 Enable ignore ending empty bytes optimization
 .TP
+--mass-erase
+Mass erase before writing
+.TP
 --serial \f[I]iSerial\f[R]
-TODO
+Serial number of ST-LINK device to use
+.TP
+--freq \f[I]FREQ\f[R]
+Frequency of JTAG/SWD in kHz, or in MHz with the suffix M.
+Default: 1800 kHz (ST-LINK/V2), 1000 kHz (STLINK-V3)
 .TP
 --flash=fsize
 Where fsize is the size in decimal, octal, or hex followed by an
 optional multiplier `k' for KB, or `m' for MB.
 Use a leading \[lq]0x\[rq] to specify hexadecimal, or a leading zero for
 octal.
+.TP
+--format {binary|ihex}
+Format of the file to read or write (default: binary).
+When writing with ihex, specifying \f[I]ADDR\f[R] is not needed
+.TP
+--area \f[I]AREA\f[R]
+Area to access, one of: main (default), system, otp, option,
+option_boot_add, optcr, optcr1
+.TP
+--help, -h
+Show help
 .SH EXAMPLES
 .PP
 Flash \f[C]firmware.bin\f[R] to device

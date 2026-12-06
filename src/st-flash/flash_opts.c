@@ -220,6 +220,7 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
             o->connect = CONNECT_UNDER_RESET;
         } else if(strcmp(av[0], "--hot-plug") == 0) {
             o->connect = CONNECT_HOT_PLUG;
+            o->hot_plug = ENABLE_OPT;
         } else {
             break; // non-option found
 

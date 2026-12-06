@@ -90,7 +90,6 @@ int32_t main(int32_t ac, char** av) {
     int32_t getopt_ret;
 
     o.size = 0;
-    o.connect = CONNECT_NORMAL;
 
     getopt_ret = flash_get_opts(&o, ac - 1, av + 1);
     if(getopt_ret  == -1) {
@@ -138,6 +137,16 @@ int32_t main(int32_t ac, char** av) {
     // core must be halted to use RAM based flashloaders
     if(stlink_force_debug(sl)) {
         printf("Failed to halt the core\n");
+        goto on_error;
+    }
+
+    /* A write runs the flash loader from SRAM. The firmware that was running on the target
+     * may have set up the MPU to forbid execution from SRAM, which makes the loader fault.
+     * Unless a connection mode was requested, reset the target and halt the core before
+     * its first instruction. */
+    if(o.cmd == FLASH_CMD_WRITE && !o.hot_plug && o.connect != CONNECT_UNDER_RESET &&
+       stlink_reset(sl, RESET_SOFT_AND_HALT)) {
+        printf("Failed to reset and halt the core\n");
         goto on_error;
     }
 
