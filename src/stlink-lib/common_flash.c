@@ -109,8 +109,87 @@ uint32_t get_stm32l5_flash_sr(stlink_t *sl) {
     return (sl->flash_secure ? STM32_FLASH_L5_SECSR : STM32_FLASH_L5_NSSR);
 }
 
-static uint32_t get_stm32l5_flash_sr_error_mask(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_SECSR_ERROR_MASK : STM32_FLASH_L5_NSSR_ERROR_MASK);
+/**
+  * @brief  Private Helper Function
+  *         Get the error flags of the flash status register of the connected chip.
+  * @param  sl Pointer to the stlink context
+  * @retval Bit mask of the error flags, 0 for an unknown flash type
+  * @note   Clearing and checking the flags both use this mask, so they always
+  *         agree. Flags that only some members of a family have are added by
+  *         chip id, because their bits are reserved on the other members.
+  */
+static uint32_t get_flash_sr_error_mask(stlink_t *sl) {
+    uint32_t mask = 0;
+
+    switch (sl->flash_type) {
+    case STM32_FLASH_TYPE_C0:
+        if(sl->chip_id == STM32_CHIPID_U031xx || sl->chip_id == STM32_CHIPID_U073xx_U083xx) {
+            mask = STM32_FLASH_U0_SR_ERROR_MASK;
+        } else {
+            mask = STM32_FLASH_C0_SR_ERROR_MASK;
+        }
+        break;
+    case STM32_FLASH_TYPE_F0_F1_F3:
+    case STM32_FLASH_TYPE_F1_XL:
+        mask = FLASH_SR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_F2_F4:
+        mask = STM32_FLASH_F4_SR_ERROR_MASK;
+        if(sl->chip_id != STM32_CHIPID_F2 && sl->chip_id != STM32_CHIPID_F4) {
+            mask |= (1 << STM32_FLASH_F4_SR_RDERR);
+        }
+        break;
+    case STM32_FLASH_TYPE_F7:
+        mask = STM32_FLASH_F7_SR_ERROR_MASK;
+        if(sl->chip_id == STM32_CHIPID_F72xxx) {
+            mask |= (1 << STM32_FLASH_F7_SR_RD_ERR);
+        }
+        break;
+    case STM32_FLASH_TYPE_G0:
+        mask = STM32_FLASH_G0_SR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_G4:
+        mask = STM32_FLASH_G4_SR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_H7:
+        mask = STM32_FLASH_H7_SR_ERROR_MASK;
+        if(sl->chip_id != STM32_CHIPID_H7Ax) {
+            mask |= (1 << STM32_FLASH_H7_SR_OPERR);
+        }
+        if(sl->chip_id != STM32_CHIPID_H74xxx) {
+            mask |= (1 << STM32_FLASH_H7_SR_CRCRDERR);
+        }
+        break;
+    case STM32_FLASH_TYPE_L0_L1:
+        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
+            mask = STM32_FLASH_L1_SR_ERROR_MASK;
+        } else {
+            mask = STM32_FLASH_L0_SR_ERROR_MASK;
+        }
+        break;
+    case STM32_FLASH_TYPE_L4:
+        mask = STM32_FLASH_L4_SR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_L5_U5:
+        mask = sl->flash_secure ? STM32_FLASH_L5_SECSR_ERROR_MASK : STM32_FLASH_L5_NSSR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_H5:
+        mask = STM32_FLASH_H5_NSSR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_WB_WL:
+        mask = STM32_FLASH_WB_SR_ERROR_MASK;
+        break;
+    case STM32_FLASH_TYPE_WB0:
+        mask = STM32_FLASH_WB0_IRQ_ERR_MASK;
+        break;
+    case STM32_FLASH_TYPE_C5:
+        mask = STM32_FLASH_C5_SR_ERROR_MASK;
+        break;
+    default:
+        break;
+    }
+
+    return (mask);
 }
 
 static uint32_t get_stm32l5_flash_keyr(stlink_t *sl) {
@@ -322,59 +401,38 @@ static inline int32_t write_flash_sr(stlink_t *sl, uint32_t bank, uint32_t val) 
 }
 
 void clear_flash_error(stlink_t *sl) {
+    uint32_t mask = get_flash_sr_error_mask(sl);
+
     switch (sl->flash_type) {
     case STM32_FLASH_TYPE_C0:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_C0_SR_ERROR_MASK);
-        break;
     case STM32_FLASH_TYPE_F0_F1_F3:
-        write_flash_sr(sl, BANK_1, FLASH_SR_ERROR_MASK);
-        break;
-    case STM32_FLASH_TYPE_F1_XL:
-        write_flash_sr(sl, BANK_1, FLASH_SR_ERROR_MASK);
-        write_flash_sr(sl, BANK_2, FLASH_SR_ERROR_MASK);
-        break;
     case STM32_FLASH_TYPE_F2_F4:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_F4_SR_ERROR_MASK);
-        break;
     case STM32_FLASH_TYPE_F7:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_F7_SR_ERROR_MASK);
-        break;
     case STM32_FLASH_TYPE_G0:
     case STM32_FLASH_TYPE_G4:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_Gx_SR_ERROR_MASK);
+    case STM32_FLASH_TYPE_L0_L1:
+    case STM32_FLASH_TYPE_L4:
+    case STM32_FLASH_TYPE_L5_U5:
+    case STM32_FLASH_TYPE_WB_WL:
+    case STM32_FLASH_TYPE_WB0:
+    case STM32_FLASH_TYPE_C5:
+        // C5 resolves to FLASH_CCR in write_flash_sr() (SR is read-only)
+        write_flash_sr(sl, BANK_1, mask);
+        break;
+    case STM32_FLASH_TYPE_F1_XL:
+        write_flash_sr(sl, BANK_1, mask);
+        write_flash_sr(sl, BANK_2, mask);
         break;
     case STM32_FLASH_TYPE_H7:
         // write_flash_sr() resolves to FLASH_CCR1/CCR2 here (SR1/SR2 are read-only)
-        write_flash_sr(sl, BANK_1, STM32_FLASH_H7_SR_ERROR_MASK);
+        write_flash_sr(sl, BANK_1, mask);
         if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-            write_flash_sr(sl, BANK_2, STM32_FLASH_H7_SR_ERROR_MASK);
+            write_flash_sr(sl, BANK_2, mask);
         }
-        break;
-    case STM32_FLASH_TYPE_L0_L1:
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
-            write_flash_sr(sl, BANK_1, STM32_FLASH_L1_SR_ERROR_MASK);
-        } else {
-            write_flash_sr(sl, BANK_1, STM32_FLASH_L0_SR_ERROR_MASK);
-        }
-        break;
-    case STM32_FLASH_TYPE_L4:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_L4_SR_ERROR_MASK);
-        break;
-    case STM32_FLASH_TYPE_L5_U5:
-        write_flash_sr(sl, BANK_1, get_stm32l5_flash_sr_error_mask(sl));
         break;
     case STM32_FLASH_TYPE_H5:
         // H5 has a dedicated clear-control register; writing 1 clears the flag.
         stlink_write_debug32(sl, STM32_FLASH_H5_NSCCR, STM32_FLASH_H5_NSCCR_CLEAR_ALL);
-        break;
-    case STM32_FLASH_TYPE_WB_WL:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_WB_SR_ERROR_MASK);
-        break;
-    case STM32_FLASH_TYPE_WB0:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_WB0_IRQ_ERR_MASK);
-        break;
-    case STM32_FLASH_TYPE_C5:
-        write_flash_sr(sl, BANK_1, STM32_FLASH_C5_SR_ERROR_MASK);
         break;
     default:
         break;
@@ -496,93 +554,91 @@ void wait_flash_busy(stlink_t *sl) {
 int32_t check_flash_error(stlink_t *sl) {
     uint32_t res = 0;
     uint32_t WRPERR, PROGERR, PGAERR;
+    uint32_t mask = get_flash_sr_error_mask(sl);
 
     WRPERR = PROGERR = PGAERR = 0;
 
     switch (sl->flash_type) {
     case STM32_FLASH_TYPE_C0:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_C0_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_C0_SR_WRPERR);
         PROGERR = (1 << STM32_FLASH_C0_SR_PROGERR);
         PGAERR = (1 << STM32_FLASH_C0_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_F0_F1_F3:
     case STM32_FLASH_TYPE_F1_XL:
-        res = read_flash_sr(sl, BANK_1) & FLASH_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         if(sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
-            res |= read_flash_sr(sl, BANK_2) & FLASH_SR_ERROR_MASK;
+            res |= read_flash_sr(sl, BANK_2) & mask;
         }
         WRPERR = (1 << FLASH_SR_WRPRT_ERR);
         PROGERR = (1 << FLASH_SR_PG_ERR);
         break;
     case STM32_FLASH_TYPE_F2_F4:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_F4_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_F4_SR_WRPERR);
         PGAERR = (1 << STM32_FLASH_F4_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_F7:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_F7_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_F7_SR_WRP_ERR);
         PROGERR = (1 << STM32_FLASH_F7_SR_PGP_ERR);
         break;
     case STM32_FLASH_TYPE_G0:
     case STM32_FLASH_TYPE_G4:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_Gx_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-            res |= read_flash_sr(sl, BANK_2) & STM32_FLASH_Gx_SR_ERROR_MASK;
+            res |= read_flash_sr(sl, BANK_2) & mask;
         }
         WRPERR = (1 << STM32_FLASH_Gx_SR_WRPERR);
         PROGERR = (1 << STM32_FLASH_Gx_SR_PROGERR);
         PGAERR = (1 << STM32_FLASH_Gx_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_H7:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_H7_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-            res |= read_flash_sr(sl, BANK_2) & STM32_FLASH_H7_SR_ERROR_MASK;
+            res |= read_flash_sr(sl, BANK_2) & mask;
         }
         WRPERR = (1 << STM32_FLASH_H7_SR_WRPERR);
         break;
     case STM32_FLASH_TYPE_L0_L1:
-        res = read_flash_sr(sl, BANK_1);
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
-            res &= STM32_FLASH_L1_SR_ERROR_MASK;
-        } else {
-            res &= STM32_FLASH_L0_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
+        if(get_stm32l0_flash_base(sl) != STM32_FLASH_Lx_REGS_ADDR) {
             PROGERR = (1 << STM32_FLASH_L0_SR_NOTZEROERR);
         }
         WRPERR = (1 << STM32_FLASH_L0_SR_WRPERR);
         PGAERR = (1 << STM32_FLASH_L0_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_L4:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_L4_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_L4_SR_WRPERR);
         PROGERR = (1 << STM32_FLASH_L4_SR_PROGERR);
         PGAERR = (1 << STM32_FLASH_L4_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_L5_U5:
-        res = read_flash_sr(sl, BANK_1) & get_stm32l5_flash_sr_error_mask(sl);
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_L5_NSSR_NSWRPERR);
         PROGERR = (1 << STM32_FLASH_L5_NSSR_NSPROGERR);
         PGAERR = (1 << STM32_FLASH_L5_NSSR_NSPGAERR);
         break;
     case STM32_FLASH_TYPE_H5:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_H5_NSSR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_H5_NSSR_WRPERR);
         PROGERR = (1 << STM32_FLASH_H5_NSSR_PGSERR);
         PGAERR = (1 << STM32_FLASH_H5_NSSR_STRBERR);
         break;
     case STM32_FLASH_TYPE_WB_WL:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_WB_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_WB_SR_WRPERR);
         PROGERR = (1 << STM32_FLASH_WB_SR_PROGERR);
         PGAERR = (1 << STM32_FLASH_WB_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_C5:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_C5_SR_ERROR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         WRPERR = (1 << STM32_FLASH_C5_SR_WRPERR);
         break;
     case STM32_FLASH_TYPE_WB0:
-        res = read_flash_sr(sl, BANK_1) & STM32_FLASH_WB0_IRQ_ERR_MASK;
+        res = read_flash_sr(sl, BANK_1) & mask;
         if (res) {
             if (res & STM32_FLASH_WB0_IRQ_CMDERR) {
                 ELOG("Internal error: COMMAND written while busy!\n");
@@ -706,12 +762,15 @@ static void unlock_flash(stlink_t *sl) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         key_reg = STM32_FLASH_L4_KEYR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L5_U5) {
-        // Set voltage scaling to range 0 to perform flash operations (RM0438 p. 183)
-        uint32_t mask = (0b11 << STM32L5_PWR_CR1_VOS);
-        uint32_t val;
-        if(!stlink_read_debug32(sl, STM32L5_PWR_CR1, &val) && (val & mask) > (1 << STM32L5_PWR_CR1_VOS)) {
-            val &= ~mask;
-            stlink_write_debug32(sl, STM32L5_PWR_CR1, val);
+        if(sl->chip_id == STM32_CHIPID_L5x2xx) {
+            // Set voltage scaling to range 0 to perform flash operations (RM0438 p. 183).
+            // U5 programs and erases in all voltage ranges and has no PWR at this address.
+            uint32_t mask = (0b11 << STM32L5_PWR_CR1_VOS);
+            uint32_t val;
+            if(!stlink_read_debug32(sl, STM32L5_PWR_CR1, &val) && (val & mask) > (1 << STM32L5_PWR_CR1_VOS)) {
+                val &= ~mask;
+                stlink_write_debug32(sl, STM32L5_PWR_CR1, val);
+            }
         }
         key_reg = get_stm32l5_flash_keyr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
@@ -1053,8 +1112,14 @@ static inline void write_flash_cr_snb(stlink_t *sl, uint32_t n, uint32_t bank) {
 
     if(sl->flash_type == STM32_FLASH_TYPE_H7) {
         cr_reg = (bank == BANK_1) ? STM32_FLASH_H7_CR1 : STM32_FLASH_H7_CR2;
-        snb_mask = STM32_FLASH_H7_CR_SNB_MASK;
-        snb_shift = STM32_FLASH_H7_CR_SNB;
+        if(sl->chip_id == STM32_CHIPID_H7Ax) {
+            // H7A3/H7B0/H7B3 select one of up to 128 sectors per bank in SSN[6:0]
+            snb_mask = STM32_FLASH_H7Ax_CR_SSN1_MASK;
+            snb_shift = STM32_FLASH_H7Ax_CR_SSN1;
+        } else {
+            snb_mask = STM32_FLASH_H7_CR_SNB_MASK;
+            snb_shift = STM32_FLASH_H7_CR_SNB;
+        }
         ser_shift = STM32_FLASH_H7_CR_SER;
     } else {
         cr_reg = STM32_FLASH_F4_CR;
@@ -1191,10 +1256,19 @@ static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_F2_F4) {
         cr_reg = STM32_FLASH_F4_CR;
         cr_mer = 1 << FLASH_CR_MER;
+        if(sl->chip_id == STM32_CHIPID_F4_HD || sl->chip_id == STM32_CHIPID_F4_DSI) {
+            // F42x/F43x/F469/F479: MER only erases bank 1, bank 2 needs MER1
+            cr_mer |= 1 << STM32_FLASH_F4_CR_MER1;
+        }
         cr_pg = 1 << FLASH_CR_PG;
     } else if(sl->flash_type == STM32_FLASH_TYPE_F7) {
         cr_reg = STM32_FLASH_F7_CR;
         cr_mer = 1 << FLASH_CR_MER;
+        if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
+            // F76x/F77x in dual-bank mode: MER only erases bank 1, bank 2 needs MER2.
+            // MER2 must stay cleared in single-bank mode.
+            cr_mer |= 1 << STM32_FLASH_F7_CR_MER2;
+        }
         cr_pg = 1 << FLASH_CR_PG;
     } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4) {
@@ -1298,10 +1372,16 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         } else if(sl->chip_id == STM32_CHIPID_F7 ||
                    sl->chip_id == STM32_CHIPID_F76xxx) {
             // calculate the actual page from the address
-            uint32_t sector = calculate_F7_sectornum(flashaddr);
+            uint32_t sector = calculate_F7_sectornum(sl, flashaddr);
 
             DLOG("EraseFlash - Sector:0x%x Size:0x%x\n", sector,
                  stlink_calculate_pagesize(sl, flashaddr));
+
+            // in dual-bank mode the SNB values of bank 2 (sectors 12 to 23) start at 16
+            if(sector >= 12) {
+                sector += 4;
+            }
+
             write_flash_cr_snb(sl, sector, BANK_1);
 
             // STM32F2

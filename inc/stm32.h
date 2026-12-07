@@ -242,12 +242,8 @@ enum stm32_chipids {
 #define STM32L5_U5_DBGMCU_APB1_FZ_WWDG_STOP  11
 #define STM32L5_U5_DBGMCU_APB1_FZ_IWDG_STOP  12
 
-// Dual-core WB: radio core IWDG freeze (RM0434)
-#define STM32WB_DBGMCU_C2APB1FZR1   ((uint32_t) 0xe0042040)
-#define STM32WB_DBGMCU_C2APB1FZR1_IWDG_STOP   12
-
 // WL3x has a DBGMCU (RM0511, DBG_APB0_FZ)
-#define STM32WL3_DBGMCU_APB0_FZ     ((uint32_t) 0x40008008)
+#define STM32WL3_DBGMCU_APB0_FZ     ((uint32_t) 0x40008004)
 #define STM32WL3_DBGMCU_APB0_FZ_IWDG_STOP     14
 
 #define STM32C0_RCC_AHBENR          ((uint32_t) 0x40021038) // RM0490 (Rev. 5), section 6.4.24 "RCC register map"
@@ -279,10 +275,8 @@ enum stm32_chipids {
 #define STM32H7_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN
 
 #define STM32WB_RCC_AHB1ENR         ((uint32_t) 0x58000048)
-// Split per family half: WB has DMA1EN@0 | DMAMUX1EN@2 (bit 1
-// reserved); WL additionally has DMA2EN@1.
-#define STM32WB_RCC_DMAEN           ((uint32_t) 0x00000005) // DMAMUX1EN | DMA1EN
-#define STM32WL_RCC_DMAEN           ((uint32_t) 0x00000007) // DMAMUX1EN | DMA2EN | DMA1EN
+// One mask for WB and WL: DMA1EN@0, DMA2EN@1 (not on WB10/15/1M/30/50), DMAMUX1EN@2
+#define STM32WB_RCC_DMAEN           ((uint32_t) 0x00000007) // DMAMUX1EN | DMA2EN | DMA1EN
 
 #define STM32WB0_FLASH_BASE         ((uint32_t) 0x10040000)
 #define STM32WB0_JTAG_ID            ((uint32_t) 0x40000004)
@@ -298,6 +292,10 @@ enum stm32_chipids {
 // DMA clocks: LPDMA1EN@0 | LPDMA2EN@1.
 #define STM32C5_RCC_AHB1ENR 0x44020C88 // RM0522, RCC AHB1 peripheral clock enable register
 #define STM32C5_RCC_DMAEN 0x00000003   // LPDMA2EN | LPDMA1EN
+
+// H5 RCC register map: RCC at 0x44020C00, AHB1ENR at offset 0x088 (RM0481)
+#define STM32H5_RCC_AHB1ENR         ((uint32_t) 0x44020C88)
+#define STM32H5_RCC_DMAEN           ((uint32_t) 0x00000003) // GPDMA2EN | GPDMA1EN
 
 // U5 moves RCC to 0x46020C00 and PWR to 0x46020800 (RM0456); the L5
 // constants do not apply to the U5 half of the L5_U5 family

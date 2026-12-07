@@ -196,7 +196,11 @@ void process_chipfile(char *fname) {
                 }
             }
 
-            sscanf(value, "%x", &ts->flags);
+            /* A numeric value replaces the flags. Accept it only if the whole word is a
+             * number: "dualbank" starts with a hex digit and was read as 0xd before. */
+            char *end = NULL;
+            unsigned long numeric_flags = strtoul(value, &end, 16);
+            if((end != value) && (*end == '\0')) { ts->flags = (uint32_t) numeric_flags; }
         } else if(strcmp(word, "otp_base") == 0) {
             buf[strlen(buf) - 1] = 0; // chomp newline
             sscanf(buf, "%*s %n", &nc);

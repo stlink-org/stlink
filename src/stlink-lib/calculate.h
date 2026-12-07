@@ -34,11 +34,16 @@
 uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr);
 
 /**
- * Sector number of a flash address on STM32F7 (sectors of 32, 128 and 256 KiB).
- * @param flashaddr address in flash
- * @return          the sector number
+ * @brief  Sector number of a flash address on STM32F7 devices.
+ * @note   Single-bank layout: sectors of 32, 128 and 256 KiB, numbered 0 to 11.
+ *         F76x/F77x in dual-bank mode (CHIP_F_HAS_DUAL_BANK set): two banks of
+ *         half the flash size with sectors of 16, 64 and 128 KiB; bank 2 starts
+ *         with sector 12.
+ * @param  sl device handle
+ * @param  flashaddr address inside the flash
+ * @retval sector number
  */
-uint32_t calculate_F7_sectornum(uint32_t flashaddr);
+uint32_t calculate_F7_sectornum(stlink_t *sl, uint32_t flashaddr);
 
 /**
  * Sector number of a flash address within its bank on STM32H7.
@@ -48,6 +53,18 @@ uint32_t calculate_F7_sectornum(uint32_t flashaddr);
  * @return          the sector number within the bank
  */
 uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank);
+
+/**
+ * @brief  Tell whether the flash of an STM32L4 or STM32L4+ runs in dual-bank mode.
+ * @note   The option bit depends on the device: DUALBANK on L47x/L48x/L49x/L4Ax,
+ *         DBANK on the L4+ parts with the full flash size (2 MiB L4R/L4S, 1 MiB
+ *         L4P/L4Q) and DB1M on the L4+ parts with half of it. An L4+ in
+ *         single-bank mode has pages of 8 KiB instead of 4 KiB.
+ * @param  sl device handle
+ * @retval true  the flash is split into two banks of half the flash size
+ * @retval false single-bank mode, or a device without a second bank
+ */
+bool calculate_L4_dualbank(stlink_t *sl);
 
 /**
  * Page number of a flash address on STM32L4 and similar devices, taking the

@@ -57,8 +57,27 @@ uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr) {
     }
 }
 
-uint32_t calculate_F7_sectornum(uint32_t flashaddr) {
+uint32_t calculate_F7_sectornum(stlink_t *sl, uint32_t flashaddr) {
     flashaddr &= ~STM32_FLASH_BASE; // Page now holding the actual flash address
+
+    if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
+        // F76x/F77x in dual-bank mode: bank 2 starts at half the flash size with sector 12
+        uint32_t offset = 0;
+        uint32_t banksize = sl->flash_size / 2;
+
+        if(flashaddr >= banksize) {
+            offset = 12;
+            flashaddr -= banksize;
+        }
+
+        if(flashaddr < 0x10000) {
+            return (offset + (flashaddr / 0x4000));
+        } else if(flashaddr < 0x20000) {
+            return (offset + 4);
+        } else {
+            return (offset + (flashaddr / 0x20000) + 4);
+        }
+    }
 
     if(flashaddr < 0x20000) {
         return (flashaddr / 0x8000);
@@ -75,24 +94,44 @@ uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank)
     return (flashaddr / sl->flash_pgsz);
 }
 
+bool calculate_L4_dualbank(stlink_t *sl) {
+    uint32_t flashopt = 0;
+    uint32_t dualbank_bit;
+
+    switch (sl->chip_id) {
+    case STM32_CHIPID_L4:
+    case STM32_CHIPID_L496x_L4A6x:
+        dualbank_bit = STM32_FLASH_L4_OPTR_DUALBANK;
+        break;
+    case STM32_CHIPID_L4Rx:
+        // 2 MB parts use DBANK, 1 MB parts use DB1M
+        dualbank_bit = (sl->flash_size > 0x100000) ? STM32_FLASH_L4_OPTR_DBANK :
+                                                    STM32_FLASH_L4_OPTR_DUALBANK;
+        break;
+    case STM32_CHIPID_L4PX:
+        // 1 MB parts use DBANK, 512 KB parts use DB1M
+        dualbank_bit = (sl->flash_size > 0x80000) ? STM32_FLASH_L4_OPTR_DBANK :
+                                                   STM32_FLASH_L4_OPTR_DUALBANK;
+        break;
+    default:
+        return (false);
+    }
+
+    stlink_read_debug32(sl, STM32_FLASH_L4_OPTR, &flashopt);
+    return ((flashopt >> dualbank_bit) & 1u);
+}
+
 // returns BKER:PNB for the given page address
 uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr) {
     uint32_t bker = 0;
-    uint32_t flashopt;
-    stlink_read_debug32(sl, STM32_FLASH_L4_OPTR, &flashopt);
     flashaddr -= STM32_FLASH_BASE;
 
-    if(sl->chip_id == STM32_CHIPID_L4 ||
-        sl->chip_id == STM32_CHIPID_L496x_L4A6x ||
-        sl->chip_id == STM32_CHIPID_L4Rx) {
-        // these chips use dual bank flash
-        if(flashopt & (uint32_t) (1lu << STM32_FLASH_L4_OPTR_DUALBANK)) {
-            uint32_t banksize = sl->flash_size / 2;
+    if(calculate_L4_dualbank(sl)) {
+        uint32_t banksize = sl->flash_size / 2;
 
-            if(flashaddr >= banksize) {
-                flashaddr -= banksize;
-                bker = 0x100;
-            }
+        if(flashaddr >= banksize) {
+            flashaddr -= banksize;
+            bker = 0x100;
         }
     }
 

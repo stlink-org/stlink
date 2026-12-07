@@ -193,14 +193,6 @@ static void stop_wdg_in_debug(stlink_t *sl) {
                                  value | (1 << STM32H7_DBGMCU_APB3FZ1_WWDG1_STOP));
         }
     }
-
-    if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        // Also freeze the radio core's IWDG on dual-core WB parts
-        if(!stlink_read_debug32(sl, STM32WB_DBGMCU_C2APB1FZR1, &value)) {
-            stlink_write_debug32(sl, STM32WB_DBGMCU_C2APB1FZR1,
-                                 value | (1 << STM32WB_DBGMCU_C2APB1FZR1_IWDG_STOP));
-        }
-    }
 }
 
 int32_t stlink_jtag_reset(stlink_t *sl, int32_t value) {
@@ -1083,9 +1075,22 @@ uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr) {
         }
     } else if(sl->chip_id == STM32_CHIPID_F7 ||
                sl->chip_id == STM32_CHIPID_F76xxx) {
-        uint32_t sector = calculate_F7_sectornum(flashaddr);
+        uint32_t sector = calculate_F7_sectornum(sl, flashaddr);
 
-        if(sector < 4) {
+        if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
+            // F76x/F77x in dual-bank mode: each bank holds sectors of 16, 64 and 128 KB
+            if(sector >= 12) {
+                sector -= 12;
+            }
+
+            if(sector < 4) {
+                sl->flash_pgsz = 0x4000;
+            } else if(sector < 5) {
+                sl->flash_pgsz = 0x10000;
+            } else {
+                sl->flash_pgsz = 0x20000;
+            }
+        } else if(sector < 4) {
             sl->flash_pgsz = 0x8000;
         } else if(sector < 5) {
             sl->flash_pgsz = 0x20000;
@@ -1444,6 +1449,22 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         }
     }
 
+    // F76x/F77x only split the flash into two banks while the nDBANK option bit is cleared
+    if(sl->chip_id == STM32_CHIPID_F76xxx && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK)) {
+        uint32_t flash_optcr;
+
+        if(stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &flash_optcr) ||
+            (flash_optcr & (1u << STM32_FLASH_F7_OPTCR_NDBANK))) {
+            sl->chip_flags &= ~CHIP_F_HAS_DUAL_BANK;
+        }
+    }
+
+    // L4+ in single-bank mode reads the flash 128 bits wide and has 8 KB pages
+    if((sl->chip_id == STM32_CHIPID_L4Rx || sl->chip_id == STM32_CHIPID_L4PX) &&
+        !calculate_L4_dualbank(sl)) {
+        sl->flash_pgsz <<= 1;
+    }
+
     if(sl->chip_id == STM32_CHIPID_L5x2xx) {
         uint32_t flash_optr;
         stlink_read_debug32(sl, STM32_FLASH_L5_OPTR, &flash_optr);
@@ -1453,10 +1474,11 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         }
     }
 
-    // H7 devices with small flash has one bank
+    // H7 devices with small flash have one bank: 128 KB on H750 (one 128 KB sector)
+    // and on H7B0 (sixteen 8 KB sectors), so the flash size decides, not the sector count
     if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK &&
         sl->flash_type == STM32_FLASH_TYPE_H7) {
-        if((sl->flash_size / sl->flash_pgsz) <= 1) {
+        if(sl->flash_size <= 0x20000) {
             sl->chip_flags &= ~CHIP_F_HAS_DUAL_BANK;
         }
     }

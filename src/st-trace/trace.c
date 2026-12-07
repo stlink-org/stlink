@@ -68,6 +68,8 @@ static bool stlink_trace_configure_dbgmcu(stlink_t *stlink) {
   *         and every TPI_* write lands in nothing. The H7 keeps SWO at
   *         0x5C003000 and the SWTF funnel at 0x5C004000; both are
   *         lock-protected. Sequence verified on STM32H753.
+  *         H7A3/7B0/7B3 and H72x/H73x have no SWO funnel, the two SWTF writes
+  *         have no effect there.
   */
 static bool stlink_trace_configure_trace_port(stlink_t *stlink, bool force,
                                               uint32_t core_frequency,
@@ -103,6 +105,23 @@ static bool stlink_trace_configure_trace_port(stlink_t *stlink, bool force,
     stlink_write_debug32(stlink, STM32_REG_TPI_FFCR, STM32_REG_TPI_FFCR_TRIG_IN);
     stlink_write_debug32(stlink, STM32_REG_TPI_SPPR, STM32_REG_TPI_SPPR_SWO_NRZ);
     return true;
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Read the clock prescaler of the trace port.
+  * @param  stlink Pointer to the connected stlink context
+  * @retval Prescaler value, 0 if the trace port is not configured or the read failed
+  * @note   The H7 has no TPIU at 0xE0040000; its prescaler is SWO_CODR. TPI_ACPR
+  *         reads 0 there, which raised the missing clock warning on every H7.
+  */
+static uint32_t stlink_trace_read_prescaler(stlink_t *stlink) {
+    uint32_t prescaler = 0;
+    uint32_t prescaler_reg = (stlink->flash_type == STM32_FLASH_TYPE_H7) ?
+                             STM32_REG_H7_SWO_CODR : STM32_REG_TPI_ACPR;
+
+    stlink_read_debug32(stlink, prescaler_reg, &prescaler);
+    return (prescaler);
 }
 
 
@@ -335,8 +354,7 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
                              STM32_REG_DWT_CTRL_CYCCNT_ENA);
     stlink_write_debug32(stlink, STM32_REG_DEMCR, STM32_REG_DEMCR_TRCENA);
 
-    uint32_t prescaler = 0;
-    stlink_read_debug32(stlink, STM32_REG_TPI_ACPR, &prescaler);
+    uint32_t prescaler = stlink_trace_read_prescaler(stlink);
     if(prescaler) {
         uint32_t system_clock_speed = (prescaler + 1) * trace_frequency;
         ILOG("Trace Port Interface configured to expect a %d Hz system clock.\n",
@@ -496,8 +514,7 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
     }
 
     if(error_no_data || error_low_data || error_bad_data) {
-        uint32_t prescaler = 0;
-        stlink_read_debug32(stlink, STM32_REG_TPI_ACPR, &prescaler);
+        uint32_t prescaler = stlink_trace_read_prescaler(stlink);
         if(prescaler) {
             uint32_t system_clock_speed = (prescaler + 1) * trace_frequency;
             WLOG("Verify the system clock is running at %d Hz.\n", system_clock_speed);

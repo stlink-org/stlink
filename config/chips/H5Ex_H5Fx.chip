@@ -5,6 +5,7 @@
 # Flash registers otherwise identical to STM32H56x (flash_type H5).
 #
 dev_type STM32H5Ex_H5Fx
+ref_manual_id 0517
 chip_id 0x47a                // STM32_CHIPID_H5Ex_H5Fx
 flash_type H5
 flash_size_reg 0x08fff80c

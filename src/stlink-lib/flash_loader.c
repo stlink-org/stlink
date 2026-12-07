@@ -632,8 +632,18 @@ static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
         }
         break;
     case STM32_FLASH_TYPE_L5_U5:
-        rcc = STM32L5_RCC_AHB1ENR;
-        rcc_dma_mask = STM32L5_RCC_DMAEN;
+        if(sl->chip_id == STM32_CHIPID_L5x2xx) {
+            rcc = STM32L5_RCC_AHB1ENR;
+            rcc_dma_mask = STM32L5_RCC_DMAEN;
+        } else {
+            // U5 keeps RCC at another base address and has other DMA clock bits
+            rcc = STM32U5_RCC_AHB1ENR;
+            rcc_dma_mask = STM32U5_RCC_DMAEN;
+        }
+        break;
+    case STM32_FLASH_TYPE_H5:
+        rcc = STM32H5_RCC_AHB1ENR;
+        rcc_dma_mask = STM32H5_RCC_DMAEN;
         break;
     case STM32_FLASH_TYPE_H7:
         rcc = STM32H7_RCC_AHB1ENR;

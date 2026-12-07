@@ -1,7 +1,7 @@
 # Chip-ID file for STM32WL3x device
 #
 dev_type WL3x
-ref_manual_id 0491
+ref_manual_id 0511
 chip_id 0x027                // STM32_CHIPID_WL3x
 flash_type WB0
 flash_size_reg 0x40001014

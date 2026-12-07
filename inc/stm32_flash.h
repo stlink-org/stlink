@@ -91,7 +91,9 @@
 #define STM32_FLASH_C0_CR_LOCK 31
 
 // C0 Flash status register
-#define STM32_FLASH_C0_SR_ERROR_MASK 0xC3F8 // [15:14], [9:3]
+#define STM32_FLASH_C0_SR_ERROR_MASK 0xC3FA // OPTVERR, RDERR, [9:3], OPERR
+// U0 uses the C0 flash interface, but has HDPOPTWERR [11] and OEMOPTWERR [12] and no RDERR [14]
+#define STM32_FLASH_U0_SR_ERROR_MASK 0x9BFA // OPTVERR, OEMOPTWERR, HDPOPTWERR, [9:3], OPERR
 #define STM32_FLASH_C0_SR_PROGERR 3
 #define STM32_FLASH_C0_SR_WRPERR 4
 #define STM32_FLASH_C0_SR_PGAERR 5
@@ -137,9 +139,11 @@
 #define STM32_FLASH_F4_CR_SER 1
 #define STM32_FLASH_F4_CR_SNB 3
 #define STM32_FLASH_F4_CR_SNB_MASK 0xf8
+#define STM32_FLASH_F4_CR_MER1 15 /* Mass erase of bank 2 (F42x/F43x/F469/F479 only) */
 
 // F4 Flash status register
-#define STM32_FLASH_F4_SR_ERROR_MASK 0x000000F0
+#define STM32_FLASH_F4_SR_ERROR_MASK 0x000000F2 // PGSERR, PGPERR, PGAERR, WRPERR, OPERR
+#define STM32_FLASH_F4_SR_RDERR 8 /* Read protection error (not on F2 and F405/407/415/417) */
 #define STM32_FLASH_F4_SR_PGAERR 5
 #define STM32_FLASH_F4_SR_WRPERR 4
 #define STM32_FLASH_F4_SR_BSY 16
@@ -155,6 +159,7 @@
 #define STM32_FLASH_F7_OPTCR1 (STM32_FLASH_F7_REGS_ADDR + 0x18)
 #define STM32_FLASH_F7_OPTCR_LOCK 0
 #define STM32_FLASH_F7_OPTCR_START 1
+#define STM32_FLASH_F7_OPTCR_NDBANK 29 /* F76x/F77x: 0 = dual-bank mode, 1 = single-bank mode */
 #define STM32_FLASH_F7_OPTCR1_BOOT_ADD0 0
 #define STM32_FLASH_F7_OPTCR1_BOOT_ADD1 16
 
@@ -164,9 +169,11 @@
 #define STM32_FLASH_F7_CR_SER 1
 #define STM32_FLASH_F7_CR_SNB 3
 #define STM32_FLASH_F7_CR_SNB_MASK 0xf8
+#define STM32_FLASH_F7_CR_MER2 15 /* Mass erase of bank 2 (F76x/F77x in dual-bank mode only) */
 
 // F7 Flash status register
 #define STM32_FLASH_F7_SR_BSY 16
+#define STM32_FLASH_F7_SR_RD_ERR 8  /* Read protection error (F72x/F73x only) */
 #define STM32_FLASH_F7_SR_ERS_ERR 7 /* Erase Sequence Error */
 #define STM32_FLASH_F7_SR_PGP_ERR 6 /* Programming parallelism error */
 #define STM32_FLASH_F7_SR_PGA_ERR 5 /* Programming alignment error */
@@ -210,7 +217,9 @@
 #define STM32_FLASH_Gx_CR_LOCK (31)       /* FLASH_CR Lock */
 
 // G0/G4 Flash status register
-#define STM32_FLASH_Gx_SR_ERROR_MASK (0x3fa)
+// RDERR [14] is missing on the G0x0 value lines, which share their chip ids with G0x1
+#define STM32_FLASH_G0_SR_ERROR_MASK (0x83fa) // OPTVERR, [9:3], OPERR
+#define STM32_FLASH_G4_SR_ERROR_MASK (0xc3fa) // OPTVERR, RDERR, [9:3], OPERR
 #define STM32_FLASH_Gx_SR_PROGERR (3)
 #define STM32_FLASH_Gx_SR_WRPERR (4)
 #define STM32_FLASH_Gx_SR_PGAERR (5)
@@ -299,9 +308,19 @@
 #define STM32_FLASH_H7_SR_WRPERR 17
 #define STM32_FLASH_H7_SR_PGSERR 18
 #define STM32_FLASH_H7_SR_STRBERR 19
-#define STM32_FLASH_H7_SR_ERROR_MASK                              \
-  ((1 << STM32_FLASH_H7_SR_PGSERR) | (1 << STM32_FLASH_H7_SR_STRBERR) | \
-   (1 << STM32_FLASH_H7_SR_WRPERR))
+#define STM32_FLASH_H7_SR_INCERR 21
+#define STM32_FLASH_H7_SR_OPERR 22    /* not on H7A3/H7B0/H7B3 */
+#define STM32_FLASH_H7_SR_RDPERR 23
+#define STM32_FLASH_H7_SR_RDSERR 24
+#define STM32_FLASH_H7_SR_SNECCERR 25
+#define STM32_FLASH_H7_SR_DBECCERR 26
+#define STM32_FLASH_H7_SR_CRCRDERR 28 /* not on H742/H743/H750/H753 */
+// Error flags of all H7 parts; FLASH_CCR1/CCR2 clear them at the same bit positions
+#define STM32_FLASH_H7_SR_ERROR_MASK                                       \
+  ((1 << STM32_FLASH_H7_SR_WRPERR) | (1 << STM32_FLASH_H7_SR_PGSERR) |     \
+   (1 << STM32_FLASH_H7_SR_STRBERR) | (1 << STM32_FLASH_H7_SR_INCERR) |    \
+   (1 << STM32_FLASH_H7_SR_RDPERR) | (1 << STM32_FLASH_H7_SR_RDSERR) |     \
+   (1 << STM32_FLASH_H7_SR_SNECCERR) | (1 << STM32_FLASH_H7_SR_DBECCERR))
 
 // == STM32L0/L1/L4/L5 ==
 // Lx Flash registers
@@ -334,7 +353,7 @@
 #define STM32_FLASH_L0_OBL_LAUNCH (18)
 
 // L0 Flash status register
-#define STM32_FLASH_L0_SR_ERROR_MASK 0x00013f00
+#define STM32_FLASH_L0_SR_ERROR_MASK 0x00032f00 // FWWERR, NOTZEROERR, RDERR, [11:8]
 #define STM32_FLASH_L0_SR_WRPERR 8
 #define STM32_FLASH_L0_SR_PGAERR 9
 #define STM32_FLASH_L0_SR_NOTZEROERR 16
@@ -359,7 +378,7 @@
 #define STM32_FLASH_L4_OPTR (STM32_FLASH_L0_REGS_ADDR + 0x20)
 
 // L4 Flash status register
-#define STM32_FLASH_L4_SR_ERROR_MASK 0x3f8 // SR [9:3]
+#define STM32_FLASH_L4_SR_ERROR_MASK 0xc3fa // OPTVERR, RDERR, [9:3], OPERR
 #define STM32_FLASH_L4_SR_PROGERR 3
 #define STM32_FLASH_L4_SR_WRPERR 4
 #define STM32_FLASH_L4_SR_PGAERR 5
@@ -388,8 +407,9 @@
 // Page is fully specified by BKER and PNB
 #define STM32_FLASH_L4_CR_PAGEMASK (uint32_t) (0x1fflu << STM32_FLASH_L4_CR_PNB)
 
-// RM0432: OPTR bit 21 is DB1M, bit 22 is DBANK, the bank-mode bit the
-// page calculation means to read
+// OPTR bit 21 is DUALBANK on L47x/L48x/L49x/L4Ax (RM0351) and DB1M on L4+ (RM0432):
+// dual-bank mode of the parts with a reduced flash size. Bit 22 is DBANK on L4+:
+// dual-bank mode of the parts with the full flash size.
 #define STM32_FLASH_L4_OPTR_DUALBANK 21
 #define STM32_FLASH_L4_OPTR_DBANK 22
 
@@ -487,7 +507,9 @@
 #define STM32_FLASH_H5_NSSR_STRBERR 19
 #define STM32_FLASH_H5_NSSR_INCERR 20
 #define STM32_FLASH_H5_NSSR_OPTCHANGEERR 23
-#define STM32_FLASH_H5_NSSR_ERROR_MASK (0x009E0000) /* WRPERR|PGSERR|STRBERR|INCERR|OPTCHANGEERR */
+#define STM32_FLASH_H5_NSSR_OBKERR 21
+#define STM32_FLASH_H5_NSSR_OBKWERR 22
+#define STM32_FLASH_H5_NSSR_ERROR_MASK (0x00FE0000) /* WRPERR|PGSERR|STRBERR|INCERR|OBKERR|OBKWERR|OPTCHANGEERR */
 
 // FLASH_NSCCR: write 1 to clear the matching NSSR flag (bits 16..23)
 #define STM32_FLASH_H5_NSCCR_CLEAR_ALL (0x00FF0000)
@@ -561,10 +583,6 @@
 #define STM32_FLASH_C5_CR_MER 15
 #define STM32_FLASH_C5_CR_BKSEL 31
 
-// ST names bit 2 SER and bit 6 SNB on C5; there is no page erase
-#define STM32_FLASH_C5_CR_SER STM32_FLASH_C5_CR_PER
-#define STM32_FLASH_C5_CR_SNB STM32_FLASH_C5_CR_PNB
-
 // C5 Flash option status register
 #define STM32_FLASH_C5_OPTSR_CUR_SINGLE_BANK 30
 #define STM32_FLASH_C5_OPTSR_CUR_SWAP_BANK 31
@@ -579,9 +597,11 @@
 #define STM32_FLASH_C5_SR_PGSERR 18
 #define STM32_FLASH_C5_SR_STRBERR 19
 #define STM32_FLASH_C5_SR_INCERR 20
-#define STM32_FLASH_C5_SR_ERROR_MASK                                      \
-  ((1u << STM32_FLASH_C5_SR_WRPERR) | (1u << STM32_FLASH_C5_SR_PGSERR) | \
-   (1u << STM32_FLASH_C5_SR_STRBERR) | (1u << STM32_FLASH_C5_SR_INCERR))
+#define STM32_FLASH_C5_SR_OPTCHANGEERR 23
+#define STM32_FLASH_C5_SR_ERROR_MASK                                       \
+  ((1u << STM32_FLASH_C5_SR_WRPERR) | (1u << STM32_FLASH_C5_SR_PGSERR) |   \
+   (1u << STM32_FLASH_C5_SR_STRBERR) | (1u << STM32_FLASH_C5_SR_INCERR) |  \
+   (1u << STM32_FLASH_C5_SR_OPTCHANGEERR))
 
 
 // == STM32WB == (RM0434)
@@ -615,7 +635,7 @@
 #define STM32_FLASH_WB_CR_LOCK (31)       /* Lock */
 
 // WB Flash status register
-#define STM32_FLASH_WB_SR_ERROR_MASK (0x3f8) // SR [9:3]
+#define STM32_FLASH_WB_SR_ERROR_MASK (0xc3fa) // OPTVERR, RDERR, [9:3], OPERR
 #define STM32_FLASH_WB_SR_PROGERR (3) /* Programming alignment error */
 #define STM32_FLASH_WB_SR_WRPERR (4)  /* Write protection error */
 #define STM32_FLASH_WB_SR_PGAERR (5)  /* Programming error */
