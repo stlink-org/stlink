@@ -27,9 +27,13 @@
  */
 
 /**
- * Sector number of a flash address on STM32F2/F4 (sectors of 16, 64 and 128 KiB).
- * @param flashaddr address in flash
- * @return          the sector number; sectors in the second MiB (second bank) are numbered from 12
+ * @brief  Sector number of a flash address on STM32F2/F4 (sectors of 16, 64 and 128 KiB).
+ * @note   Single-bank flash is numbered without a gap from sector 0. With two
+ *         banks (CHIP_F_HAS_DUAL_BANK set) bank 2 starts at half the flash size
+ *         with sector 12, also when bank 1 ends with sector 7 on 1 MiB devices.
+ * @param  sl device handle
+ * @param  flashaddr address inside the flash
+ * @retval sector number
  */
 uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr);
 

@@ -998,11 +998,9 @@ uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr) {
         (sl->chip_id == STM32_CHIPID_F413)) {
         uint32_t sector = calculate_F4_sectornum(sl, flashaddr);
 
-        /* Correct sector for dual bank flash memories only */
-        if (sl->chip_id != STM32_CHIPID_F413) {
-            if(sector >= 12) {
-                sector -= 12;
-            }
+        // with two banks the sectors of bank 2 are numbered from 12
+        if((sl->chip_flags & CHIP_F_HAS_DUAL_BANK) && sector >= 12) {
+            sector -= 12;
         }
 
         if(sector < 4) {
@@ -1366,6 +1364,21 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         sl->sram_size = 0x1000;
     }
 
+    // F42x/F43x/F469/F479 split the flash into two banks: always with 2 MB,
+    // with 1 MB only while the DB1M option bit is set
+    if(sl->chip_id == STM32_CHIPID_F4_HD || sl->chip_id == STM32_CHIPID_F4_DSI) {
+        uint32_t flash_optcr = 0;
+
+        if(sl->flash_size > 0x100000 ||
+            (sl->flash_size == 0x100000 &&
+             !stlink_read_debug32(sl, STM32_FLASH_F4_OPTCR, &flash_optcr) &&
+             (flash_optcr & (1u << STM32_FLASH_F4_OPTCR_DB1M)))) {
+            sl->chip_flags |= CHIP_F_HAS_DUAL_BANK;
+        } else {
+            sl->chip_flags &= ~CHIP_F_HAS_DUAL_BANK;
+        }
+    }
+
     if(sl->chip_id == STM32_CHIPID_G4_CAT3) {
         uint32_t flash_optr;
         stlink_read_debug32(sl, STM32_FLASH_Gx_OPTR, &flash_optr);
@@ -1464,4 +1477,3 @@ void stlink_run_at(stlink_t *sl, stm32_addr_t addr) {
         usleep(3000000);
     }
 }
-

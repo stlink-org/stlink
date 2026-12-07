@@ -130,6 +130,7 @@
 #define STM32_FLASH_F4_OPTCR (STM32_FLASH_F4_REGS_ADDR + 0x14)
 #define STM32_FLASH_F4_OPTCR_LOCK 0
 #define STM32_FLASH_F4_OPTCR_START 1
+#define STM32_FLASH_F4_OPTCR_DB1M 30 /* F42x/F43x/F469/F479 with 1 MB of flash: 1 = dual-bank mode */
 
 // F4 Flash control register
 #define STM32_FLASH_F4_CR_STRT 16

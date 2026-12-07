@@ -1313,6 +1313,11 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             DLOG("EraseFlash - Sector:0x%x Size:0x%x\n", sector,
                  stlink_calculate_pagesize(sl, flashaddr));
 
+            // with two banks the SNB values of bank 2 (sectors 12 to 23) start at 16
+            if((sl->chip_flags & CHIP_F_HAS_DUAL_BANK) && sector >= 12) {
+                sector += 4;
+            }
+
             write_flash_cr_snb(sl, sector, BANK_1);
         }
 
