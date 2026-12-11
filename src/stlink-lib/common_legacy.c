@@ -100,7 +100,7 @@ static void stop_wdg_in_debug(stlink_t *sl) {
         break;
     case STM32_FLASH_TYPE_L0_L1:
     case STM32_FLASH_TYPE_G0:
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
+        if(get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR) {
             dbgmcu_cr = STM32L1_DBGMCU_APB1_FZ;
             set = (1 << STM32L1_DBGMCU_APB1_FZ_IWDG_STOP) |
                   (1 << STM32L1_DBGMCU_APB1_FZ_WWDG_STOP);
@@ -109,6 +109,13 @@ static void stop_wdg_in_debug(stlink_t *sl) {
             set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
                   (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
         }
+        break;
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U3:
+    case STM32_FLASH_TYPE_U5:
+        dbgmcu_cr = STM32L5_U3_U5_DBGMCU_APB1_FZR1;
+        set = (1 << STM32L5_U3_U5_DBGMCU_APB1_FZR1_WWDG_STOP) |
+              (1 << STM32L5_U3_U5_DBGMCU_APB1_FZR1_IWDG_STOP);
         break;
     case STM32_FLASH_TYPE_H7:
         dbgmcu_cr = STM32H7_DBGMCU_APB1HFZ;
@@ -1160,6 +1167,8 @@ int32_t stlink_chip_id(stlink_t *sl, uint32_t *chip_id) {
         }
     } else if(cpu_id.part == STM32_REG_CMx_CPUID_PARTNO_CM33) {
         // STM32L5 (RM0438, pg2157)
+        // STM32U3 (RM0487, pg2848)
+        // STM52U5 (RM0456, pg3616)
         ret = stlink_read_debug32(sl, 0xE0044000, chip_id);
         if (!ret && !(*chip_id)) {
             // STM32H5 reports 0 at the L5 DBGMCU address; its DBGMCU_IDCODE is at
@@ -1390,7 +1399,7 @@ int32_t stlink_load_device_params(stlink_t *sl) {
 
     if(sl->chip_id == STM32_CHIPID_L5x2xx) {
         uint32_t flash_optr;
-        stlink_read_debug32(sl, STM32_FLASH_L5_OPTR, &flash_optr);
+        stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_OPTR, &flash_optr);
 
         if(sl->flash_size == 512*1024 && (flash_optr & (1 << 22)) != 0) {
             sl->flash_pgsz = 0x800;

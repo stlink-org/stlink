@@ -37,6 +37,7 @@ More commonly these are:
 | STM32WL        | M4              |                                                            |
 | STM32L5        | M33             | *preliminary, limited and partial support only!*           |
 | STM32H5        | M33             |                                                            |
+| STM32U3        | M33             | *preliminary, limited and partial support only!*           |
 | STM32U5        | M33             | *preliminary, limited and partial support only!*           |
 | STM32C5        | M33             | *preliminary, limited and partial support only!*           |
 

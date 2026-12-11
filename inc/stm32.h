@@ -50,11 +50,14 @@ enum stm32_core_id {
                                                            // (RM0473 Section 33.4.1) WB JTAG
                                                            // (RM0453 Section 38.3.8) WL JTAG
     STM32_CORE_ID_M33_SWD       = ((uint32_t) 0x0be02477), // (RM0438 Section 52.2.10) L5 SW-DP
-                                                           // (RM0456 Section 65.3.3) U5 SW-DP
+                                                           // (RM0487 Section 57.3.3) U3 SW-DP
+                                                           // (RM0456 Section 75.3.3) U5 SW-DP
     STM32_CORE_ID_M33_JTAGD     = ((uint32_t) 0x0be01477), // (RM0438 Section 52.2.10) L5 JTAG-DP
-                                                           // (RM0456 Section 65.3.3) U5 JTAG-DP
+                                                           // (RM0487 Section 57.3.3) U3 JTAG-DP
+                                                           // (RM0456 Section 75.3.3) U5 JTAG-DP
     STM32_CORE_ID_M33_JTAG      = ((uint32_t) 0x0ba04477), // (RM0438 Section 52.2.8) L5 JTAG
-                                                           // (RM0456 Section 56.3.1) U5 JTAG
+                                                           // (RM0487 Section 57.3.1) U3 JTAG
+                                                           // (RM0456 Section 75.3.1) U5 JTAG
 };
 
 /* STM32 flash types */
@@ -70,11 +73,13 @@ enum stm32_flash_type {
     STM32_FLASH_TYPE_H7        =  8,
     STM32_FLASH_TYPE_L0_L1     =  9,
     STM32_FLASH_TYPE_L4        = 10,
-    STM32_FLASH_TYPE_L5_U5     = 11,
+    STM32_FLASH_TYPE_L5        = 11,
     STM32_FLASH_TYPE_WB_WL     = 12,
     STM32_FLASH_TYPE_WB0       = 13,
     STM32_FLASH_TYPE_H5        = 14,
     STM32_FLASH_TYPE_C5        = 15,
+    STM32_FLASH_TYPE_U5        = 16,
+    STM32_FLASH_TYPE_U3        = 17,
 };
 
 /* STM32 chip-ids */
@@ -106,6 +111,8 @@ enum stm32_chipids {
     STM32_CHIPID_L1_MD_PLUS       = 0x427, /* medium density plus */
     STM32_CHIPID_F1_VL_HD         = 0x428, /* value line high density */
     STM32_CHIPID_L1_CAT2          = 0x429,
+    STM32_CHIPID_U3B5_U3C5        = 0x42a, /* RM0487, p.2848 */
+    STM32_CHIPID_U356_U366        = 0x42b, /* RM0487, p.2848 */
     STM32_CHIPID_F1_XLD           = 0x430, /* extra low density plus */
     STM32_CHIPID_F411xx           = 0x431,
     STM32_CHIPID_F37x             = 0x432,
@@ -134,7 +141,8 @@ enum stm32_chipids {
     STM32_CHIPID_F76xxx           = 0x451,
     STM32_CHIPID_F72xxx           = 0x452, /* Nucleo F722ZE board */
     STM32_CHIPID_C031xx           = 0x453, /* RM0490 (Rev. 5), section 30.10.1 "DBG device ID code register (DBG_IDCODE)" */
-    STM32_CHIPID_U535_U545        = 0x455, /* RM0456, p.3604 */
+    STM32_CHIPID_U375_U385        = 0x454, /* RM0487, p.2848 */
+    STM32_CHIPID_U535_U545        = 0x455, /* RM0456, p.3617 */
     STM32_CHIPID_G0_CAT4          = 0x456, /* G051/G061 */
     STM32_CHIPID_L0_CAT1          = 0x457,
     STM32_CHIPID_F410             = 0x458,
@@ -152,13 +160,13 @@ enum stm32_chipids {
     STM32_CHIPID_L4Rx             = 0x470, /* RM0432, p.2247, found on the STM32L4R9I-DISCO board */
     STM32_CHIPID_L4PX             = 0x471, /* RM0432, p.2247 */
     STM32_CHIPID_L5x2xx           = 0x472, /* RM0438, p.2157 */
-    STM32_CHIPID_U5Fx_U5Gx        = 0x476, /* RM0456, p.3604 */
+    STM32_CHIPID_U5Fx_U5Gx        = 0x476, /* RM0456, p.3617 */
     STM32_CHIPID_H52_H53xx        = 0x478, /* RM0481, p.3085 */
     STM32_CHIPID_G4_CAT4          = 0x479,
     STM32_CHIPID_H5Ex_H5Fx        = 0x47A, /* STM32H5E4/H5E5/H5F4/H5F5, DBGMCU_IDCODE DEV_ID */
     STM32_CHIPID_H7Ax             = 0x480, /* RM0455, p.2863 */
-    STM32_CHIPID_U59x_U5Ax        = 0x481, /* RM0456, p.3604 */
-    STM32_CHIPID_U575_U585        = 0x482, /* RM0456, p.3604 */
+    STM32_CHIPID_U59x_U5Ax        = 0x481, /* RM0456, p.3617 */
+    STM32_CHIPID_U575_U585        = 0x482, /* RM0456, p.3617 */
     STM32_CHIPID_H72x             = 0x483, /* RM0468, p.3199 */
     STM32_CHIPID_H5xx             = 0x484, /* RM0481, p.3085 */
     STM32_CHIPID_U073xx_U083xx    = 0x489,
@@ -217,6 +225,10 @@ enum stm32_chipids {
 #define STM32L1_DBGMCU_APB1_FZ_WWDG_STOP        11
 #define STM32L1_DBGMCU_APB1_FZ_IWDG_STOP        12
 
+#define STM32L5_U3_U5_DBGMCU_APB1_FZR1 ((uint32_t) 0xe0044008)
+#define STM32L5_U3_U5_DBGMCU_APB1_FZR1_WWDG_STOP 11
+#define STM32L5_U3_U5_DBGMCU_APB1_FZR1_IWDG_STOP 12
+
 #define STM32H7_DBGMCU_APB1HFZ      ((uint32_t) 0x5c001054)
 #define STM32H7_DBGMCU_APB1HFZ_IWDG_STOP        18
 
@@ -226,6 +238,13 @@ enum stm32_chipids {
 
 #define STM32C0_RCC_AHBENR          ((uint32_t) 0x40021038) // RM0490 (Rev. 5), section 6.4.24 "RCC register map"
 #define STM32C0_RCC_DMAEN           ((uint32_t) 0x00000001) // DMAEN // RM0490 (Rev. 5), section 6.4.24 "RCC register map"
+
+// == STM32C5 == (RM0522)
+// C5 RCC register map: RCC_BASE = AHB3PERIPH_BASE(0x44020000) + 0x0C00,
+// AHB1ENR is at RCC_BASE + 0x088.
+// DMA clocks: LPDMA1EN@0 | LPDMA2EN@1.
+#define STM32C5_RCC_AHB1ENR 0x44020C88 // RM0522, RCC AHB1 peripheral clock enable register
+#define STM32C5_RCC_DMAEN 0x00000003   // LPDMA2EN | LPDMA1EN
 
 #define STM32F1_RCC_AHBENR          ((uint32_t) 0x40021014)
 #define STM32F1_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN
@@ -247,6 +266,31 @@ enum stm32_chipids {
 
 #define STM32L5_RCC_AHB1ENR         ((uint32_t) 0x40021048) // RM0438, p.91,377
 #define STM32L5_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN // RM0438, p.378
+#define STM32L5_PWR_CR1             ((uint32_t) 0x40007000) // RM0438, p.93,324
+#define STM32L5_PWR_CR1_VOS                     9
+
+#define STM32U3_RCC_BASE            ((uint32_t) 0x40030c00)   // RM0487, p.113
+#define STM32U3_RCC_AHB1ENR1        (STM32U3_RCC_BASE + 0x88) // RM0487, p.434
+#define STM32U3_RCC_AHB1_DMAEN      ((uint32_t) 0x00000001)   // GPDMA1EN // RM0487, p.442
+#define STM32U3_RCC_AHB1ENR2        (STM32U3_RCC_BASE + 0x94) // RM0487, p.444
+#define STM32U3_RCC_AHB2_PWREN      ((uint32_t) 0x00000004)   // RM0487, p.444
+#define STM32U3_RCC_CR              (STM32U3_RCC_BASE + 0x00) // RM0487, p.417
+#define STM32U3_RCC_CR_MSISON                   0
+#define STM32U3_RCC_CR_MSISRDY                  2
+#define STM32U3_RCC_CFGR4           (STM32U3_RCC_BASE + 0x28) // RM0487, p.478
+#define STM32U3_RCC_CFGR4_BOOSTSEL              0
+#define STM32U3_PWR_VOSR            ((uint32_t) 0x4003080c)   // RM0487, p.113,391
+#define STM32U3_PWR_VOSR_R1EN                   0
+#define STM32U3_PWR_VOSR_R2EN                   1
+#define STM32U3_PWR_VOSR_BOOSTEN                8
+#define STM32U3_PWR_VOSR_R1RDY                  16
+#define STM32U3_PWR_VOSR_R2RDY                  17
+#define STM32U3_PWR_VOSR_BOOSTRDY               24
+
+#define STM32U5_RCC_AHB1ENR         ((uint32_t) 0x46020c88) // RM0456, p.145,553
+#define STM32U5_RCC_AHB1_DMAEN      ((uint32_t) 0x00040001) // GPDMAEN | DMA2DEN // RM0456, p.553
+#define STM32U5_RCC_AHB3ENR         ((uint32_t) 0x46020c94) // RM0456, p.145,561
+#define STM32U5_RCC_AHB3_DMAEN      ((uint32_t) 0x00000200) // LPDMA1EN // RM0456, p.561
 
 #define STM32H7_RCC_AHB1ENR         ((uint32_t) 0x58024538)
 #define STM32H7_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN
@@ -261,15 +305,5 @@ enum stm32_chipids {
 #define STM32WB0_RCC_AHB_DMAEN      ((uint32_t) 0x00000001)
 #define STM32WB0_RCC_APB0ENR        ((uint32_t) 0x48400054)
 #define STM32WB0_RCC_APB0_WDGEN     ((uint32_t) 0x00004000)
-
-// == STM32C5 == (RM0522)
-// C5 RCC register map: RCC_BASE = AHB3PERIPH_BASE(0x44020000) + 0x0C00,
-// AHB1ENR is at RCC_BASE + 0x088.
-// DMA clocks: LPDMA1EN@0 | LPDMA2EN@1.
-#define STM32C5_RCC_AHB1ENR 0x44020C88 // RM0522, RCC AHB1 peripheral clock enable register
-#define STM32C5_RCC_DMAEN 0x00000003   // LPDMA2EN | LPDMA1EN
-
-#define STM32L5_PWR_CR1             ((uint32_t) 0x40007000) // RM0438, p.93,324
-#define STM32L5_PWR_CR1_VOS                     9
 
 #endif // STM32_H
