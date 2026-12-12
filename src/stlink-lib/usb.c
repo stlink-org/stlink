@@ -1285,6 +1285,12 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
 
         if(desc.idVendor != STLINK_USB_VID_ST) { continue; }
 
+        // Only ST-LINKs: other devices with the vendor id of ST, e.g. the virtual
+        // COM port of an STM32 application, can have a serial of the same length.
+        hw = stlink_hw_lookup(desc.idProduct);
+
+        if(hw == NULL) { continue; }
+
         if(bus >= 0) {
             // Bus and address are known without reading from the device, so the
             // caller's device is reached without opening any of the others.
@@ -1307,13 +1313,8 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
 
         // fixup version and protocol from the ST-LINK variant
         if(match) {
-            hw = stlink_hw_lookup(desc.idProduct);
-
-            if(hw != NULL) {
-                slu->protocol = hw->msc_framing ? 1 : 0;
-                sl->version.stlink_v = stlink_hw_major(hw);
-            }
-
+            slu->protocol = hw->msc_framing ? 1 : 0;
+            sl->version.stlink_v = stlink_hw_major(hw);
             break;
         }
     }
@@ -1379,10 +1380,10 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
     }
 
     // TODO: Could use the scanning technique from STM8 code here...
-    // Endpoints of the ST-LINK variant; an unknown product id gets the ST-LINK/V2 layout
-    slu->ep_rep = ((hw != NULL) ? hw->ep_rep : 1) | LIBUSB_ENDPOINT_IN;
-    slu->ep_req = ((hw != NULL) ? hw->ep_req : 2) | LIBUSB_ENDPOINT_OUT;
-    slu->ep_trace = ((hw != NULL) ? hw->ep_trace : 3) | LIBUSB_ENDPOINT_IN;
+    // Endpoints of the ST-LINK variant
+    slu->ep_rep = hw->ep_rep | LIBUSB_ENDPOINT_IN;
+    slu->ep_req = hw->ep_req | LIBUSB_ENDPOINT_OUT;
+    slu->ep_trace = hw->ep_trace | LIBUSB_ENDPOINT_IN;
 
     slu->sg_transfer_idx = 0;
     slu->cmd_len = (slu->protocol == 1) ? STLINK_SG_SIZE : STLINK_CMD_SIZE;
