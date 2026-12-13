@@ -11,20 +11,23 @@ st-util - Run GDB server to interact with STM32 device
 *st-util* \[\<ARGS>...]
 
 # DESCRIPTION
-Start a GDB server to interact with a STM32 device
-Run the main binary of the local package (src/main.rs).
+Start a GDB server to interact with a STM32 device.
 
 If a port number is not specified using the **--listen_port** option, the
 default **4242** port will be used.
 
 The STLink device to use can be specified using the --serial parameter.
 
+Before writing to flash, the target is reset through SWD and halted at the
+reset vector, so that the firmware on the target cannot interfere with the
+flash loader. This step is skipped with \--no-reset and \--connect-under-reset.
+
 # OPTIONS
 
 -h, \--help
 :   Print this message.
 
-\--version
+-V, \--version
 :   Print version information
 
 -v *XX*, \--verbose=*XX*
@@ -39,11 +42,23 @@ The STLink device to use can be specified using the --serial parameter.
 -m, \--multi
 :   Set gdb server to extended mode. st-util will continue listening for connections after disconnect.
 
--n, \--no-reset
+-n, \--no-reset, \--hot-plug
 :   Do not reset board on connection.
+
+-u, \--connect-under-reset
+:   Connect to the board before executing any instructions.
+
+-F *1800k*, \--freq=1M
+:   Set the frequency of the SWD/JTAG interface.
 
 \--semihosting
 :   Enable ARM Semihosting output on stdout
+
+\--serial *serial*
+:   Use a specific serial number.
+
+\--remote *host[:port]*
+:   Drive an ST-LINK served by st-server on another machine.
 
 # EXAMPLES
 

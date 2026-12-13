@@ -130,9 +130,6 @@ int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
                             "  --remote <host[:port]>\n"
                             "\t\t\tDrive an ST-LINK served by st-server on another machine.\n"
                             "\n"
-                            "The STLINK device to use can be specified in the environment\n"
-                            "variable STLINK_DEVICE on the format <USB_BUS>:<USB_ADDR>.\n"
-                            "\n"
     ;
 
 
@@ -302,8 +299,6 @@ static const char* const target_description =
     "       <reg name=\"lr\" bitsize=\"32\"/>"
     "       <reg name=\"pc\" bitsize=\"32\" type=\"code_ptr\"/>"
     "       <reg name=\"xpsr\" bitsize=\"32\" regnum=\"25\"/>"
-    "       <reg name=\"msp\" bitsize=\"32\" regnum=\"26\" type=\"data_ptr\" group=\"general\" />"
-    "       <reg name=\"psp\" bitsize=\"32\" regnum=\"27\" type=\"data_ptr\" group=\"general\" />"
     "       <reg name=\"control\" bitsize=\"8\" regnum=\"28\" type=\"int\" group=\"general\" />"
     "       <reg name=\"faultmask\" bitsize=\"8\" regnum=\"29\" type=\"int\" group=\"general\" />"
     "       <reg name=\"basepri\" bitsize=\"8\" regnum=\"30\" type=\"int\" group=\"general\" />"
@@ -341,6 +336,12 @@ static const char* const target_description =
     "       <reg name=\"s30\" bitsize=\"32\" type=\"float\" group=\"float\" />"
     "       <reg name=\"s31\" bitsize=\"32\" type=\"float\" group=\"float\" />"
     "       <reg name=\"fpscr\" bitsize=\"32\" type=\"int\" group=\"float\" />"
+    "   </feature>"
+    // GDB uses msp and psp to unwind an exception frame from the stack that was
+    // active before the exception only if they are part of the m-system feature.
+    "   <feature name=\"org.gnu.gdb.arm.m-system\">"
+    "       <reg name=\"msp\" bitsize=\"32\" regnum=\"26\" type=\"data_ptr\" group=\"general\" />"
+    "       <reg name=\"psp\" bitsize=\"32\" regnum=\"27\" type=\"data_ptr\" group=\"general\" />"
     "   </feature>"
     "</target>";
 
@@ -682,7 +683,19 @@ static int32_t flash_go(stlink_t *sl, st_state_t *st) {
     flash_loader_t fl;
 
     stlink_target_connect(sl, st->connect_mode);
-    stlink_force_debug(sl);
+
+    /* The flash loader runs from SRAM. The firmware that was running on the target
+     * may have set up the MPU to forbid execution from SRAM, which makes the loader
+     * fault. With the default connection mode, reset the target and halt the core
+     * before its first instruction. */
+    if(st->connect_mode == CONNECT_NORMAL) {
+        if(stlink_reset(sl, RESET_SOFT_AND_HALT)) {
+            ELOG("Failed to reset and halt the core\n");
+            goto error;
+        }
+    } else {
+        stlink_force_debug(sl);
+    }
 
     for(struct flash_block* fb = flash_root; fb; fb = fb->next) {
         ILOG("flash_erase: block %08x -> %04x\n", fb->addr, fb->length);
