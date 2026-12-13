@@ -299,19 +299,6 @@
   ((1 << STM32_FLASH_H7_SR_PGSERR) | (1 << STM32_FLASH_H7_SR_STRBERR) | \
    (1 << STM32_FLASH_H7_SR_WRPERR))
 
-// == STM32L0/L1/L4/L5 ==
-// Lx Flash registers
-#define STM32_FLASH_Lx_REGS_ADDR ((uint32_t) 0x40023c00)
-#define STM32_FLASH_Lx_ACR (STM32_FLASH_Lx_REGS_ADDR + 0x00)
-#define STM32_FLASH_Lx_PECR (STM32_FLASH_Lx_REGS_ADDR + 0x04)
-#define STM32_FLASH_Lx_PDKEYR (STM32_FLASH_Lx_REGS_ADDR + 0x08)
-#define STM32_FLASH_Lx_PEKEYR (STM32_FLASH_Lx_REGS_ADDR + 0x0c)
-#define STM32_FLASH_Lx_PRGKEYR (STM32_FLASH_Lx_REGS_ADDR + 0x10)
-#define STM32_FLASH_Lx_OPTKEYR (STM32_FLASH_Lx_REGS_ADDR + 0x14)
-#define STM32_FLASH_Lx_SR (STM32_FLASH_Lx_REGS_ADDR + 0x18)
-#define STM32_FLASH_Lx_OBR (STM32_FLASH_Lx_REGS_ADDR + 0x1c)
-#define STM32_FLASH_Lx_WRPR (STM32_FLASH_Lx_REGS_ADDR + 0x20)
-
 // == STM32L0 ==
 // L0 Flash registers
 #define STM32_FLASH_L0_REGS_ADDR ((uint32_t) 0x40022000)
@@ -337,6 +324,8 @@
 
 // == STM32L1 ==
 // L1 Flash registers
+#define STM32_FLASH_L1_REGS_ADDR ((uint32_t) 0x40023c00)
+
 #define STM32_FLASH_L1_FPRG 10
 #define STM32_FLASH_L1_PROG 3
 
@@ -386,57 +375,58 @@
 
 #define STM32_FLASH_L4_OPTR_DUALBANK 21
 
-// == STM32L5 == (RM0438, p.241)
-// L5 Flash registers
-#define STM32_FLASH_L5_REGS_ADDR ((uint32_t) 0x40022000)
-#define STM32_FLASH_L5_ACR (STM32_FLASH_L5_REGS_ADDR + 0x00)
-#define STM32_FLASH_L5_NSKEYR (STM32_FLASH_L5_REGS_ADDR + 0x08)
-#define STM32_FLASH_L5_OPTKEYR (STM32_FLASH_L5_REGS_ADDR + 0x10)
-#define STM32_FLASH_L5_NSSR (STM32_FLASH_L5_REGS_ADDR + 0x20)
-#define STM32_FLASH_L5_NSCR (STM32_FLASH_L5_REGS_ADDR + 0x28)
-#define STM32_FLASH_L5_ECCR (STM32_FLASH_L5_REGS_ADDR + 0x30)
-#define STM32_FLASH_L5_OPTR (STM32_FLASH_L5_REGS_ADDR + 0x40)
+// == STM32L5/STM32U3/STM32U5 == (RM0438, p. 239, RM0487 p. 114, RM0456, p. 360)
+// L5/U3/U5 Flash registers
+#define STM32_FLASH_L5_U3_U5_REGS_ADDR ((uint32_t) 0x40022000)
+#define STM32_FLASH_L5_U3_U5_NSKEYR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x08)
+#define STM32_FLASH_L5_U3_U5_OPTKEYR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x10)
+#define STM32_FLASH_L5_U3_U5_NSSR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x20)
+#define STM32_FLASH_L5_U3_U5_NSCR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x28)
+#define STM32_FLASH_L5_U3_U5_OPTR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x40)
 
-// L5/U5 secure flash registers (TrustZone enabled, RM0438 sec. 6.9, RM0456 sec. 7.9):
+// L5/U3/U5 secure flash registers (TrustZone enabled, RM0438 sec. 6.9, RM0487 sec. 7.10, RM0456
+// sec. 7.9):
 // accessible only with secure transfers, here through the secure peripheral alias.
 // SECCR/SECSR use the same bit positions as NSCR/NSSR (without the option byte bits).
-#define STM32_FLASH_L5_SEC_REGS_ADDR ((uint32_t) 0x50022000)
-#define STM32_FLASH_L5_SECKEYR (STM32_FLASH_L5_SEC_REGS_ADDR + 0x0c)
-#define STM32_FLASH_L5_SECSR (STM32_FLASH_L5_SEC_REGS_ADDR + 0x24)
-#define STM32_FLASH_L5_SECCR (STM32_FLASH_L5_SEC_REGS_ADDR + 0x2c)
-#define STM32_FLASH_L5_SECSR_ERROR_MASK (0x00fa)
+#define STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR ((uint32_t) 0x50022000)
+#define STM32_FLASH_L5_U3_U5_SECKEYR (STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR + 0x0c)
+#define STM32_FLASH_L5_U3_U5_SECSR (STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR + 0x24)
+#define STM32_FLASH_L5_U3_U5_SECCR (STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR + 0x2c)
+#define STM32_FLASH_L5_U3_U5_SECSR_ERROR_MASK (0x00fa)
 
-// FLASH_OPTR (RM0438, RM0456)
-#define STM32_FLASH_L5_OPTR_RDP_MASK (0xff)
-#define STM32_FLASH_L5_OPTR_RDP_LEVEL_0 (0xaa)
-#define STM32_FLASH_L5_OPTR_TZEN 31 /* Global TrustZone security enable */
+// FLASH_OPTR (RM0438, p. 225, RM0487, p. 280, RM0456, p. 342)
+#define STM32_FLASH_L5_U3_U5_OPTR_RDP_MASK (0xff)
+#define STM32_FLASH_L5_U3_U5_OPTR_RDP_LEVEL_0 (0xaa)
+#define STM32_FLASH_L5_U3_U5_OPTR_TZEN 31 /* Global TrustZone security enable */
 
-// FLASH_NSCR control registers (RM0438, p. 242)
-#define STM32_FLASH_L5_NSCR_NSPG 0        /* Program */
-#define STM32_FLASH_L5_NSCR_NSPER 1       /* Page erase */
-#define STM32_FLASH_L5_NSCR_NSMER1 2      /* Bank 1 erase */
-#define STM32_FLASH_L5_NSCR_NSPNB 3       /* Page number (7 bits) */
-#define STM32_FLASH_L5_NSCR_NSBKER 11     /* Bank select for page erase */
-#define STM32_FLASH_L5_NSCR_NSMER2 15     /* Bank 2 erase */
-#define STM32_FLASH_L5_NSCR_NSSTRT 16     /* Start command */
-#define STM32_FLASH_L5_NSCR_NSOPTSTRT 17  /* Start writing option bytes */
-#define STM32_FLASH_L5_NSCR_NSEOPIE 24
-#define STM32_FLASH_L5_NSCR_NSERRIE 25
-#define STM32_FLASH_L5_NSCR_OBL_LAUNCH 27 /* Option bytes reload */
-#define STM32_FLASH_L5_NSCR_OPTLOCK 30    /* Lock option bytes */
-#define STM32_FLASH_L5_NSCR_NSLOCK 31     /* Lock control register */
+// FLASH_NSCR control registers (RM0438, p. 220, RM0487, p. 273, RM0456, p. 336)
+#define STM32_FLASH_L5_U3_U5_NSCR_NSPG 0        /* Program */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSPER 1       /* Page erase */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSMER1 2      /* Bank 1 erase */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSPNB 3       /* Page number (7 bits) */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSBKER 11     /* Bank select for page erase */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSMER2 15     /* Bank 2 erase */
+#define STM32_FLASH_U3_U5_NSCR_BWR 14           /* Burst write */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSSTRT 16     /* Start command */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSOPTSTRT 17  /* Start writing option bytes */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSEOPIE 24
+#define STM32_FLASH_L5_U3_U5_NSCR_NSERRIE 25
+#define STM32_FLASH_L5_U3_U5_NSCR_OBL_LAUNCH 27 /* Option bytes reload */
+#define STM32_FLASH_L5_U3_U5_NSCR_OPTLOCK 30    /* Lock option bytes */
+#define STM32_FLASH_L5_U3_U5_NSCR_NSLOCK 31     /* Lock control register */
 
-// FLASH_NSSR status register (RM0438, p. 241)
-#define STM32_FLASH_L5_NSSR_NSEOP 0 /* End of Operation */
-#define STM32_FLASH_L5_NSSR_NSOPERR 1
-#define STM32_FLASH_L5_NSSR_NSPROGERR 3
-#define STM32_FLASH_L5_NSSR_NSWRPERR 4
-#define STM32_FLASH_L5_NSSR_NSPGAERR 5
-#define STM32_FLASH_L5_NSSR_NSSIZERR 6
-#define STM32_FLASH_L5_NSSR_NSPGSERR 7
-#define STM32_FLASH_L5_NSSR_OPTWERR 12
-#define STM32_FLASH_L5_NSSR_BSY 16  /* Busy */
-#define STM32_FLASH_L5_NSSR_ERROR_MASK (0x20fa)
+// FLASH_NSSR status register (RM0438, p. 217, RM0487, p. 270, RM0456, p. 333)
+#define STM32_FLASH_L5_U3_U5_NSSR_NSEOP 0       /* End of Operation */
+#define STM32_FLASH_L5_U3_U5_NSSR_NSOPERR 1
+#define STM32_FLASH_L5_U3_U5_NSSR_NSPROGERR 3
+#define STM32_FLASH_L5_U3_U5_NSSR_NSWRPERR 4
+#define STM32_FLASH_L5_U3_U5_NSSR_NSPGAERR 5
+#define STM32_FLASH_L5_U3_U5_NSSR_NSSIZERR 6
+#define STM32_FLASH_L5_U3_U5_NSSR_NSPGSERR 7
+#define STM32_FLASH_L5_U3_U5_NSSR_OPTWERR 13
+#define STM32_FLASH_L5_U3_U5_NSSR_BSY 16        /* Busy */
+#define STM32_FLASH_U3_U5_NSSR_WDW 17           /* Waiting for data */
+#define STM32_FLASH_L5_U3_U5_NSSR_ERROR_MASK (0x20fa)
 
 // == STM32H5 == (RM0481)
 // H5 non-secure flash registers. Bit positions and the dedicated clear-control

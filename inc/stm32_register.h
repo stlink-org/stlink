@@ -94,12 +94,12 @@
 #define STM32_REG_DBGMCU_CR_TRACE_IOEN_H5     (1U << 4)
 #define STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5    (1U << 5)
 
-/* STM32L5/U5:
+/* STM32L5/U3/U5:
  * Same two-bit layout as H5, different DBGMCU address.
  */
-#define STM32_REG_DBGMCU_CR_L5_U5             ((uint32_t) 0xe0044004) // Debug MCU Configuration Register
-#define STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U5  (1U << 4)
-#define STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U5 (1U << 5)
+#define STM32_REG_DBGMCU_CR_L5_U3_U5             ((uint32_t) 0xe0044004) // Debug MCU Configuration Register
+#define STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5  (1U << 4)
+#define STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5 (1U << 5)
 
 /* Data Watchpoint and Trace (DWT) Registers */
 #define STM32_REG_DWT_CTRL                    ((uint32_t) 0xe0001000) // DWT Control Register
