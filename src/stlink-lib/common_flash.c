@@ -212,7 +212,7 @@ static int32_t set_stm32u3_voltage_range_1(stlink_t *sl) {
     }
 
     return 0;
-};
+}
 
 uint32_t get_stm32l5_u3_u5_flash_base(stlink_t *sl) {
     return (sl->flash_secure ? STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR : STM32_FLASH_L5_U3_U5_REGS_ADDR);

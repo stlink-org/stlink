@@ -1101,18 +1101,16 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
                sl->flash_type == STM32_FLASH_TYPE_C0) {
 
         DLOG("Starting %3u page write\n", len / sl->flash_pgsz);
-        const uint8_t data_chunk_words = 2;
-        const uint8_t data_chunk_size = data_chunk_words * sizeof(uint32_t);
-        uint32_t data[data_chunk_words];
-        for (off = 0; off < len; off += data_chunk_size) {
-            if ((off % sl->flash_pgsz) >= (sl->flash_pgsz - data_chunk_size)) {
+        uint32_t data[2];
+        for (off = 0; off < len; off += sizeof(data)) {
+            if ((off % sl->flash_pgsz) >= (sl->flash_pgsz - sizeof(data))) {
                 stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1),
                                       (len / sl->flash_pgsz), false);
             }
 
-            memset(&data, 0xFF, data_chunk_size);
-            memcpy(&data, base + off, (len - off) < data_chunk_size ? (len - off) : data_chunk_size);
-            for (uint8_t i = 0; i < data_chunk_words; i++) {
+            memset(&data, 0xFF, sizeof(data));
+            memcpy(&data, base + off, (len - off) < sizeof(data) ? (len - off) : sizeof(data));
+            for (uint8_t i = 0; i < sizeof(data) / sizeof(data[0]); i++) {
                 stlink_write_debug32(sl, addr + off + i * sizeof(uint32_t), data[i]);
             }
 
