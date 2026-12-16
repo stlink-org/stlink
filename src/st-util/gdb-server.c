@@ -89,7 +89,16 @@ BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
 }
 #endif
 
-int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
+/**
+  * @brief  Private Helper Function
+  *         Parse the command line options of st-util.
+  * @param  argc Number of command line arguments
+  * @param  argv Command line arguments
+  * @param  st   State that receives the parsed settings
+  * @retval 0 in all cases; an invalid option terminates the program
+  * @note   Only used in this file, so it is static and needs no prototype.
+  */
+static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
     static struct option long_options[] = {
         {"help",                no_argument,       NULL, 'h'},
         {"verbose",             optional_argument, NULL, 'v'},
@@ -344,10 +353,67 @@ static const char* const target_description =
     "   </feature>"
     "</target>";
 
+/**
+  * @brief  Private Helper Function
+  *         Describe the flash memory as regions of a gdb memory map.
+  * @param  sl   Pointer to the stlink context
+  * @param  buf  Buffer that receives the <memory type="flash"> entries
+  * @param  size Size of buf in bytes
+  * @retval None
+  * @note   The block sizes come from stlink_calculate_pagesize(), so the regions
+  *         follow the flash size and the bank mode of the connected chip instead
+  *         of a fixed layout. Neighbouring blocks of equal size form one region.
+  */
+static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
+    uint32_t pgsz = sl->flash_pgsz; // stlink_calculate_pagesize() overwrites it
+    uint32_t end = sl->flash_base + sl->flash_size;
+    uint32_t addr = sl->flash_base;
+    uint32_t used = 0;
+
+    buf[0] = '\0';
+
+    while (addr < end) {
+        uint32_t start = addr;
+        uint32_t blocksize = stlink_calculate_pagesize(sl, addr);
+
+        if(blocksize == 0) { break; } // unknown layout, do not loop forever
+
+        do {
+            addr += blocksize;
+        } while (addr < end && stlink_calculate_pagesize(sl, addr) == blocksize);
+
+        if(addr > end) { addr = end; }
+
+        int32_t len = snprintf(buf + used, size - used,
+                               "  <memory type=\"flash\" start=\"0x%08x\" length=\"0x%x\">"
+                               "    <property name=\"blocksize\">0x%x</property>"
+                               "  </memory>",
+                               start, addr - start, blocksize);
+
+        if(len < 0 || (uint32_t) len >= size - used) {
+            buf[used] = '\0'; // drop the entry that did not fit
+            break;
+        }
+
+        used += (uint32_t) len;
+    }
+
+    sl->flash_pgsz = pgsz;
+}
+
+/**
+  * @brief  Build the gdb memory map of the connected chip.
+  * @param  sl Pointer to the stlink context
+  * @retval Memory map as XML string, allocated with malloc() and freed in serve()
+  * @note   F7 and F42x/F43x take their flash regions from make_flash_regions(),
+  *         because the sector layout of these chips depends on the flash size
+  *         and on the bank mode.
+  */
 char* make_memory_map(stlink_t *sl) {
     // this will be freed in serve()
     const uint32_t sz = 4096;
     char* map = malloc(sz);
+    char flash_regions[1024];
     map[0] = '\0';
 
     if(sl->chip_id == STM32_CHIPID_F4 ||
@@ -358,14 +424,20 @@ char* make_memory_map(stlink_t *sl) {
     } else if(sl->chip_id == STM32_CHIPID_F4_DE) {
         snprintf(map, sz, "%s", memory_map_template_F4_DE);
     } else if(sl->core_id == STM32_CORE_ID_M7F_SWD) {
+        make_flash_regions(sl, flash_regions, sizeof(flash_regions));
         snprintf(map, sz, memory_map_template_F7,
-                 sl->sram_size);
+                 sl->flash_size,
+                 sl->sram_size,
+                 flash_regions);
     } else if(sl->chip_id == STM32_CHIPID_H74xxx) {
         snprintf(map, sz, memory_map_template_H7,
                  sl->flash_size,
                  sl->flash_pgsz);
     } else if(sl->chip_id == STM32_CHIPID_F4_HD) {
-        snprintf(map, sz, "%s", memory_map_template_F4_HD);
+        make_flash_regions(sl, flash_regions, sizeof(flash_regions));
+        snprintf(map, sz, memory_map_template_F4_HD,
+                 sl->flash_size,
+                 flash_regions);
     } else if(sl->chip_id == STM32_CHIPID_F2) {
         snprintf(map, sz, memory_map_template_F2,
                  sl->flash_size,

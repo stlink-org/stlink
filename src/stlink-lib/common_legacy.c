@@ -136,8 +136,8 @@ static void stop_wdg_in_debug(stlink_t *sl) {
         }
         break;
     case STM32_FLASH_TYPE_H7:
-        dbgmcu_cr = STM32H7_DBGMCU_APB1HFZ;
-        set = (1 << STM32H7_DBGMCU_APB1HFZ_IWDG_STOP);
+        dbgmcu_cr = STM32H7_DBGMCU_APB4FZ1;
+        set = (1 << STM32H7_DBGMCU_APB4FZ1_IWDG_STOP);
         break;
     case STM32_FLASH_TYPE_C0:
         // C0 shares the F0 DBGMCU at 0x40015800 (RM0490); previously no case

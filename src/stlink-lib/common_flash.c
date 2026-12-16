@@ -163,6 +163,9 @@ static uint32_t get_flash_sr_error_mask(stlink_t *sl) {
     case STM32_FLASH_TYPE_L0_L1:
         if(get_stm32l0_flash_base(sl) == STM32_FLASH_Lx_REGS_ADDR) {
             mask = STM32_FLASH_L1_SR_ERROR_MASK;
+            if(sl->chip_id != STM32_CHIPID_L1_MD && sl->chip_id != STM32_CHIPID_L1_CAT2) {
+                mask |= (1 << STM32_FLASH_L1_SR_OPTVERRUSR);
+            }
         } else {
             mask = STM32_FLASH_L0_SR_ERROR_MASK;
         }

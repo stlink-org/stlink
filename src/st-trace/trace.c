@@ -27,10 +27,14 @@
   *           L5/U5:      DBGMCU at 0xE0044000, same layout as C5/H5
   *           H7:         DBGMCU at 0x5C001000, no TRACE_IOEN at all; needs
   *                       TRACECLKEN, D1DBGCKEN and D3DBGCKEN (verified on H753)
+  *         DBG_SLEEP (bit 0) is reserved on H5, L5 and U5 and is not set there.
   */
 static bool stlink_trace_configure_dbgmcu(stlink_t *stlink) {
-    uint32_t common = STM32_REG_DBGMCU_CR_DBG_SLEEP | STM32_REG_DBGMCU_CR_DBG_STOP |
-                      STM32_REG_DBGMCU_CR_DBG_STANDBY;
+    uint32_t common = STM32_REG_DBGMCU_CR_DBG_STOP | STM32_REG_DBGMCU_CR_DBG_STANDBY;
+
+    if(stlink->flash_type != STM32_FLASH_TYPE_H5 && stlink->flash_type != STM32_FLASH_TYPE_L5_U5) {
+        common |= STM32_REG_DBGMCU_CR_DBG_SLEEP;
+    }
 
     switch (stlink->flash_type) {
     case STM32_FLASH_TYPE_H7:
@@ -122,6 +126,24 @@ static uint32_t stlink_trace_read_prescaler(stlink_t *stlink) {
 
     stlink_read_debug32(stlink, prescaler_reg, &prescaler);
     return (prescaler);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Log how the firmware can set the clock prescaler of the trace port.
+  * @param  stlink          Pointer to the connected stlink context
+  * @param  trace_frequency Requested SWO frequency in Hz
+  * @retval None
+  * @note   The H7 has no TPIU at 0xE0040000; its prescaler is SWO_CODR, so the
+  *         TPI->ACPR line would name a register that does not exist there.
+  */
+static void stlink_trace_log_prescaler_hint(stlink_t *stlink, uint32_t trace_frequency) {
+    if(stlink->flash_type == STM32_FLASH_TYPE_H7) {
+        WLOG("  SWO_CODR (0x%08x) = <system clock in Hz> / %u - 1;\n",
+             STM32_REG_H7_SWO_CODR, trace_frequency);
+    } else {
+        WLOG("  TPI->ACPR = HAL_RCC_GetHCLKFreq() / %u - 1;\n", trace_frequency);
+    }
 }
 
 
@@ -364,7 +386,7 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
              "a --clock=XX command\n");
         WLOG("line option or set it in your device's clock initialization routine, "
              "such as with:\n");
-        WLOG("  TPI->ACPR = HAL_RCC_GetHCLKFreq() / %d - 1;\n", trace_frequency);
+        stlink_trace_log_prescaler_hint(stlink, trace_frequency);
     }
     ILOG("Trace frequency set to %d Hz.\n", trace_frequency);
 
@@ -523,7 +545,7 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
              "option.\n");
         WLOG("Try setting the trace speed in your device's clock initialization "
              "routine:\n");
-        WLOG("  TPI->ACPR = HAL_RCC_GetHCLKFreq() / %d - 1;\n", trace_frequency);
+        stlink_trace_log_prescaler_hint(stlink, trace_frequency);
     }
 
     WLOG("Diagnostic Information:\n");

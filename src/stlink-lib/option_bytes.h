@@ -148,7 +148,7 @@ int32_t stlink_read_option_control_register32(stlink_t *sl, uint32_t *option_byt
 int32_t stlink_write_option_control_register32(stlink_t *sl, uint32_t option_cr);
 
 /**
- * Read the option control register 1 (STM32F7 only).
+ * Read the option control register 1 (STM32F7 and STM32F42x/F43x/F469/F479 only).
  * @param sl          device handle
  * @param option_byte receives the register value
  * @return            0 on success, -1 on error or for an unsupported device
@@ -156,8 +156,10 @@ int32_t stlink_write_option_control_register32(stlink_t *sl, uint32_t option_cr)
 int32_t stlink_read_option_control_register1_32(stlink_t *sl, uint32_t *option_byte);
 
 /**
- * Write the option control register 1 (STM32F7 only).
- * Unlocks and locks the flash and the option bytes.
+ * Write the option control register 1 (STM32F7 and STM32F42x/F43x/F469/F479 only).
+ * Unlocks and locks the flash and the option bytes. On STM32F4 the option bytes
+ * of bank 1 (FLASH_OPTCR) are programmed again with their current value, because
+ * both banks can only be updated together.
  * @param sl         device handle
  * @param option_cr1 new register value
  * @return           0 on success, -1 on error or for an unsupported device

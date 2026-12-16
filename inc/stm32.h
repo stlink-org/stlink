@@ -218,8 +218,9 @@ enum stm32_chipids {
 #define STM32L1_DBGMCU_APB1_FZ_WWDG_STOP        11
 #define STM32L1_DBGMCU_APB1_FZ_IWDG_STOP        12
 
-#define STM32H7_DBGMCU_APB1HFZ      ((uint32_t) 0x5c001054)
-#define STM32H7_DBGMCU_APB1HFZ_IWDG_STOP        18
+// H7: the independent watchdog is frozen through DBGMCU_APB4FZ1 (bit 18, WDGLSD1 in RM0433)
+#define STM32H7_DBGMCU_APB4FZ1      ((uint32_t) 0x5c001054)
+#define STM32H7_DBGMCU_APB4FZ1_IWDG_STOP        18
 
 #define STM32WB_DBGMCU_APB1FZR1     ((uint32_t) 0xe004203c)
 #define STM32WB_DBGMCU_APB1FZR1_WWDG_STOP       11
@@ -269,7 +270,7 @@ enum stm32_chipids {
 #define STM32L1_RCC_DMAEN           ((uint32_t) 0x03000000) // DMA2EN | DMA1EN
 
 #define STM32L5_RCC_AHB1ENR         ((uint32_t) 0x40021048) // RM0438, p.91,377
-#define STM32L5_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN // RM0438, p.378
+#define STM32L5_RCC_DMAEN           ((uint32_t) 0x00000007) // DMAMUX1EN | DMA2EN | DMA1EN // RM0438
 
 #define STM32H7_RCC_AHB1ENR         ((uint32_t) 0x58024538)
 #define STM32H7_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN

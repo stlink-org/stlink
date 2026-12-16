@@ -28,11 +28,13 @@
 
 /** @cond STLINK_INTERNAL */
 /**
- * Milliseconds of the wall clock, for timeouts (wraps around).
+ * @brief  Milliseconds of the wall clock, for timeouts (wraps around).
  * @ingroup api_internal
- * @return the time in ms
+ * @note   Declared with (void): an empty parameter list is no prototype in C
+ *         and raised -Wmissing-prototypes at the definition.
+ * @retval Time in ms
  */
-uint32_t time_ms();
+uint32_t time_ms(void);
 /** @endcond */
 
 /**
