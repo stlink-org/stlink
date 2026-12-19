@@ -124,8 +124,7 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
  * @param len  number of bytes
  * @return     0 on success, -1 on error
  *
- * @bug Reads past the end of @p base: up to 15 bytes on STM32L5/U5 (the length
- *      is rounded up to 16 bytes) and up to 3 bytes on STM32L0/L1 (word reads).
+ * @bug Reads past the end of @p base: up to 3 bytes on STM32L0/L1 (word reads).
  *      On STM32H7 the last partial 64 byte block is completed with stale data
  *      from stlink_t::q_buf, which is programmed behind the data (not caught by
  *      the verification, which only compares @p len bytes).

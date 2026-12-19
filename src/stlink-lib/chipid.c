@@ -54,6 +54,18 @@ struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chip_id) {
     return (params);
 }
 
+void stlink_register_chipid(struct stlink_chipid_params *params) {
+    if(params == NULL) { return; }
+ 
+    // linking an entry a second time would close the list to a loop
+    for(struct stlink_chipid_params *entry = devicelist; entry != NULL; entry = entry->next) {
+        if(entry == params) { return; }
+    }
+ 
+    params->next = devicelist;
+    devicelist = params;
+}
+
 void process_chipfile(char *fname) {
     FILE *fp;
     char *p, buf[256];
@@ -124,8 +136,12 @@ void process_chipfile(char *fname) {
                 ts->flash_type = STM32_FLASH_TYPE_L0_L1;
             } else if(strcmp(value, "L4") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_L4;
-            } else if(strcmp(value, "L5_U5") == 0) {
-                ts->flash_type = STM32_FLASH_TYPE_L5_U5;
+            } else if(strcmp(value, "L5") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_L5;
+            } else if(strcmp(value, "U3") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_U3;
+            } else if(strcmp(value, "U5") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_U5;
             } else if(strcmp(value, "WB_WL") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_WB_WL;
             } else if(strcmp(value, "WB0") == 0) {

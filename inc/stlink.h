@@ -167,6 +167,9 @@ enum target_state {
 /** Size of the command buffer stlink_t::c_buf (internal) */
 #define C_BUF_LEN                             32
 
+/* Maximum amount of RCC registers that are used for enabling DMAs */
+#define RCC_DMA_BKP_COUNT_MAX                  2
+
 /**
  * Core registers of the target.
  * Filled by stlink_read_all_regs(), stlink_read_reg(), stlink_read_unsupported_reg()
@@ -196,10 +199,10 @@ typedef uint32_t stm32_addr_t;
  * stlink_flashloader_stop(). The caller only provides the storage.
  */
 typedef struct flash_loader {
-    stm32_addr_t loader_addr; ///< loader sram addr
-    stm32_addr_t buf_addr;    ///< buffer sram address
-    uint32_t rcc_dma_bkp;     ///< backup RCC DMA enable state
-    uint32_t iwdg_kr;         ///< IWDG key register address
+    stm32_addr_t loader_addr;                     ///< loader sram addr
+    stm32_addr_t buf_addr;                        ///< buffer sram address
+    uint32_t rcc_dma_bkp[RCC_DMA_BKP_COUNT_MAX];  ///< backup RCC DMA enable states
+    uint32_t iwdg_kr;                             ///< IWDG key register address
 } flash_loader_t;
 
 /** Decoded CPUID register of the Cortex-M core, see stlink_cpu_id() */
@@ -572,9 +575,10 @@ bool stlink_is_core_halted(stlink_t *sl);
  *
  * Also freezes the watchdogs while the core is halted (DBGMCU), so the target
  * is not reset by them during a debug session: the independent and the window
- * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, WB and WL, the
- * independent watchdog on STM32H7. On STM32WB0, which has no such freeze bit,
- * the watchdog is disabled instead. Other families are left unchanged.
+ * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, L5, U3, U5, WB
+ * and WL, the independent watchdog on STM32H7. On STM32WB0, which has no such
+ * freeze bit, the watchdog is disabled instead. Other families are left
+ * unchanged.
  *
  * @param sl device handle
  * @return   0 on success, -1 on error

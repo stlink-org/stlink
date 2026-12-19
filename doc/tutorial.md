@@ -24,7 +24,7 @@ Example to read and write option bytes:
 ./st-flash --debug write option_bytes_dump.bin 0x1FFF7800
 ```
 
-### st-flash: Secure flash on STM32L5/U5 with TrustZone enabled
+### st-flash: Secure flash on STM32L5/U3/U5 with TrustZone enabled
 
 When TrustZone is enabled (`FLASH_OPTR.TZEN = 1`), the secure part of the flash is accessed through the secure alias starting at `0x0C000000`. `st-flash` detects addresses within this range and then erases, writes and reads the flash through the secure flash registers using secure transfers:
 
@@ -100,7 +100,7 @@ SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="374b", \
 
 and the `idVendor` of `0483` and `idProduct` of `374b` matches the vendor id from the `lsusb` output.
 
-Make sure that you have all 3 files from [/config/udev/rules.d](https://github.com/stlink-org/stlink/tree/master/config/udev/rules.d) in your `/lib/udev/rules.d` directory. After copying new files or editing existing files in `/lib/udev/rules.d` you should run the following:
+Make sure that you have all files from [/config/udev/rules.d](https://github.com/stlink-org/stlink/tree/master/config/udev/rules.d) in your `/lib/udev/rules.d` directory. After copying new files or editing existing files in `/lib/udev/rules.d` you should run the following:
 
 ```
 sudo udevadm control --reload-rules
@@ -109,7 +109,7 @@ sudo udevadm trigger
 
 to ensure that the rules actually take effect. Using the trigger command means that you shouldn't need to unplug and replug the device, but you might want to try that for good measure as well.
 
-If the VID:PID of your device doesn't match those in any of the 3 files, then you may need to create a custom rule file to match your VID:PID.
+The stlink tools only use ST-LINKs whose VID:PID is listed in these files. A custom rule file for another VID:PID does not make a device usable.
 
 ### b) NOTE: Chinese Fake-Chips CKS32F103C8T6 or CS32F103C8T6 being marked as "STM32F103C8T6"
 

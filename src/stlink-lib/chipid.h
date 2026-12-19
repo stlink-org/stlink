@@ -54,10 +54,27 @@ struct stlink_chipid_params {
 /**
  * Look up a device in the chip database.
  * @param chipid device id (stlink_t::chip_id)
- * @return       the parameters of the device, owned by the library, or NULL if the
- *               id is unknown or no chip description file was loaded
+ * @return       the parameters of the device, or NULL if the id is not in the chip
+ *               database. Entries read from chip description files are owned by
+ *               the library, see stlink_register_chipid() for the others.
  */
 struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chipid);
+
+/**
+ * @brief  Add a device to the chip database without a chip description file.
+ * @note   The chip database is a linked list through stlink_chipid_params::next,
+ *         so the entry is linked in place and not copied: @p params and the
+ *         strings it points to must stay valid. The library never frees it.
+ *         Adding an entry that is already in the database is ignored.
+ * @note   The entry is put in front of the database and takes precedence over
+ *         an entry with the same chip_id. init_chipids() replaces the database
+ *         including the entries added here: add them after init_chipids(), or
+ *         do not call init_chipids() at all. Not thread safe.
+ * @param  params parameters of the device, the member next is set by this
+ *                function; NULL is ignored
+ * @retval None
+ */
+void stlink_register_chipid(struct stlink_chipid_params *params);
 
 /** @} */
 
