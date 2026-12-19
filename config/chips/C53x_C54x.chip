@@ -9,6 +9,6 @@ flash_pagesize 0x2000        // 8 KB
 sram_size 0x10000            // 64 KB
 bootrom_base 0x0bf80080
 bootrom_size 0x8400          // 33 KB
-option_base 0x40022050        // FLASH_OPTSR_CUR, read only
+option_base 0x40022050       // FLASH_OPTSR_CUR
 option_size 0x04
 flags swo dualbank

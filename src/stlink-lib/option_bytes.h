@@ -93,13 +93,15 @@ int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte);
  * L1, L4, L5, U5, WB and WL the option bytes are then reloaded (OBL_LAUNCH),
  * which resets the target; on F2, F4, F7 and H7 they take effect at the next reset.
  *
- * Supported families: STM32C0, F0, F1, F2, F3, F4, F7, G0, G4, H7, L0, L1, L4,
- * L5, U5, WB, WL, if the chip description defines the option bytes
+ * Supported families: STM32C0, C5, F0, F1, F2, F3, F4, F7, G0, G4, H5, H7, L0,
+ * L1, L4, L5, U5, WB, WL, if the chip description defines the option bytes
  * (stlink_t::option_base not 0; not the case for some F4 devices). The handling
  * of @p addr and @p len differs per family: STM32C0, F2, F4, G0, G4 and L4 write
  * only the first 32 bit word of @p base to the option register; STM32F0/F1/F3
  * require @p addr = 0x1FFFF800 and at least 12 bytes. On STM32H5 and C5 the
- * option bytes can only be read (stlink_read_option_bytes32()), writing is refused.
+ * first 32 bit word is programmed through FLASH_OPTSR_PRG; a value that changes
+ * PRODUCT_STATE (H5) or RDP_LEVEL (C5) in bits 15:8 is refused, and the device
+ * should be reset afterwards.
  *
  * @warning Wrong option bytes can lock the device permanently (read
  *          protection level 2, write protection, boot configuration).

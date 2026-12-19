@@ -929,6 +929,81 @@ int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Program the option status register of STM32H5 and STM32C5.
+  * @param  sl   Pointer to the stlink context
+  * @param  base New value of FLASH_OPTSR (4 bytes)
+  * @retval 0 on success, -1 on failure or if the request is refused
+  * @note   The new value is written to FLASH_OPTSR_PRG and programmed with
+  *         OPTSTRT in FLASH_OPTCR, which the caller has unlocked.
+  *         Bits 15:8 hold PRODUCT_STATE (H5) or RDP_LEVEL (C5). Closing a
+  *         device needs no authentication, opening it again does (debug
+  *         authentication on H5, OEM key on C5), so a value that changes these
+  *         bits is refused. The device should be reset afterwards: the
+  *         reference manuals require a reset for some of the option bits and
+  *         recommend it for the others.
+  */
+static int32_t stlink_write_option_bytes_h5_c5(stlink_t *sl, uint8_t *base) {
+    uint32_t optcr_reg = STM32_FLASH_H5_OPTCR;
+    uint32_t optsr_cur_reg = STM32_FLASH_H5_OPTSR_CUR;
+    uint32_t optsr_prg_reg = STM32_FLASH_H5_OPTSR_PRG;
+    uint32_t sr_reg = STM32_FLASH_H5_NSSR;
+    uint32_t state_mask = STM32_FLASH_H5_OPTSR_PRODUCT_STATE_MASK;
+    uint32_t buffer_mask = (1u << STM32_FLASH_H5_NSSR_WBNE) | (1u << STM32_FLASH_H5_NSSR_DBNE);
+    uint32_t optstrt = (1u << STM32_FLASH_H5_OPTCR_OPTSTRT);
+    uint32_t data, val;
+
+    if(sl->flash_type == STM32_FLASH_TYPE_C5) {
+        optcr_reg = STM32_FLASH_C5_OPTCR;
+        optsr_cur_reg = STM32_FLASH_C5_OPTSR_CUR;
+        optsr_prg_reg = STM32_FLASH_C5_OPTSR_PRG;
+        sr_reg = STM32_FLASH_C5_SR;
+        state_mask = STM32_FLASH_C5_OPTSR_RDP_LEVEL_MASK;
+        buffer_mask = (1u << STM32_FLASH_C5_SR_WBNE) | (1u << STM32_FLASH_C5_SR_DBNE);
+        optstrt = (1u << STM32_FLASH_C5_OPTCR_OPTSTRT);
+    }
+
+    write_uint32((unsigned char *)&data, *(uint32_t *)(base));
+
+    if(stlink_read_debug32(sl, optsr_cur_reg, &val)) {
+        ELOG("Failed to read the current option bytes\n");
+        return (-1);
+    }
+
+    if((data ^ val) & state_mask) {
+        ELOG("Changing the product state or RDP level (bits 15:8) is refused: %#010x -> %#010x\n", val, data);
+        return (-1);
+    }
+
+    // the caller has waited for BSY, both buffers have to be empty as well
+    if(stlink_read_debug32(sl, sr_reg, &val) || (val & buffer_mask)) {
+        ELOG("Flash write buffer or data buffer is not empty\n");
+        return (-1);
+    }
+
+    clear_flash_error(sl);
+
+    WLOG("Writing option bytes %#10x to %#10x\n", data, optsr_prg_reg);
+    stlink_write_debug32(sl, optsr_prg_reg, data);
+
+    // start the option byte change
+    if(stlink_read_debug32(sl, optcr_reg, &val)) {
+        ELOG("Failed to read the option control register\n");
+        return (-1);
+    }
+
+    stlink_write_debug32(sl, optcr_reg, val | optstrt);
+    wait_flash_busy(sl);
+
+    if(check_flash_error(sl)) {
+        return (-1);
+    }
+
+    ILOG("Option bytes programmed, the device should be reset now\n");
+    return (0);
+}
+
+/**
  * Write option bytes
  * @param sl
  * @param addr of the memory mapped option bytes
@@ -941,13 +1016,6 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
 
     if(sl->option_base == 0) {
         ELOG("Option bytes writing is currently not supported for connected chip\n");
-        return (-1);
-    }
-
-    // H5 and C5: the option bytes can be read (FLASH_OPTSR_CUR), programming them is
-    // not implemented; refuse before the flash gets unlocked
-    if(sl->flash_type == STM32_FLASH_TYPE_H5 || sl->flash_type == STM32_FLASH_TYPE_C5) {
-        ELOG("Option bytes writing is currently not implemented for connected chip\n");
         return (-1);
     }
 
@@ -1005,6 +1073,10 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
         break;
     case STM32_FLASH_TYPE_L5_U5:
         ret = stlink_write_option_bytes_l5(sl, addr, base, len);
+        break;
+    case STM32_FLASH_TYPE_H5:
+    case STM32_FLASH_TYPE_C5:
+        ret = stlink_write_option_bytes_h5_c5(sl, base);
         break;
     default:
         ELOG("Option bytes writing is currently not implemented for connected chip\n");

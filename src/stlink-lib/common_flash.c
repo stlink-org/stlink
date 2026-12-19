@@ -405,6 +405,29 @@ static inline int32_t write_flash_sr(stlink_t *sl, uint32_t bank, uint32_t val) 
     return stlink_write_debug32(sl, sr_reg, val);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Tell whether CRCRDERR is set in a flash status register of the STM32H7.
+  * @param  sl     Pointer to the stlink context
+  * @param  sr_reg Address of FLASH_SR1 or FLASH_SR2
+  * @retval Bit mask of CRCRDERR if the flag is set, 0 if it is clear or the
+  *         register could not be read
+  * @note   Chip id 0x450 covers the H745/747/755/757, which have CRCRDERR, and
+  *         the H742/743/750/753, where the bit is reserved, so the error mask
+  *         leaves the flag out for this id. Clearing it only where it reads as
+  *         set covers the first group without writing a reserved bit on the
+  *         second.
+  */
+static uint32_t get_h7_crcrderr_flag(stlink_t *sl, uint32_t sr_reg) {
+    uint32_t sr = 0;
+
+    if(stlink_read_debug32(sl, sr_reg, &sr)) {
+        return (0);
+    }
+
+    return (sr & (1 << STM32_FLASH_H7_SR_CRCRDERR));
+}
+
 void clear_flash_error(stlink_t *sl) {
     uint32_t mask = get_flash_sr_error_mask(sl);
 
@@ -430,9 +453,9 @@ void clear_flash_error(stlink_t *sl) {
         break;
     case STM32_FLASH_TYPE_H7:
         // write_flash_sr() resolves to FLASH_CCR1/CCR2 here (SR1/SR2 are read-only)
-        write_flash_sr(sl, BANK_1, mask);
+        write_flash_sr(sl, BANK_1, mask | get_h7_crcrderr_flag(sl, STM32_FLASH_H7_SR1));
         if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-            write_flash_sr(sl, BANK_2, mask);
+            write_flash_sr(sl, BANK_2, mask | get_h7_crcrderr_flag(sl, STM32_FLASH_H7_SR2));
         }
         break;
     case STM32_FLASH_TYPE_H5:
@@ -867,6 +890,14 @@ int32_t lock_flash_option(stlink_t *sl) {
         optcr_reg = STM32_FLASH_Gx_CR;
         optlock_shift = STM32_FLASH_Gx_CR_OPTLOCK;
         break;
+    case STM32_FLASH_TYPE_H5:
+        optcr_reg = STM32_FLASH_H5_OPTCR;
+        optlock_shift = STM32_FLASH_H5_OPTCR_OPTLOCK;
+        break;
+    case STM32_FLASH_TYPE_C5:
+        optcr_reg = STM32_FLASH_C5_OPTCR;
+        optlock_shift = STM32_FLASH_C5_OPTCR_OPTLOCK;
+        break;
     case STM32_FLASH_TYPE_H7:
         optcr_reg = STM32_FLASH_H7_OPTCR;
         optlock_shift = STM32_FLASH_H7_OPTCR_OPTLOCK;
@@ -965,6 +996,14 @@ static bool is_flash_option_locked(stlink_t *sl) {
         optcr_reg = STM32_FLASH_Gx_CR;
         optlock_shift = STM32_FLASH_Gx_CR_OPTLOCK;
         break;
+    case STM32_FLASH_TYPE_H5:
+        optcr_reg = STM32_FLASH_H5_OPTCR;
+        optlock_shift = STM32_FLASH_H5_OPTCR_OPTLOCK;
+        break;
+    case STM32_FLASH_TYPE_C5:
+        optcr_reg = STM32_FLASH_C5_OPTCR;
+        optlock_shift = STM32_FLASH_C5_OPTCR_OPTLOCK;
+        break;
     case STM32_FLASH_TYPE_H7:
         optcr_reg = STM32_FLASH_H7_OPTCR;
         optlock_shift = STM32_FLASH_H7_OPTCR_OPTLOCK;
@@ -1026,6 +1065,12 @@ static int32_t unlock_flash_option(stlink_t *sl) {
     case STM32_FLASH_TYPE_G0:
     case STM32_FLASH_TYPE_G4:
         optkey_reg = STM32_FLASH_Gx_OPTKEYR;
+        break;
+    case STM32_FLASH_TYPE_H5:
+        optkey_reg = STM32_FLASH_H5_OPTKEYR;
+        break;
+    case STM32_FLASH_TYPE_C5:
+        optkey_reg = STM32_FLASH_C5_OPTKEYR;
         break;
     case STM32_FLASH_TYPE_H7:
         optkey_reg = STM32_FLASH_H7_OPT_KEYR;
@@ -1442,6 +1487,11 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
 
             DLOG("EraseFlash - Sector:0x%x Size:0x%x\n", sector,
                  stlink_calculate_pagesize(sl, flashaddr));
+
+            // with two banks the SNB values of bank 2 (sectors 12 to 23) start at 16
+            if((sl->chip_flags & CHIP_F_HAS_DUAL_BANK) && sector >= 12) {
+                sector += 4;
+            }
 
             write_flash_cr_snb(sl, sector, BANK_1);
         }
