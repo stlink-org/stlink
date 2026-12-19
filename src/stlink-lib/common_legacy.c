@@ -160,12 +160,6 @@ static void stop_wdg_in_debug(stlink_t *sl) {
         set = (1 << STM32C5_H5_DBGMCU_APB1_FZ_IWDG_STOP) |
               (1 << STM32C5_H5_DBGMCU_APB1_FZ_WWDG_STOP);
         break;
-    case STM32_FLASH_TYPE_L5_U5:
-        // L5/U5 keep DBGMCU at 0xE0044000
-        dbgmcu_cr = STM32L5_U5_DBGMCU_APB1_FZ;
-        set = (1 << STM32L5_U5_DBGMCU_APB1_FZ_IWDG_STOP) |
-              (1 << STM32L5_U5_DBGMCU_APB1_FZ_WWDG_STOP);
-        break;
     case STM32_FLASH_TYPE_WB_WL:
         dbgmcu_cr = STM32WB_DBGMCU_APB1FZR1;
         set = (1 << STM32WB_DBGMCU_APB1FZR1_IWDG_STOP) |

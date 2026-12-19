@@ -25,15 +25,17 @@
   * @note   The register moved and its layout changed across families:
   *           F/G4/L4/WB: DBGMCU at 0xE0042000, TRACE_IOEN at bit 5
   *           C5/H5:      DBGMCU at 0x44024000, TRACE_IOEN at bit 4, TRACE_EN at 5
-  *           L5/U5:      DBGMCU at 0xE0044000, same layout as C5/H5
+  *           L5/U3/U5:   DBGMCU at 0xE0044000, same layout as C5/H5
   *           H7:         DBGMCU at 0x5C001000, no TRACE_IOEN at all; needs
   *                       TRACECLKEN, D1DBGCKEN and D3DBGCKEN (verified on H753)
-  *         DBG_SLEEP (bit 0) is reserved on H5, L5 and U5 and is not set there.
+  *         DBG_SLEEP (bit 0) is reserved on H5, L5 and U5 and is not set there;
+  *         U3 is handled like L5 and U5.
   */
 static bool stlink_trace_configure_dbgmcu(stlink_t *stlink) {
     uint32_t common = STM32_REG_DBGMCU_CR_DBG_STOP | STM32_REG_DBGMCU_CR_DBG_STANDBY;
 
-    if(stlink->flash_type != STM32_FLASH_TYPE_H5 && stlink->flash_type != STM32_FLASH_TYPE_L5_U5) {
+    if(stlink->flash_type != STM32_FLASH_TYPE_H5 && stlink->flash_type != STM32_FLASH_TYPE_L5 &&
+       stlink->flash_type != STM32_FLASH_TYPE_U3 && stlink->flash_type != STM32_FLASH_TYPE_U5) {
         common |= STM32_REG_DBGMCU_CR_DBG_SLEEP;
     }
 
@@ -48,10 +50,12 @@ static bool stlink_trace_configure_dbgmcu(stlink_t *stlink) {
         return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR_H5,
                                      common | STM32_REG_DBGMCU_CR_TRACE_IOEN_H5 |
                                          STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5) == 0);
-    case STM32_FLASH_TYPE_L5_U5:
-        return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR_L5_U5,
-                                     common | STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U5 |
-                                         STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U5) == 0);
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U3:
+    case STM32_FLASH_TYPE_U5:
+        return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR_L5_U3_U5,
+                                     common | STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5 |
+                                         STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5) == 0);
     default:
         return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR,
                                      common | STM32_REG_DBGMCU_CR_TRACE_IOEN |
@@ -343,35 +347,10 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
     stlink_write_debug32(stlink, STM32_REG_DWT_FUNCTION3, 0);
     stlink_write_debug32(stlink, STM32_REG_DWT_CTRL, 0);
 
-    uint32_t dbg_cr_reg;
-    uint32_t dbg_cr_val = STM32_REG_DBGMCU_CR_DBG_STOP | STM32_REG_DBGMCU_CR_DBG_STANDBY |
-                          STM32_REG_DBGMCU_CR_TRACE_MODE_ASYNC;
-
-    switch (stlink->chip_id) {
-    case STM32_CHIPID_H5xx:
-    case STM32_CHIPID_H52_H53xx:
-        dbg_cr_reg = STM32_REG_DBGMCU_CR_H5;
-        dbg_cr_val |= STM32_REG_DBGMCU_CR_TRACE_IOEN_H5 | STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5;
-        break;
-    case STM32_CHIPID_L5x2xx:
-    case STM32_CHIPID_U356_U366:
-    case STM32_CHIPID_U375_U385:
-    case STM32_CHIPID_U3B5_U3C5:
-    case STM32_CHIPID_U535_U545:
-    case STM32_CHIPID_U575_U585:
-    case STM32_CHIPID_U59x_U5Ax:
-    case STM32_CHIPID_U5Fx_U5Gx:
-        dbg_cr_reg = STM32_REG_DBGMCU_CR_L5_U3_U5;
-        dbg_cr_val |=
-            STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5 | STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5;
-        break;
-    default:
-        dbg_cr_reg = STM32_REG_DBGMCU_CR;
-        dbg_cr_val |= STM32_REG_DBGMCU_CR_TRACE_IOEN | STM32_REG_DBGMCU_CR_DBG_SLEEP;
-        break;
+    if(!stlink_trace_configure_dbgmcu(stlink)) {
+        ELOG("Unable to enable trace pins in DBGMCU\n");
+        if(!settings->force) { return false; }
     }
-
-    stlink_write_debug32(stlink, dbg_cr_reg, dbg_cr_val);
 
     if(stlink_trace_enable(stlink, trace_frequency)) {
         ELOG("Unable to turn on tracing in stlink\n");

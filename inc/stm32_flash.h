@@ -423,26 +423,25 @@
 #define STM32_FLASH_L4_OPTR_DUALBANK 21
 #define STM32_FLASH_L4_OPTR_DBANK 22
 
-// == STM32L5 == (RM0438, p.241)
-// L5 Flash registers
-#define STM32_FLASH_L5_REGS_ADDR ((uint32_t) 0x40022000)
-#define STM32_FLASH_L5_ACR (STM32_FLASH_L5_REGS_ADDR + 0x00)
-#define STM32_FLASH_L5_PDKEYR (STM32_FLASH_L5_REGS_ADDR + 0x04) /* L5 only */
-#define STM32_FLASH_L5_NSKEYR (STM32_FLASH_L5_REGS_ADDR + 0x08)
-#define STM32_FLASH_L5_OPTKEYR (STM32_FLASH_L5_REGS_ADDR + 0x10)
-#define STM32_FLASH_U5_PDKEY1R (STM32_FLASH_L5_REGS_ADDR + 0x18) /* U5 only: power-down key of bank 1 */
-#define STM32_FLASH_U5_PDKEY2R (STM32_FLASH_L5_REGS_ADDR + 0x1c) /* U5 only: power-down key of bank 2 */
-#define STM32_FLASH_L5_NSSR (STM32_FLASH_L5_REGS_ADDR + 0x20)
-#define STM32_FLASH_L5_NSCR (STM32_FLASH_L5_REGS_ADDR + 0x28)
-#define STM32_FLASH_L5_ECCR (STM32_FLASH_L5_REGS_ADDR + 0x30)
-#define STM32_FLASH_L5_OPTR (STM32_FLASH_L5_REGS_ADDR + 0x40)
+// == STM32L5/STM32U3/STM32U5 == (RM0438, p. 239, RM0487 p. 114, RM0456, p. 360)
+// L5/U3/U5 Flash registers
+#define STM32_FLASH_L5_U3_U5_REGS_ADDR ((uint32_t) 0x40022000)
+#define STM32_FLASH_L5_U3_U5_NSKEYR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x08)
+#define STM32_FLASH_L5_U3_U5_OPTKEYR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x10)
+#define STM32_FLASH_L5_U3_U5_NSSR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x20)
+#define STM32_FLASH_L5_U3_U5_NSCR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x28)
+#define STM32_FLASH_L5_U3_U5_OPTR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x40)
+#define STM32_FLASH_L5_PDKEYR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x04) /* L5 only */
+#define STM32_FLASH_U5_PDKEY1R (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x18) /* U5 only: power-down key of bank 1 */
+#define STM32_FLASH_U5_PDKEY2R (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x1c) /* U5 only: power-down key of bank 2 */
 
 // Keys of FLASH_PDKEY2R, written in this order (U5 only);
 // FLASH_PDKEYR (L5) and FLASH_PDKEY1R (U5) take FLASH_PDKEY1 and FLASH_PDKEY2
 #define STM32_FLASH_U5_PDKEY2_1 0x40516273
 #define STM32_FLASH_U5_PDKEY2_2 0xafbfcfdf
 
-// L5/U5 secure flash registers (TrustZone enabled, RM0438 sec. 6.9, RM0456 sec. 7.9):
+// L5/U3/U5 secure flash registers (TrustZone enabled, RM0438 sec. 6.9, RM0487 sec. 7.10, RM0456
+// sec. 7.9):
 // accessible only with secure transfers, here through the secure peripheral alias.
 // SECCR/SECSR use the same bit positions as NSCR/NSSR (without the option byte bits).
 #define STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR ((uint32_t) 0x50022000)

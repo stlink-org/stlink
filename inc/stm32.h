@@ -230,8 +230,9 @@ enum stm32_chipids {
 #define STM32L5_U3_U5_DBGMCU_APB1_FZR1_WWDG_STOP 11
 #define STM32L5_U3_U5_DBGMCU_APB1_FZR1_IWDG_STOP 12
 
-#define STM32H7_DBGMCU_APB1HFZ      ((uint32_t) 0x5c001054)
-#define STM32H7_DBGMCU_APB1HFZ_IWDG_STOP        18
+// H7: the independent watchdog is frozen through DBGMCU_APB4FZ1 (bit 18, WDGLSD1 in RM0433)
+#define STM32H7_DBGMCU_APB4FZ1      ((uint32_t) 0x5c001054)
+#define STM32H7_DBGMCU_APB4FZ1_IWDG_STOP        18
 
 #define STM32WB_DBGMCU_APB1FZR1     ((uint32_t) 0xe004203c)
 #define STM32WB_DBGMCU_APB1FZR1_WWDG_STOP       11
@@ -248,11 +249,6 @@ enum stm32_chipids {
 #define STM32C5_H5_DBGMCU_APB1_FZ   ((uint32_t) 0x44024008)
 #define STM32C5_H5_DBGMCU_APB1_FZ_WWDG_STOP  11
 #define STM32C5_H5_DBGMCU_APB1_FZ_IWDG_STOP  12
-
-// L5/U5 keep DBGMCU at 0xE0044000 (RM0438, RM0456)
-#define STM32L5_U5_DBGMCU_APB1_FZ   ((uint32_t) 0xe0044008)
-#define STM32L5_U5_DBGMCU_APB1_FZ_WWDG_STOP  11
-#define STM32L5_U5_DBGMCU_APB1_FZ_IWDG_STOP  12
 
 // WL3x has a DBGMCU (RM0511, DBG_APB0_FZ)
 #define STM32WL3_DBGMCU_APB0_FZ     ((uint32_t) 0x40008004)
@@ -288,7 +284,7 @@ enum stm32_chipids {
 #define STM32L1_RCC_DMAEN           ((uint32_t) 0x03000000) // DMA2EN | DMA1EN
 
 #define STM32L5_RCC_AHB1ENR         ((uint32_t) 0x40021048) // RM0438, p.91,377
-#define STM32L5_RCC_DMAEN           ((uint32_t) 0x00000003) // DMA2EN | DMA1EN // RM0438, p.378
+#define STM32L5_RCC_DMAEN           ((uint32_t) 0x00000007) // DMAMUX1EN | DMA2EN | DMA1EN // RM0438
 #define STM32L5_PWR_CR1             ((uint32_t) 0x40007000) // RM0438, p.93,324
 #define STM32L5_PWR_CR1_VOS                     9
 
@@ -330,24 +326,11 @@ enum stm32_chipids {
 #define STM32WB0_RCC_APB0ENR        ((uint32_t) 0x48400054)
 #define STM32WB0_RCC_APB0_WDGEN     ((uint32_t) 0x00004000)
 
-// == STM32C5 == (RM0522)
-// C5 RCC register map: RCC_BASE = AHB3PERIPH_BASE(0x44020000) + 0x0C00,
-// AHB1ENR is at RCC_BASE + 0x088.
-// DMA clocks: LPDMA1EN@0 | LPDMA2EN@1.
-#define STM32C5_RCC_AHB1ENR 0x44020C88 // RM0522, RCC AHB1 peripheral clock enable register
-#define STM32C5_RCC_DMAEN 0x00000003   // LPDMA2EN | LPDMA1EN
-
 // H5 RCC register map: RCC at 0x44020C00, AHB1ENR at offset 0x088 (RM0481)
 #define STM32H5_RCC_AHB1ENR         ((uint32_t) 0x44020C88)
 #define STM32H5_RCC_DMAEN           ((uint32_t) 0x00000003) // GPDMA2EN | GPDMA1EN
 
-// U5 moves RCC to 0x46020C00 and PWR to 0x46020800 (RM0456); the L5
-// constants do not apply to the U5 half of the L5_U5 family
-#define STM32U5_RCC_AHB1ENR         ((uint32_t) 0x46020C88) // RM0456
-#define STM32U5_RCC_DMAEN            ((uint32_t) 0x00040001) // DMA2DEN | GPDMA1EN
-#define STM32U5_PWR_CR1              ((uint32_t) 0x46020800) // RM0456
-
-#define STM32L5_PWR_CR1             ((uint32_t) 0x40007000) // RM0438, p.93,324
-#define STM32L5_PWR_CR1_VOS                     9
+// U5 keeps PWR at 0x46020800 (RM0456)
+#define STM32U5_PWR_CR1             ((uint32_t) 0x46020800) // RM0456
 
 #endif // STM32_H

@@ -69,11 +69,13 @@ libstlink.so.1 libstlink1 #MINVER#
  clear_flash_error@Base 1.8.0
  dump_a_chip@Base 1.8.0
  get_stm32l0_flash_base@Base 1.8.0
- get_stm32l5_flash_cr@Base 1.9.1
- get_stm32l5_flash_sr@Base 1.9.1
+ get_stm32l5_u3_u5_flash_base@Base 1.9.1
+ get_stm32l5_u3_u5_flash_cr@Base 1.9.1
+ get_stm32l5_u3_u5_flash_sr@Base 1.9.1
  init_chipids@Base 1.8.0
 #MISSING: 1.7.0# is_bigendian@Base 1.5.0
  is_flash_busy@Base 1.8.0
+ is_flash_waiting_for_data_write@Base 1.9.1
  lock_flash@Base 1.8.0
  lock_flash_option@Base 1.8.0
  map_file@Base 1.8.0
@@ -181,6 +183,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_read_option_control_register_wb@Base 1.8.0
  stlink_read_reg@Base 1.5.0
  stlink_read_unsupported_reg@Base 1.5.0
+ stlink_register_chipid@Base 1.9.1
  stlink_remote_serve@Base 1.9.0
  stlink_reset@Base 1.5.0
  stlink_run@Base 1.5.0
