@@ -944,6 +944,13 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
         return (-1);
     }
 
+    // H5 and C5: the option bytes can be read (FLASH_OPTSR_CUR), programming them is
+    // not implemented; refuse before the flash gets unlocked
+    if(sl->flash_type == STM32_FLASH_TYPE_H5 || sl->flash_type == STM32_FLASH_TYPE_C5) {
+        ELOG("Option bytes writing is currently not implemented for connected chip\n");
+        return (-1);
+    }
+
     if((addr < sl->option_base) || addr > sl->option_base + sl->option_size) {
         ELOG("Option bytes start address out of Option bytes range\n");
         return (-1);
@@ -1196,6 +1203,81 @@ int32_t stlink_write_option_control_register1_32(stlink_t *sl, uint32_t option_c
         ELOG("Flash option write failed!\n");
     } else {
         ILOG("Wrote option control register 1 %#010x!\n", option_cr1);
+    }
+
+    lock_flash_option(sl);
+    lock_flash(sl);
+
+    return (ret);
+}
+
+/**
+  * @brief  Read the option control register 2 (FLASH_OPTCR2).
+  * @param  sl          Pointer to the stlink context
+  * @param  option_byte Receives the register value
+  * @retval 0 on success, negative value on failure or for an unsupported chip
+  * @note   Only STM32F72x/F73x have this register, it holds the PCROP option
+  *         bytes.
+  */
+int32_t stlink_read_option_control_register2_32(stlink_t *sl, uint32_t *option_byte) {
+    if(sl->chip_id != STM32_CHIPID_F72xxx) {
+        ELOG("Option control register 2 is not available on connected chip\n");
+        return (-1);
+    }
+
+    return stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR2, option_byte);
+}
+
+/**
+  * @brief  Write the option control register 2 (FLASH_OPTCR2).
+  * @param  sl         Pointer to the stlink context
+  * @param  option_cr2 New register value (PCROP option bytes)
+  * @retval 0 on success, negative value on failure or for an unsupported chip
+  * @note   Only STM32F72x/F73x have this register. The start bit that programs
+  *         the option bytes sits in FLASH_OPTCR: FLASH_OPTCR2 is written first,
+  *         then FLASH_OPTCR is written back with its current value and the
+  *         start bit set. Without a valid current value of FLASH_OPTCR nothing
+  *         is written, because it would program wrong option bytes.
+  */
+int32_t stlink_write_option_control_register2_32(stlink_t *sl, uint32_t option_cr2) {
+    int32_t ret = -1;
+    uint32_t option_cr = 0;
+
+    if(sl->chip_id != STM32_CHIPID_F72xxx) {
+        ELOG("Option control register 2 is not available on connected chip\n");
+        return (-1);
+    }
+
+    wait_flash_busy(sl);
+
+    if(unlock_flash_if(sl)) {
+        ELOG("Flash unlock failed! System reset required to be able to unlock it again!\n");
+        return (-1);
+    }
+
+    if(unlock_flash_option_if(sl)) {
+        ELOG("Flash option unlock failed!\n");
+        return (-1);
+    }
+
+    clear_flash_error(sl);
+
+    if(stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &option_cr) == 0) {
+        stlink_write_debug32(sl, STM32_FLASH_F7_OPTCR2, option_cr2);
+
+        // start the programming, ensuring we dont lock opt
+        stlink_write_debug32(sl, STM32_FLASH_F7_OPTCR,
+                             (option_cr & ~(1 << STM32_FLASH_F7_OPTCR_LOCK)) |
+                                 (1 << STM32_FLASH_F7_OPTCR_START));
+
+        wait_flash_busy(sl);
+        ret = check_flash_error(sl);
+    }
+
+    if(ret) {
+        ELOG("Flash option write failed!\n");
+    } else {
+        ILOG("Wrote option control register 2 %#010x!\n", option_cr2);
     }
 
     lock_flash_option(sl);

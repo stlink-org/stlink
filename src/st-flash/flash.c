@@ -48,7 +48,8 @@ static void usage(void) {
     puts("                         with ihex specifying addr is not needed.");
     puts("  --flash <size>         Specify size of flash, e.g. 128k, 1M.");
     puts("  --area <area>          Area to access, one of: main(default), system,");
-    puts("                         otp, option, option_boot_add, optcr, optcr1.");
+    puts("                         otp, option, option_boot_add, optcr, optcr1,");
+    puts("                         optcr2.");
     puts("  --opt                  Skip writing empty bytes at the tail end.");
     puts("  --debug                Output extra debug information.");
     puts("  --version              Print version information.");
@@ -63,6 +64,8 @@ static void usage(void) {
     puts("  st-flash --area=optcr write 0xXXXXXXXX");
     puts("  st-flash --area=optcr1 read");
     puts("  st-flash --area=optcr1 write 0xXXXXXXXX");
+    puts("  st-flash --area=optcr2 read");
+    puts("  st-flash --area=optcr2 write 0xXXXXXXXX");
     puts("  st-flash --area=otp read <file>");
     puts("  st-flash --area=otp write <file> 0xXXXXXXXX");
 }
@@ -221,6 +224,10 @@ int32_t main(int32_t ac, char** av) {
             DLOG("@@@@ Write %d (%0#10x) to option control register 1\n", o.val, o.val);
 
             err = stlink_write_option_control_register1_32(sl, o.val);
+        } else if(o.area == FLASH_OPTCR2) {
+            DLOG("@@@@ Write %d (%0#10x) to option control register 2\n", o.val, o.val);
+
+            err = stlink_write_option_control_register2_32(sl, o.val);
         } else if(o.area == FLASH_OPTION_BYTES_BOOT_ADD) {
             DLOG("@@@@ Write %d (%0#10x) to option bytes boot address\n", o.val, o.val);
 
@@ -351,6 +358,15 @@ int32_t main(int32_t ac, char** av) {
         } else if(o.area == FLASH_OPTCR1) {
             uint32_t option_byte = 0;
             err = stlink_read_option_control_register1_32(sl, &option_byte);
+            if(err == -1) {
+                printf("could not read option control register (%d)\n", err);
+                goto on_error;
+            } else {
+                printf("%08x\n",option_byte);
+            }
+        } else if(o.area == FLASH_OPTCR2) {
+            uint32_t option_byte = 0;
+            err = stlink_read_option_control_register2_32(sl, &option_byte);
             if(err == -1) {
                 printf("could not read option control register (%d)\n", err);
                 goto on_error;

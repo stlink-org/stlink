@@ -115,8 +115,10 @@ uint32_t get_stm32l5_flash_sr(stlink_t *sl) {
   * @param  sl Pointer to the stlink context
   * @retval Bit mask of the error flags, 0 for an unknown flash type
   * @note   Clearing and checking the flags both use this mask, so they always
-  *         agree. Flags that only some members of a family have are added by
-  *         chip id, because their bits are reserved on the other members.
+  *         agree; only on STM32H7 the check is limited to a part of it, see
+  *         check_flash_error(). Flags that only some members of a family have
+  *         are added by chip id, because their bits are reserved on the other
+  *         members.
   */
 static uint32_t get_flash_sr_error_mask(stlink_t *sl) {
     uint32_t mask = 0;
@@ -554,6 +556,22 @@ void wait_flash_busy(stlink_t *sl) {
     }
 }
 
+/* STM32H7: error flags that report a failed program or erase operation */
+#define STM32_FLASH_H7_SR_WRITE_ERROR_MASK                                 \
+    ((1 << STM32_FLASH_H7_SR_WRPERR) | (1 << STM32_FLASH_H7_SR_PGSERR) |   \
+     (1 << STM32_FLASH_H7_SR_STRBERR) | (1 << STM32_FLASH_H7_SR_INCERR) |  \
+     (1 << STM32_FLASH_H7_SR_OPERR))
+
+/**
+  * @brief  Check the flash status register(s) for errors and log them.
+  * @param  sl Pointer to the stlink context
+  * @retval 0 if no error flag is set, -1 otherwise
+  * @note   On STM32H7 only the flags of a failed program or erase operation
+  *         are evaluated (WRPERR, PGSERR, STRBERR, INCERR, OPERR). RDPERR,
+  *         RDSERR, SNECCERR, DBECCERR and CRCRDERR are raised by read accesses
+  *         and by CRC runs. clear_flash_error() clears them as well, but they
+  *         do not tell whether the checked operation failed.
+  */
 int32_t check_flash_error(stlink_t *sl) {
     uint32_t res = 0;
     uint32_t WRPERR, PROGERR, PGAERR;
@@ -598,6 +616,7 @@ int32_t check_flash_error(stlink_t *sl) {
         PGAERR = (1 << STM32_FLASH_Gx_SR_PGAERR);
         break;
     case STM32_FLASH_TYPE_H7:
+        mask &= STM32_FLASH_H7_SR_WRITE_ERROR_MASK;
         res = read_flash_sr(sl, BANK_1) & mask;
         if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
             res |= read_flash_sr(sl, BANK_2) & mask;
@@ -811,6 +830,15 @@ int32_t unlock_flash_if(stlink_t *sl) {
     return (0);
 }
 
+/**
+  * @brief  Lock the option byte control register(s).
+  * @param  sl Pointer to the stlink context
+  * @retval 0 on success, -1 for an unsupported flash type or if a register
+  *         could not be read
+  * @note   The lock bit is set in the value read back from the register. If
+  *         that read fails nothing is written: the value would be undefined
+  *         and the same registers also hold the bits that start an operation.
+  */
 int32_t lock_flash_option(stlink_t *sl) {
     uint32_t optlock_shift, optcr_reg, n, optcr2_reg = 0;
     int32_t active_bit_level = 1;
@@ -867,7 +895,10 @@ int32_t lock_flash_option(stlink_t *sl) {
         return -1;
     }
 
-    stlink_read_debug32(sl, optcr_reg, &n);
+    if(stlink_read_debug32(sl, optcr_reg, &n)) {
+        ELOG("Failed to read the option control register, lock state left unchanged\n");
+        return (-1);
+    }
 
     if(active_bit_level == 0) {
         n &= ~(1u << optlock_shift);
@@ -878,7 +909,10 @@ int32_t lock_flash_option(stlink_t *sl) {
     stlink_write_debug32(sl, optcr_reg, n);
 
     if(optcr2_reg) {
-        stlink_read_debug32(sl, optcr2_reg, &n);
+        if(stlink_read_debug32(sl, optcr2_reg, &n)) {
+            ELOG("Failed to read the option control register 2, lock state left unchanged\n");
+            return (-1);
+        }
 
         if(active_bit_level == 0) {
             n &= ~(1u << optlock_shift);
@@ -892,6 +926,16 @@ int32_t lock_flash_option(stlink_t *sl) {
     return (0);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Tell whether the option byte control register is locked.
+  * @param  sl Pointer to the stlink context
+  * @retval true if the register is locked, the flash type is unsupported or
+  *         the register could not be read; false if it is unlocked
+  * @note   A failed read leaves the state unknown. It is reported as locked,
+  *         so that unlock_flash_option_if() fails and no option byte operation
+  *         is started on an undefined register value.
+  */
 static bool is_flash_option_locked(stlink_t *sl) {
     uint32_t optlock_shift, optcr_reg;
     int32_t active_bit_level = 1;
@@ -946,7 +990,10 @@ static bool is_flash_option_locked(stlink_t *sl) {
         return -1;
     }
 
-    stlink_read_debug32(sl, optcr_reg, &n);
+    if(stlink_read_debug32(sl, optcr_reg, &n)) {
+        ELOG("Failed to read the option control register\n");
+        return (true);
+    }
 
     if(active_bit_level == 0) {
         return (!(n & (1u << optlock_shift)));

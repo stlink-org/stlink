@@ -46,6 +46,11 @@
 #define FLASH_OPTKEY1 0x08192a3b
 #define FLASH_OPTKEY2 0x4c5d6e7f
 
+// Keys of the flash power-down key register, written in this order
+// (FLASH_PDKEYR of G4, L0, L1, L4, L5 and FLASH_PDKEY1R of U5)
+#define FLASH_PDKEY1 0x04152637
+#define FLASH_PDKEY2 0xfafbfcfd
+
 #define FLASH_SR_BSY 0
 #define FLASH_SR_PG_ERR 2
 #define FLASH_SR_WRPRT_ERR 4
@@ -133,6 +138,8 @@
 #define STM32_FLASH_F4_OPTCR1 (STM32_FLASH_F4_REGS_ADDR + 0x18) /* Option bytes of bank 2 (F42x/F43x/F469/F479 only) */
 #define STM32_FLASH_F4_OPTCR_LOCK 0
 #define STM32_FLASH_F4_OPTCR_START 1
+#define STM32_FLASH_F4_OPTCR_BFB2 4    /* FLASH_OPTCR of F42x/F43x/F469/F479 */
+#define STM32_FLASH_F4_OPTCR_SPRMOD 31 /* FLASH_OPTCR of F42x/F43x/F469/F479 */
 
 // F4 Flash control register
 #define STM32_FLASH_F4_CR_STRT 16
@@ -158,8 +165,10 @@
 #define STM32_FLASH_F7_CR (STM32_FLASH_F7_REGS_ADDR + 0x10)
 #define STM32_FLASH_F7_OPTCR (STM32_FLASH_F7_REGS_ADDR + 0x14)
 #define STM32_FLASH_F7_OPTCR1 (STM32_FLASH_F7_REGS_ADDR + 0x18)
+#define STM32_FLASH_F7_OPTCR2 (STM32_FLASH_F7_REGS_ADDR + 0x1c) /* PCROP option bytes (F72x/F73x only) */
 #define STM32_FLASH_F7_OPTCR_LOCK 0
 #define STM32_FLASH_F7_OPTCR_START 1
+#define STM32_FLASH_F7_OPTCR_NDBOOT 28 /* F76x/F77x in dual-bank mode: 0 = dual boot enabled, 1 = disabled */
 #define STM32_FLASH_F7_OPTCR_NDBANK 29 /* F76x/F77x: 0 = dual-bank mode, 1 = single-bank mode */
 #define STM32_FLASH_F7_OPTCR1_BOOT_ADD0 0
 #define STM32_FLASH_F7_OPTCR1_BOOT_ADD1 16
@@ -239,6 +248,14 @@
 #define STM32_FLASH_G0_WRP1BR (STM32_FLASH_G0_REGS_ADDR + 0x30)
 #define STM32_FLASH_G0_PCROP1BSR (STM32_FLASH_G0_REGS_ADDR + 0x34)
 #define STM32_FLASH_G0_PCROP1BER (STM32_FLASH_G0_REGS_ADDR + 0x38)
+// ECC and protection registers of bank 2 (dual-bank devices only)
+#define STM32_FLASH_G0_ECCR2 (STM32_FLASH_G0_REGS_ADDR + 0x1c)
+#define STM32_FLASH_G0_PCROP2ASR (STM32_FLASH_G0_REGS_ADDR + 0x44)
+#define STM32_FLASH_G0_PCROP2AER (STM32_FLASH_G0_REGS_ADDR + 0x48)
+#define STM32_FLASH_G0_WRP2AR (STM32_FLASH_G0_REGS_ADDR + 0x4c)
+#define STM32_FLASH_G0_WRP2BR (STM32_FLASH_G0_REGS_ADDR + 0x50)
+#define STM32_FLASH_G0_PCROP2BSR (STM32_FLASH_G0_REGS_ADDR + 0x54)
+#define STM32_FLASH_G0_PCROP2BER (STM32_FLASH_G0_REGS_ADDR + 0x58)
 #define STM32_FLASH_G0_SECR (STM32_FLASH_G0_REGS_ADDR + 0x80)
 
 #define STM32_FLASH_G0_OPTR_NSWAP_BANK (20) /* FLASH_OPTR Bank swap, active low: 0 = banks swapped (G0B1/G0C1 only) */
@@ -373,6 +390,7 @@
 // == STM32L4 ==
 // L4 Flash registers
 // L4 register base is at STM32_FLASH_L0_REGS_ADDR (0x40022000)
+#define STM32_FLASH_L4_PDKEYR (STM32_FLASH_L0_REGS_ADDR + 0x04)
 #define STM32_FLASH_L4_KEYR (STM32_FLASH_L0_REGS_ADDR + 0x08)
 #define STM32_FLASH_L4_OPTKEYR (STM32_FLASH_L0_REGS_ADDR + 0x0c)
 #define STM32_FLASH_L4_SR (STM32_FLASH_L0_REGS_ADDR + 0x10)
@@ -419,12 +437,20 @@
 // L5 Flash registers
 #define STM32_FLASH_L5_REGS_ADDR ((uint32_t) 0x40022000)
 #define STM32_FLASH_L5_ACR (STM32_FLASH_L5_REGS_ADDR + 0x00)
+#define STM32_FLASH_L5_PDKEYR (STM32_FLASH_L5_REGS_ADDR + 0x04) /* L5 only */
 #define STM32_FLASH_L5_NSKEYR (STM32_FLASH_L5_REGS_ADDR + 0x08)
 #define STM32_FLASH_L5_OPTKEYR (STM32_FLASH_L5_REGS_ADDR + 0x10)
+#define STM32_FLASH_U5_PDKEY1R (STM32_FLASH_L5_REGS_ADDR + 0x18) /* U5 only: power-down key of bank 1 */
+#define STM32_FLASH_U5_PDKEY2R (STM32_FLASH_L5_REGS_ADDR + 0x1c) /* U5 only: power-down key of bank 2 */
 #define STM32_FLASH_L5_NSSR (STM32_FLASH_L5_REGS_ADDR + 0x20)
 #define STM32_FLASH_L5_NSCR (STM32_FLASH_L5_REGS_ADDR + 0x28)
 #define STM32_FLASH_L5_ECCR (STM32_FLASH_L5_REGS_ADDR + 0x30)
 #define STM32_FLASH_L5_OPTR (STM32_FLASH_L5_REGS_ADDR + 0x40)
+
+// Keys of FLASH_PDKEY2R, written in this order (U5 only);
+// FLASH_PDKEYR (L5) and FLASH_PDKEY1R (U5) take FLASH_PDKEY1 and FLASH_PDKEY2
+#define STM32_FLASH_U5_PDKEY2_1 0x40516273
+#define STM32_FLASH_U5_PDKEY2_2 0xafbfcfdf
 
 // L5/U5 secure flash registers (TrustZone enabled, RM0438 sec. 6.9, RM0456 sec. 7.9):
 // accessible only with secure transfers, here through the secure peripheral alias.
@@ -629,6 +655,9 @@
 #define STM32_FLASH_WB_SFR (STM32_FLASH_WB_REGS_ADDR + 0x80)
 #define STM32_FLASH_WB_SRRVR (STM32_FLASH_WB_REGS_ADDR + 0x84)
 
+// WB Flash access control register
+#define STM32_FLASH_WB_ACR_PES (15) /* Program/erase suspend request */
+
 // WB Flash control register
 #define STM32_FLASH_WB_CR_STRT (16)       /* Start */
 #define STM32_FLASH_WB_CR_OPTSTRT (17)    /* Start writing option bytes */
@@ -642,5 +671,6 @@
 #define STM32_FLASH_WB_SR_WRPERR (4)  /* Write protection error */
 #define STM32_FLASH_WB_SR_PGAERR (5)  /* Programming error */
 #define STM32_FLASH_WB_SR_BSY (16)    /* Busy */
+#define STM32_FLASH_WB_SR_PESD (19)   /* Program/erase operation suspended */
 
 #endif // STM32_FLASH_H
