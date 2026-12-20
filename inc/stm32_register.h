@@ -56,7 +56,7 @@
 #define STM32_REG_DFSR_EXTERNAL               (1U << 4)
 #define STM32_REG_DFSR_CLEAR                  ((uint32_t) 0x0000001f)
 #define STM32_REG_DHCSR                       ((uint32_t) 0xe000edf0)
-#define STM32_REG_DHCSR_DBGKEY                ((uint32_t) (0xa05f << 16))
+#define STM32_REG_DHCSR_DBGKEY                (((uint32_t) 0xa05f) << 16)
 #define STM32_REG_DHCSR_C_DEBUGEN             (1U << 0)
 #define STM32_REG_DHCSR_C_HALT                (1U << 1)
 #define STM32_REG_DHCSR_C_STEP                (1U << 2)
