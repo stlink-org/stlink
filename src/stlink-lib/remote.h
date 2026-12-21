@@ -175,9 +175,10 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
  *
  * Sends the handshake, then executes the backend requests of the client on the
  * local device @p sl until the client disconnects. Used by st-server.
- * A request for an optional backend function that the backend of @p sl does
- * not implement (NULL in stlink_backend_t, e.g. enter_jtag_mode in the libusb
- * backend) is answered with the result -1.
+ * A request for a backend function that the backend of @p sl does not
+ * implement (NULL in stlink_backend_t, e.g. enter_jtag_mode in the libusb
+ * backend, or any member of a backend of the application) is answered with
+ * the result -1.
  *
  * @param sl        local device, opened with stlink_open_usb()
  * @param client_fd connected socket of the client; not closed by this function

@@ -51,6 +51,11 @@ static void stlink_gui_class_init(STlinkGUIClass *klass) {
     gobject_class->finalize = stlink_gui_finalize;
 }
 
+/**
+  * @brief  Initialise a new STlinkGUI instance (GObject instance init).
+  * @param  self The instance
+  * @retval None
+  */
 static void stlink_gui_init(STlinkGUI *self) {
     self->window        = NULL;
     self->error_message = NULL;
@@ -67,6 +72,8 @@ static void stlink_gui_init(STlinkGUI *self) {
     self->file_mem.memory = NULL;
     self->file_mem.size   = 0;
     self->file_mem.base   = 0;
+
+    self->flash_address = 0;
 }
 
 static void help(void) {
@@ -182,13 +189,25 @@ static void mem_view_add_buffer(GtkListStore *store,
     }
 }
 
+/**
+  * @brief  Convert a hexadecimal string, e.g. an address entered by the user.
+  * @param  str The string, with or without "0x"
+  * @param  err Receives an error if the string is no number or exceeds 32 bits
+  * @retval The value, UINT32_MAX on error
+  * @note   errno is set to 0 before strtoul(), which sets it only on an error
+  *         (strtoul(3): "the calling program should set errno to 0 before the
+  *         call"); a value left by an earlier call rejected valid input. The
+  *         value is checked before it is narrowed to 32 bits, as an unsigned
+  *         long of 64 bits takes e.g. 0x108000000 without an error.
+  */
 static guint32 hexstr_to_guint32(const gchar *str, GError **err) {
-    guint32 val;
+    unsigned long val;
     gchar *end_ptr;
 
-    val = (guint32)strtoul(str, &end_ptr, 16);
+    errno = 0;
+    val = strtoul(str, &end_ptr, 16);
 
-    if((errno == ERANGE && val == UINT_MAX) || (errno != 0 && val == 0)) {
+    if(errno != 0 || val > UINT32_MAX) {
         g_set_error(err, g_quark_from_string("hextou32"), 1, "Invalid hexstring");
         return (UINT32_MAX);
     }
@@ -198,7 +217,7 @@ static guint32 hexstr_to_guint32(const gchar *str, GError **err) {
         return (UINT32_MAX);
     }
 
-    return (val);
+    return ((guint32) val);
 }
 
 static void stlink_gui_update_mem_view(STlinkGUI *gui, struct mem_t *mem, GtkTreeView *view) {
@@ -232,6 +251,8 @@ static gboolean stlink_gui_update_devmem_view(STlinkGUI *gui) {
   *         stlink_read_mem() directly into the buffer. A last block that is
   *         not a multiple of 4 bytes is read up to the next word on the
   *         target, but only the bytes of the flash are copied.
+  * @note   A failed read is logged as an error here: stlink_read_mem() logs it
+  *         at debug level only.
   */
 static gpointer stlink_gui_populate_devmem_view(gpointer data) {
     guint off;
@@ -263,6 +284,7 @@ static gpointer stlink_gui_populate_devmem_view(gpointer data) {
         }
 
         if(stlink_read_mem(gui->sl, addr + off, gui->flash_mem.memory + off, n_read) != 0) {
+            ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) n_read, addr + off);
             stlink_gui_set_info_error_message(gui, "Failed to read memory");
             g_free(gui->flash_mem.memory);
             gui->flash_mem.memory = NULL;
@@ -279,18 +301,59 @@ static gpointer stlink_gui_populate_devmem_view(gpointer data) {
     return (NULL);
 }
 
+/**
+  * @brief  Show the loaded file in the file memory view (idle callback after loading).
+  * @param  gui Pointer to the STlinkGUI instance
+  * @retval FALSE, to remove the idle callback
+  * @note   Also sets the default address of the flash dialog: the start address
+  *         of an Intel HEX file, or an empty entry for a binary file, which
+  *         flash_button_cb() fills with the start of the flash.
+  * @note   If the file could not be loaded (file_mem is empty, the error is
+  *         shown in the info bar) or holds no data, no file is selected: the
+  *         tab shows "No file" as at start-up (stlink-gui.ui) and the flash
+  *         button is disabled, instead of the content of the previous file
+  *         under the name of the new one.
+  */
 static gboolean stlink_gui_update_filemem_view(STlinkGUI *gui) {
-    gchar *basename;
+    GtkWidget *page = gtk_notebook_get_nth_page(gui->notebook, 1);
 
-    basename = g_path_get_basename(gui->filename);
-    gtk_notebook_set_tab_label_text(
-        gui->notebook, GTK_WIDGET(gtk_notebook_get_nth_page(gui->notebook, 1)), basename);
-    g_free(basename);
+    if(gui->file_mem.memory == NULL) {
+        g_free(gui->filename);
+        gui->filename = NULL;
+        gtk_notebook_set_tab_label_text(gui->notebook, page, "No file");
+    } else {
+        gchar *basename = g_path_get_basename(gui->filename);
+        gtk_notebook_set_tab_label_text(gui->notebook, page, basename);
+        g_free(basename);
+
+        if(g_str_has_suffix(gui->filename, ".hex")) {
+            gchar *address = g_strdup_printf("0x%08X", gui->file_mem.base);
+            gtk_editable_set_text(GTK_EDITABLE(gui->flash_dialog_entry), address);
+            g_free(address);
+        } else {
+            gtk_editable_set_text(GTK_EDITABLE(gui->flash_dialog_entry), "");
+        }
+    }
 
     stlink_gui_update_mem_view(gui, &gui->file_mem, gui->filemem_treeview);
+
+    if(gui->filename == NULL) { gtk_widget_set_sensitive(GTK_WIDGET(gui->flash_button), FALSE); }
+
     return (FALSE);
 }
 
+/**
+  * @brief  Load the file to write into file_mem (thread function).
+  * @param  data Pointer to the STlinkGUI instance
+  * @retval NULL
+  * @note   A file ending in .hex is parsed as Intel HEX, file_mem.base is its
+  *         start address. Any other file is loaded as binary with base 0, so
+  *         its view shows offsets and the address of a hex file loaded before
+  *         is not taken over.
+  * @note   If the file cannot be loaded, file_mem is left empty (the previous
+  *         file is dropped), which stlink_gui_update_filemem_view() shows as
+  *         no file.
+  */
 static gpointer stlink_gui_populate_filemem_view(gpointer data) {
     guchar buffer[MEM_READ_SIZE];
     GFile *file;
@@ -298,6 +361,7 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
     GInputStream *input_stream;
     gint off;
     GError *err = NULL;
+    gboolean loaded = FALSE;
 
     g_return_val_if_fail(STLINK_IS_GUI(data), NULL);
     STlinkGUI *gui = (STlinkGUI *)data;
@@ -324,6 +388,7 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
             gui->file_mem.base   = begin;
 
             memcpy(gui->file_mem.memory, mem, size);
+            loaded = TRUE;
         } else {
             stlink_gui_set_info_error_message(gui, "Cannot interpret the file as Intel-HEX");
         }
@@ -348,7 +413,10 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
             goto out_input;
         }
 
-        if(gui->file_mem.memory) { g_free(gui->file_mem.memory); }
+        g_free(gui->file_mem.memory);
+        gui->file_mem.memory = NULL;
+        gui->file_mem.size = 0;
+        gui->file_mem.base = 0; // a binary file has no address, its view shows offsets
 
         goffset file_size = g_file_info_get_size(file_info);
 
@@ -378,8 +446,17 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
             gui->progress.fraction = (gdouble)(off + n_read) / gui->file_mem.size;
         }
 
+        loaded = TRUE;
+
 out_input: g_object_unref(input_stream);
 out:       g_object_unref(file);
+    }
+
+    if(!loaded) {
+        g_free(gui->file_mem.memory);
+        gui->file_mem.memory = NULL;
+        gui->file_mem.size   = 0;
+        gui->file_mem.base   = 0;
     }
 
     g_idle_add((GSourceFunc)stlink_gui_update_filemem_view, gui);
@@ -465,6 +542,14 @@ static void devmem_jmp_cb(GtkWidget *widget, gpointer data) {
     }
 }
 
+/**
+  * @brief  Scroll the file memory view to the address entered in its jump entry.
+  * @param  widget The jump button (unused)
+  * @param  data   Pointer to the STlinkGUI instance
+  * @retval None
+  * @note   The view shows the addresses from file_mem.base on: the start address
+  *         of an Intel HEX file, 0 (offsets) for a binary file.
+  */
 static void filemem_jmp_cb(GtkWidget *widget, gpointer data) {
     STlinkGUI *gui;
     GError *err = NULL;
@@ -476,7 +561,7 @@ static void filemem_jmp_cb(GtkWidget *widget, gpointer data) {
 
     mem_jmp(gui->filemem_treeview,
             gui->filemem_jmp_entry,
-            0,
+            gui->file_mem.base,
             gui->file_mem.size,
             &err);
 
@@ -506,7 +591,7 @@ static gchar *dev_format_mem_size(gsize flash_size) {
   * @param  gui Pointer to the STlinkGUI instance
   * @retval None
   * @note   The target description is read with the accessor functions of the
-  *         library (stlink_get_chip_ID(), stlink_get_flash_size(), ...).
+  *         library (stlink_get_chip_id(), stlink_get_flash_size(), ...).
   */
 static void stlink_gui_set_connected(STlinkGUI *gui) {
     gchar *tmp_str;
@@ -523,11 +608,11 @@ static void stlink_gui_set_connected(STlinkGUI *gui) {
         gtk_widget_set_sensitive(GTK_WIDGET(gui->flash_button), TRUE);
     }
 
-    tmp_str = dev_format_chip_id(stlink_get_chip_ID(gui->sl));
+    tmp_str = dev_format_chip_id(stlink_get_chip_id(gui->sl));
     gtk_label_set_text(gui->chip_id_label, tmp_str);
     g_free(tmp_str);
 
-    tmp_str = g_strdup_printf("0x%x", stlink_get_core_ID(gui->sl));
+    tmp_str = g_strdup_printf("0x%x", stlink_get_core_id(gui->sl));
     gtk_label_set_text(gui->core_id_label, tmp_str);
     g_free(tmp_str);
 
@@ -535,7 +620,7 @@ static void stlink_gui_set_connected(STlinkGUI *gui) {
     gtk_label_set_text(gui->flash_size_label, tmp_str);
     g_free(tmp_str);
 
-    tmp_str = dev_format_mem_size(stlink_get_SRAM_size(gui->sl));
+    tmp_str = dev_format_mem_size(stlink_get_sram_size(gui->sl));
     gtk_label_set_text(gui->ram_size_label, tmp_str);
     g_free(tmp_str);
 
@@ -695,10 +780,13 @@ static gboolean stlink_gui_restore_after_background_thread(STlinkGUI *gui) {
 }
 
 /**
-  * @brief  Write the loaded file to the start of the flash (thread function).
+  * @brief  Write the loaded file to the flash (thread function).
   * @param  data Pointer to the STlinkGUI instance
   * @retval NULL
-  * @note   The start of the flash is read with stlink_get_flash_base().
+  * @note   The file is written at flash_address, the address entered in the
+  *         flash dialog and checked by flash_dialog_response_cb(). Before, the
+  *         entered address was checked but the file was always written at the
+  *         start of the flash.
   */
 static gpointer stlink_gui_write_flash(gpointer data) {
     g_return_val_if_fail(STLINK_IS_GUI(data), NULL);
@@ -708,7 +796,7 @@ static gpointer stlink_gui_write_flash(gpointer data) {
     g_return_val_if_fail((gui->filename != NULL), NULL);
 
     if(stlink_mwrite_flash(gui->sl, gui->file_mem.memory,
-                            (uint32_t) gui->file_mem.size, stlink_get_flash_base(gui->sl),
+                            (uint32_t) gui->file_mem.size, gui->flash_address,
                             SECTION_ERASE) < 0) {
         stlink_gui_set_info_error_message(gui, "Failed to write to flash");
     }
@@ -724,7 +812,8 @@ static gpointer stlink_gui_write_flash(gpointer data) {
   * @param  data     Pointer to the STlinkGUI instance
   * @retval None
   * @note   The flash range is read with stlink_get_flash_base() and
-  *         stlink_get_flash_size().
+  *         stlink_get_flash_size(). The checked address is passed to
+  *         stlink_gui_write_flash() in flash_address.
   */
 static void flash_dialog_response_cb(GtkDialog *dialog, gint response, gpointer data) {
     STlinkGUI *gui = STLINK_GUI(data);
@@ -749,6 +838,7 @@ static void flash_dialog_response_cb(GtkDialog *dialog, gint response, gpointer 
         } else if(address + gui->file_mem.size > flash_base + flash_size) {
             stlink_gui_set_info_error_message(gui, "Binary overwrites flash");
         } else {
+            gui->flash_address = address;
             stlink_gui_set_sensitivity(gui, FALSE);
             gtk_progress_bar_set_text(gui->progress.bar, "Writing to flash");
             gui->progress.activity_mode = TRUE;
@@ -763,7 +853,9 @@ static void flash_dialog_response_cb(GtkDialog *dialog, gint response, gpointer 
   * @param  widget The flash button (unused)
   * @param  data   Pointer to the STlinkGUI instance
   * @retval None
-  * @note   The start of the flash is read with stlink_get_flash_base().
+  * @note   The start of the flash is read with stlink_get_flash_base(). It is
+  *         only filled in if the entry is empty: loading an Intel HEX file
+  *         puts its start address there (stlink_gui_update_filemem_view()).
   */
 static void flash_button_cb(GtkWidget *widget, gpointer data) {
     STlinkGUI *gui;
@@ -797,18 +889,33 @@ static void reset_button_cb(GtkWidget *widget, gpointer data) {
 
 }
 
+/**
+  * @brief  Write the memory read from the device to a file.
+  * @param  filename  File to write, an existing file is overwritten
+  * @param  flash_mem The memory read from the device
+  * @retval 0 on success, -1 if there is nothing to export or the file cannot
+  *         be written
+  * @note   After a failed read the buffer is empty (stlink_gui_populate_devmem_view()):
+  *         the export fails then without creating a file, instead of writing
+  *         an empty file and reporting success. A write error, also one that
+  *         shows only when the file is closed, fails the export.
+  */
 int32_t export_to_file(const char*filename, const struct mem_t flash_mem) {
+    if(flash_mem.memory == NULL || flash_mem.size == 0) { return (-1); }
+
     printf("%s\n", filename);
     FILE * f = fopen(filename, "w");
 
     if(f == NULL) { return (-1); }
 
     for(gsize i = 0; i < flash_mem.size; i++) {
-        if(fputc(flash_mem.memory[i], f) == EOF) { return (-1); }
+        if(fputc(flash_mem.memory[i], f) == EOF) {
+            fclose(f);
+            return (-1);
+        }
     }
 
-    fclose(f);
-    return (0);
+    return ((fclose(f) == 0) ? 0 : -1);
 }
 
 static void export_response_cb(GtkNativeDialog *dialog, gint response, gpointer data) {

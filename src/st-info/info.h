@@ -22,7 +22,7 @@
 #include <stlink.h>
 
 #include <chipid.h>
-#include <helper.h>
+#include <cmdline.h>
 #include <remote.h>
 #include <usb.h>
 

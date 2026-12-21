@@ -71,6 +71,8 @@ enum stlink_debug_commands {
     STLINK_DEBUG_APIV2_STOP_TRACE_RX     = 0x41,
     STLINK_DEBUG_APIV2_GET_TRACE_NB      = 0x42,
     STLINK_DEBUG_APIV2_SWD_SET_FREQ      = 0x43,
+    STLINK_DEBUG_APIV2_READ_DAP_REG      = 0x45, // read a DP or AP register (STLINK_F_HAS_DAP_REG)
+    STLINK_DEBUG_APIV2_WRITE_DAP_REG     = 0x46, // write a DP or AP register (STLINK_F_HAS_DAP_REG)
     STLINK_DEBUG_APIV2_INIT_AP           = 0x4b,
     STLINK_DEBUG_APIV3_SET_COM_FREQ      = 0x61,
     STLINK_DEBUG_APIV3_GET_COM_FREQ      = 0x62,

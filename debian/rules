@@ -15,11 +15,12 @@ export deb_udevdir = $(shell pkg-config --variable=udevdir udev | sed s,^/,,)
 %:
 	dh $@ --buildsystem cmake
 
+# The upstream build adds -Werror to all non-Debug builds (cmake/modules/c_flags.cmake).
+# For the package build (CMAKE_BUILD_TYPE=None, set by debhelper) it is turned off again:
+# CMAKE_C_FLAGS_NONE is appended after CMAKE_C_FLAGS, so -Wno-error follows -Werror. A
+# warning of a newer compiler must not make the package fail to build; the -Werror=...
+# options of dpkg-buildflags stay in effect.
 override_dh_auto_configure:
 	dh_auto_configure -- \
-    -DSTLINK_UDEV_RULES_DIR=/$(deb_udevdir)/rules.d
-
-override_dh_auto_install:
-	dh_auto_install
-	mkdir -p $(CURDIR)/debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)/pkgconfig
-	sed -e "s/@VERSION@/$(DEB_VERSION_UPSTREAM)/" -e "s/@DEB_HOST_MULTIARCH@/$(DEB_HOST_MULTIARCH)/" $(CURDIR)/debian/stlink.pc.in > $(CURDIR)/debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)/pkgconfig/stlink.pc
+    -DSTLINK_UDEV_RULES_DIR=/$(deb_udevdir)/rules.d \
+    -DCMAKE_C_FLAGS_NONE=-Wno-error

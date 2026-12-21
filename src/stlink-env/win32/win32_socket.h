@@ -41,6 +41,10 @@
 #endif
 
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /*
  * winsock doesn't feature poll(), so there is a version implemented in terms of select() in win32_socket.c.
  * The following definitions are copied from linux man pages.
@@ -93,6 +97,10 @@ char *win32_strsep(char **stringp, const char *delim);
 
 ssize_t win32_read_socket(SOCKET fd, void *buf, int32_t n);
 ssize_t win32_write_socket(SOCKET fd, void *buf, int32_t n);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // WIN32_SOCKET_H
 

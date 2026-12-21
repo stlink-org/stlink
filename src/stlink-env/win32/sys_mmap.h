@@ -28,6 +28,10 @@
 #include <sys/mman.h>
 #else
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 #define PROT_READ     (1 << 0)
 #define PROT_WRITE    (1 << 1)
 
@@ -38,6 +42,10 @@
 
 void *mmap(void *addr, uint32_t len, int32_t prot, int32_t flags, int32_t fd, int64_t offset);
 int32_t munmap(void *addr, uint32_t len);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STLINK_HAVE_SYS_MMAN_H
 

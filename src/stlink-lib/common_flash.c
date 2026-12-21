@@ -984,14 +984,8 @@ static void unlock_flash(stlink_t *sl) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         key_reg = STM32_FLASH_L4_KEYR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L5) {
-        if (set_stm32l5_voltage_range_0(sl)) {
-            return;
-        }
         key_reg = get_stm32l5_u3_u5_flash_keyr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_U3) {
-        if (set_stm32u3_voltage_range_1(sl)) {
-            return;
-        }
         key_reg = get_stm32l5_u3_u5_flash_keyr(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_U5) {
         key_reg = get_stm32l5_u3_u5_flash_keyr(sl);
@@ -1015,8 +1009,22 @@ static void unlock_flash(stlink_t *sl) {
     }
 }
 
-/* unlock flash if already locked */
+/**
+  * @brief  Unlock the flash if it is locked.
+  * @param  sl Pointer to the stlink context
+  * @retval 0 on success, -1 if the voltage range cannot be set or the flash
+  *         stays locked
+  * @note   STM32L5 and U3 need a voltage range that allows flash operations
+  *         (L5: range 0 or 1, RM0438; U3: range 1, RM0487). It is set here, before
+  *         the lock check, so that it is also in place when the flash is already
+  *         unlocked.
+  */
 int32_t unlock_flash_if(stlink_t *sl) {
+    if((sl->flash_type == STM32_FLASH_TYPE_L5 && set_stm32l5_voltage_range_0(sl)) ||
+       (sl->flash_type == STM32_FLASH_TYPE_U3 && set_stm32u3_voltage_range_1(sl))) {
+        return (-1);
+    }
+
     if(is_flash_locked(sl)) {
         unlock_flash(sl);
 
@@ -1621,13 +1629,22 @@ static bool stlink_h5_bank_swapped(stlink_t *sl) {
 }
 
 /**
- * Erase a page of flash, assumes sl is fully populated with things like
- * chip/core ids
- * @param sl        stlink context
- * @param flashaddr an address in the flash page to erase
- * @return          0 on success -ve on failure
- */
+  * @brief  Erase a page of flash, assumes sl is fully populated with things like
+  *         chip/core ids.
+  * @param  sl        Pointer to the stlink context
+  * @param  flashaddr An address in the flash page to erase
+  * @retval 0 on success, -1 on failure
+  * @note   A page size of 0 (stlink_t::flash_pgsz) is rejected as
+  *         STLINK_ERR_PARAM before the flash is accessed: the page numbers
+  *         below are offsets divided by the page size, a division by 0.
+  */
 int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
+    if(sl->flash_pgsz == 0) {
+        ELOG("Flash page size unknown, page erase failed\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
     // wait for ongoing op to finish
     wait_flash_busy(sl);
     // clear flash IO errors
@@ -2013,6 +2030,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
   *         stlink_last_error()); the range and the start address are checked
   *         by stlink_check_address_range_validity() and
   *         stlink_check_address_alignment(), which record it as well.
+  * @note   A page size of 0 (stlink_t::flash_pgsz, e.g. a target with an
+  *         unknown flash type) is rejected as STLINK_ERR_PARAM before the
+  *         first page is erased: the loop erased the same page again and again.
   */
 int32_t stlink_erase_flash_section(stlink_t *sl, stm32_addr_t base_addr, uint32_t size, bool align_size) {
     // Check the address and size validity
@@ -2029,6 +2049,12 @@ int32_t stlink_erase_flash_section(stlink_t *sl, stm32_addr_t base_addr, uint32_
     stm32_addr_t addr = base_addr;
     do {
         uint32_t page_size = stlink_calculate_pagesize(sl, addr);
+
+        if(page_size == 0) {
+            ELOG("Flash page size unknown at %#010x\n", addr);
+            stlink_set_error(sl, STLINK_ERR_PARAM);
+            return (-1);
+        }
 
         // Check if size is aligned with a page, unless we want to completely erase the last page
         if((addr + page_size) > (base_addr + size) && !align_size) {
@@ -2147,16 +2173,21 @@ static int32_t fwrite_finalize_checked(stlink_t *sl, stm32_addr_t addr) {
 }
 
 /**
-  * @brief  Program a buffer into flash and start the written image.
+  * @brief  Program a buffer into flash or the OTP area and start a written
+  *         flash image.
   * @param  sl         Pointer to the stlink context
   * @param  data       Data to write
   * @param  length     Number of bytes
-  * @param  addr       Destination, the start of a flash page
-  * @param  erase_type SECTION_ERASE, NO_ERASE or MASS_ERASE
+  * @param  addr       Destination, the start of a flash page or inside the OTP area
+  * @param  erase_type SECTION_ERASE, NO_ERASE or MASS_ERASE (ignored for OTP)
   * @retval 0 on success, -1 on error
   * @note   The image is started only if writing succeeded, a partly written
   *         image is not run. A failed start is logged only: the flash has been
   *         written, so the result of the write is returned.
+  * @note   An address in the OTP area is written with stlink_write_otp() and
+  *         the core is not started, as in stlink_fwrite_flash(): the buffer
+  *         path (st-flash --format ihex) wrote OTP data without
+  *         stlink_t::opt applied.
   */
 int32_t stlink_mwrite_flash(stlink_t *sl, uint8_t *data, uint32_t length,
                             stm32_addr_t addr,
@@ -2193,6 +2224,12 @@ int32_t stlink_mwrite_flash(stlink_t *sl, uint8_t *data, uint32_t length,
      * If the file is identified to be all-empty and four-bytes aligned,
      * still flash the whole file even if ignoring message is printed.
      */
+    /* In case the address is within the OTP area we use a different flash method */
+    if(addr >= sl->otp_base && addr < sl->otp_base + sl->otp_size) {
+        // OTP data is no image to start, the core stays halted
+        return (stlink_write_otp(sl, addr, data, (num_empty == length) ? length : length - num_empty));
+    }
+
     err = stlink_write_flash(sl, addr, data,
                             (num_empty == length) ? length : length - num_empty,
                             num_empty == length, erase_type);
@@ -2229,7 +2266,7 @@ int32_t stlink_fwrite_flash(stlink_t *sl, const char *path, stm32_addr_t addr,
     mapped_file_t mf = MAPPED_FILE_INITIALIZER;
 
     if(stlink_map_file(&mf, path) == -1) {
-        ELOG("map_file() == -1\n");
+        ELOG("stlink_map_file() == -1\n");
         stlink_set_error(sl, STLINK_ERR_FILE);
         return (-1);
     }
@@ -2316,10 +2353,13 @@ int32_t stlink_fcheck_flash(stlink_t *sl, const char *path, stm32_addr_t addr) {
   * @note   The result of stlink_read_mem32() is checked: after a failed read
   *         stlink_t::q_buf holds undefined data, which could match by chance
   *         or report a wrong offset.
+  * @note   The memory is read in blocks of one flash page, at most 0x1800
+  *         bytes; without a page size (stlink_t::flash_pgsz 0) in blocks of
+  *         0x1800 bytes: a block of 0 bytes never ended the loop.
   */
 int32_t stlink_verify_write_flash(stlink_t *sl, stm32_addr_t address, uint8_t *data, uint32_t length) {
     uint32_t off;
-    uint32_t chunk_size = (sl->flash_pgsz > 0x1800) ? 0x1800 : sl->flash_pgsz;
+    uint32_t chunk_size = (sl->flash_pgsz == 0 || sl->flash_pgsz > 0x1800) ? 0x1800 : sl->flash_pgsz;
     ILOG("Starting verification of write complete\n");
 
     for(off = 0; off < length; ) {
@@ -2417,12 +2457,23 @@ int32_t stlink_check_address_range_validity_otp(stlink_t *sl, stm32_addr_t addr,
   * @retval 0 if @p addr starts a page, -1 otherwise
   * @note   An address inside a page is recorded as STLINK_ERR_PARAM (see
   *         stlink_last_error()).
+  * @note   A page size of 0 below @p addr (stlink_t::flash_pgsz, e.g. a
+  *         target with an unknown flash type) is rejected the same way: the
+  *         loop over the pages never ended.
   */
 int32_t stlink_check_address_alignment(stlink_t *sl, stm32_addr_t addr) {
     stm32_addr_t page = sl->flash_base;
 
     while (page < addr) {
-        page += stlink_calculate_pagesize(sl, page);
+        uint32_t page_size = stlink_calculate_pagesize(sl, page);
+
+        if(page_size == 0) {
+            ELOG("Flash page size unknown at %#010x\n", page);
+            stlink_set_error(sl, STLINK_ERR_PARAM);
+            return -1;
+        }
+
+        page += page_size;
     }
 
     if(page != addr) {

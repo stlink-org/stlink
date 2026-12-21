@@ -32,7 +32,6 @@ extern "C" {
  * @ingroup api_sram_file
  * @param  mf     the file
  * @param  digest receives the 16 bytes of the digest
- * @retval None
  */
 STLINK_API
 void stlink_md5_calculate(const mapped_file_t *mf, uint8_t digest[16]);
@@ -51,7 +50,6 @@ uint32_t stlink_checksum_calculate(const mapped_file_t *mf);
  * @deprecated Prints to stdout, use stlink_md5_calculate() instead.
  * @ingroup api_legacy
  * @param  mf the file
- * @retval None
  */
 STLINK_DEPRECATED("use stlink_md5_calculate()")
 STLINK_API
@@ -62,7 +60,6 @@ void md5_calculate(mapped_file_t *mf);
  * @deprecated Prints to stdout, use stlink_checksum_calculate() instead.
  * @ingroup api_legacy
  * @param  mf the file
- * @retval None
  */
 STLINK_DEPRECATED("use stlink_checksum_calculate()")
 STLINK_API

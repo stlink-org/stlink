@@ -47,8 +47,8 @@ on one probe cannot block another probe behind the same server process.
 
 ## Protocol
 
-All integer fields are little-endian and encoded with `stlink_read_uint32()` and
-`stlink_write_uint32()`.
+All integer fields are little-endian and encoded with `stlink_buf_read_u32()` and
+`stlink_buf_write_u32()`.
 
 Handshake, server to client:
 
@@ -124,6 +124,10 @@ When common code calls `backend->init_ap()`, the remote backend sends
 `RPC_INIT_AP`; the server then calls the real USB backend's `init_ap()`.
 Therefore AP selection decisions stay client-side, while ST-LINK USB commands
 are executed server-side.
+
+The DAP register functions `stlink_read_dap_reg()` and `stlink_write_dap_reg()`
+have no backend operation and no RPC: they use the USB backend directly and
+fail with `STLINK_ERR_UNSUPPORTED` on a remote (or ST-LINK/V1) handle.
 
 ## Connect Mode And Reset
 

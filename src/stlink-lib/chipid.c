@@ -66,12 +66,51 @@ void stlink_register_chipid(struct stlink_chipid_params *params) {
     devicelist = params;
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Map the flash type "L5_U5" of a chip description file to the flash type of the device.
+  * @param  fname   path of the chip description file, for the log messages
+  * @param  chip_id chip id read from the file
+  * @retval STM32_FLASH_TYPE_L5 for the STM32L5, STM32_FLASH_TYPE_U5 for the STM32U5,
+  *         STM32_FLASH_TYPE_UNKNOWN for any other chip id
+  * @note   Up to v1.9.0 STM32L5 and STM32U5 shared the flash type "L5_U5"; the chip
+  *         files in config/chips now name "L5" (L5x2xx) or "U5" (U535_U545, U575_U585,
+  *         U59x_U5Ax, U5Fx_U5Gx). Chip files still using "L5_U5" are accepted for these
+  *         chip ids, with a warning that the value is deprecated.
+  */
+static enum stm32_flash_type map_flash_type_l5_u5(const char *fname, uint32_t chip_id) {
+    switch (chip_id) {
+    case STM32_CHIPID_L5x2xx:
+        WLOG("%s: flash_type L5_U5 is deprecated, use L5\n", fname);
+        return (STM32_FLASH_TYPE_L5);
+    case STM32_CHIPID_U535_U545:
+    case STM32_CHIPID_U575_U585:
+    case STM32_CHIPID_U59x_U5Ax:
+    case STM32_CHIPID_U5Fx_U5Gx:
+        WLOG("%s: flash_type L5_U5 is deprecated, use U5\n", fname);
+        return (STM32_FLASH_TYPE_U5);
+    default:
+        ELOG("%s: flash_type L5_U5 is deprecated and not known for chip id %#x, use L5 or U5\n",
+             fname, chip_id);
+        return (STM32_FLASH_TYPE_UNKNOWN);
+    }
+}
+
+/**
+  * @brief  Parse a chip description file and add the device to the chip database.
+  * @param  fname path of the file
+  * @retval None
+  * @note   Errors are logged; the entry is added even if the file had errors.
+  * @note   The deprecated flash type "L5_U5" of v1.9.0 is mapped to "L5" or "U5" by the
+  *         chip id of the file, see map_flash_type_l5_u5().
+  */
 void process_chipfile(char *fname) {
     FILE *fp;
     char *p, buf[256];
     char word[64], value[64];
     struct stlink_chipid_params *ts;
     int32_t nc;
+    bool flash_type_l5_u5 = false; // the chip id may follow flash_type in the file
 
     fp = fopen(fname, "r");
 
@@ -116,6 +155,8 @@ void process_chipfile(char *fname) {
             buf[strlen(buf) - 1] = 0; // chomp newline
             sscanf(buf, "%*s %n", &nc);
             // Match human readable flash_type with enum stm32_flash_type { }.
+            flash_type_l5_u5 = false;
+
             if(strcmp(value, "C0") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_C0;
             } else if(strcmp(value, "F0_F1_F3") == 0) {
@@ -150,6 +191,10 @@ void process_chipfile(char *fname) {
                 ts->flash_type = STM32_FLASH_TYPE_H5;
             } else if(strcmp(value, "C5") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_C5;
+            } else if(strcmp(value, "L5_U5") == 0) {
+                // deprecated (v1.9.0): mapped to L5 or U5 once the whole file is read
+                ts->flash_type = STM32_FLASH_TYPE_UNKNOWN;
+                flash_type_l5_u5 = true;
             } else {
                 ts->flash_type = STM32_FLASH_TYPE_UNKNOWN;
             }
@@ -234,6 +279,9 @@ void process_chipfile(char *fname) {
         }
     }
     fclose(fp);
+
+    if(flash_type_l5_u5) { ts->flash_type = map_flash_type_l5_u5(fname, ts->chip_id); }
+
     ts->next = devicelist;
     devicelist = ts;
 }
@@ -249,8 +297,10 @@ static const char *const chips_rel_dirs[] = {
  * @brief  Load the chip database from the chip description files (*.chip).
  * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
  * @retval None
+ * @note   @p dir_to_scan is only read: it is passed on to search_for_chips(),
+ *         which takes a const char * as well.
  */
-void stlink_init_chipids(char *dir_to_scan) {
+void stlink_init_chipids(const char *dir_to_scan) {
     char exe[1024];
     const char *from_env;
 
@@ -293,7 +343,10 @@ void stlink_init_chipids(char *dir_to_scan) {
  * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
  * @retval None
  * @note   Kept for binary and source compatibility with v1.9.0, see stlink_init_chipids().
+ *         The parameter became const char *: callers with a char * compile
+ *         unchanged, and a pointer to a qualified type has the same
+ *         representation (C11 6.2.5p28), so the binary interface is the same.
  */
-void init_chipids(char *dir_to_scan) {
+void init_chipids(const char *dir_to_scan) {
     stlink_init_chipids(dir_to_scan);
 }

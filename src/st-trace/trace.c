@@ -43,7 +43,15 @@ static bool g_abort_trace = false;
 static void abort_trace() { g_abort_trace = true; }
 
 #if defined(_WIN32)
-BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
+/**
+  * @brief  Private Helper Function
+  *         Console control handler (Ctrl+C, Ctrl+Break, closing the console): stops the trace.
+  * @param  fdwCtrlType type of the control signal, not evaluated
+  * @retval TRUE, the signal is handled
+  * @note   Registered with SetConsoleCtrlHandler() in main(); only used in this file, so it
+  *         is static and needs no prototype.
+  */
+static BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
     (void)fdwCtrlType;
     abort_trace();
     return TRUE;
@@ -228,7 +236,7 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
     stlink_write_debug32(stlink, STM32_REG_DWT_FUNCTION3, 0);
     stlink_write_debug32(stlink, STM32_REG_DWT_CTRL, 0);
 
-    if(stlink_trace_configure_DBGMCU(stlink)) {
+    if(stlink_trace_configure_dbgmcu(stlink)) {
         ELOG("Unable to enable trace pins in DBGMCU\n");
         if(!settings->force) { return false; }
     }
@@ -472,7 +480,7 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
     }
     WLOG("Unknown Sources: %s\n", buffer);
 
-    WLOG("Chip ID: 0x%04x\n", stlink_get_chip_ID(stlink));
+    WLOG("Chip ID: 0x%04x\n", stlink_get_chip_id(stlink));
     WLOG("****\n");
 }
 
@@ -484,7 +492,7 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
   *         of the APP_RESULT_* error codes if the trace cannot be started
   *         (most errors are ignored with --force)
   * @note   The target and ST-LINK description is read with the accessor
-  *         functions of the library (stlink_get_chip_ID(), stlink_get_version(), ...).
+  *         functions of the library (stlink_get_chip_id(), stlink_get_version(), ...).
   */
 int32_t main(int32_t argc, char **argv) {
 #if defined(_WIN32)
@@ -501,7 +509,6 @@ int32_t main(int32_t argc, char **argv) {
         usage();
         return APP_RESULT_INVALID_PARAMS;
     }
-    stlink_init_chipids(NULL);
 
     DLOG("show_help = %s\n", settings.show_help ? "true" : "false");
     DLOG("show_version = %s\n", settings.show_version ? "true" : "false");
@@ -523,6 +530,9 @@ int32_t main(int32_t argc, char **argv) {
         return APP_RESULT_SUCCESS;
     }
 
+    // Only now: --help and --version need no chip description files
+    stlink_init_chipids(NULL);
+
     stlink_t *stlink = stlink_connect(&settings);
     if(!stlink) {
         ELOG("Unable to locate an stlink\n");
@@ -534,7 +544,7 @@ int32_t main(int32_t argc, char **argv) {
         return APP_RESULT_STLINK_STATE_ERROR;
     }
 
-    if(stlink_get_chip_ID(stlink) == STM32_CHIPID_UNKNOWN) {
+    if(stlink_get_chip_id(stlink) == STM32_CHIPID_UNKNOWN) {
         ELOG("Your stlink is not connected to a device\n");
         if(!settings.force) { return APP_RESULT_STLINK_MISSING_DEVICE; }
     }
@@ -547,7 +557,7 @@ int32_t main(int32_t argc, char **argv) {
     }
 
     if(!(stlink_get_chip_flags(stlink) & CHIP_F_HAS_SWO_TRACING)) {
-        const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink_get_chip_ID(stlink));
+        const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink_get_chip_id(stlink));
         ELOG("We do not support SWO output for device '%s'\n", params ? params->dev_type : "");
         if(!settings.force) { return APP_RESULT_STLINK_UNSUPPORTED_DEVICE; }
     }

@@ -27,6 +27,7 @@
 #include "helper.h"
 #include "logging.h"
 #include "read_write.h"
+#include "stlink_error_internal.h"
 #include "target_internal.h"
 
 
@@ -195,15 +196,26 @@ uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr) {
   *         failed read of 0xE0044000 selects 0x44024000 as well. On access
   *         port 0 only a read of 0 selects it, so L5/U3/U5 and the other
   *         families are not affected.
+  * @note   A failed read keeps the category recorded by the backend. A CPUID
+  *         that was read but is not one of an ARM core, and a chip id that
+  *         was read as 0, are recorded as STLINK_ERR_TARGET (see
+  *         stlink_last_error()): the target did not identify itself, e.g.
+  *         because the access port shows no core or the core is in a state
+  *         that does not allow debug access.
   */
 int32_t stlink_chip_id(stlink_t *sl, uint32_t *chip_id) {
     int32_t ret;
     cortex_m3_cpuid_t cpu_id;
 
     // Read the CPU ID to determine where to read the core id
-    if(stlink_cpu_id(sl, &cpu_id) ||
-        cpu_id.implementer_id != STM32_REG_CMx_CPUID_IMPL_ARM) {
+    if(stlink_cpu_id(sl, &cpu_id)) {
         ELOG("Can not connect to target. Please use \'connect under reset\' and try again\n");
+        return -1;
+    }
+
+    if(cpu_id.implementer_id != STM32_REG_CMx_CPUID_IMPL_ARM) {
+        ELOG("Can not connect to target. Please use \'connect under reset\' and try again\n");
+        stlink_set_error(sl, STLINK_ERR_TARGET);
         return -1;
     }
 
@@ -258,6 +270,7 @@ int32_t stlink_chip_id(stlink_t *sl, uint32_t *chip_id) {
     }
 
     if(ret || !(*chip_id)) {
+        if(ret == 0) { stlink_set_error(sl, STLINK_ERR_TARGET); } // read as 0
         *chip_id = 0;
         ret = ret?ret:-1;
         ELOG("Could not find chip id!\n");
@@ -335,18 +348,25 @@ static void stlink_probe_ap(stlink_t *sl) {
 /**
   * @brief  Read and decode the device parameters, as dynamically as possible.
   * @param  sl Pointer to the stlink context
-  * @retval 0 on success, also for a chip with unknown flash type (then
-  *         stlink_t::flash_size is 0), -1 if the chip id could not be read or
-  *         is not in the chip database
+  * @retval 0 on success, also for a chip with unknown flash type or a flash
+  *         page size of 0 in its description (then stlink_t::flash_size is 0
+  *         and stlink_t::flash_type is not set), -1 if the chip id could not be
+  *         read or is not in the chip database
   * @note   Reads the core id, selects the access port of the CPU
   *         (stlink_probe_ap()), reads the chip id, takes the parameters from
   *         the chip database and reads the flash size from the target. Flash
   *         size, SRAM size, page size and the dual bank flag are then corrected
   *         for individual chips from size registers and option bytes.
+  * @note   A chip description without a flash page size is treated like an
+  *         unknown flash type: the loops over the flash pages never ended and
+  *         the page numbers were divided by 0.
   * @note   On access port 1 (e.g. STM32H5) a flash size of 0 or above 8 MiB is
   *         taken as unreadable: the core is reset and halted at the reset
   *         vector; if that succeeds, the size is read again and DEMCR is set
   *         to TRCENA only, which disarms the vector catch of the reset.
+  * @note   A chip id that is not in the chip database is recorded as
+  *         STLINK_ERR_UNSUPPORTED, a failed read by the backend (see
+  *         stlink_last_error()).
   */
 int32_t stlink_load_device_params(stlink_t *sl) {
     // This seems to normally work so is unnecessary info for a normal user.
@@ -366,11 +386,19 @@ int32_t stlink_load_device_params(stlink_t *sl) {
 
     if(params == NULL) {
         WLOG("unknown chip id! %#x\n", sl->chip_id);
+        stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
         return (-1);
     }
 
     if(params->flash_type == STM32_FLASH_TYPE_UNKNOWN) {
         WLOG("Invalid flash type, please check device declaration\n");
+        sl->flash_size = 0;
+        return (0);
+    }
+
+    // the flash functions step through the flash page by page and divide by the page size
+    if(params->flash_pagesize == 0) {
+        WLOG("Invalid flash page size 0, please check device declaration\n");
         sl->flash_size = 0;
         return (0);
     }
@@ -535,11 +563,18 @@ int32_t stlink_load_device_params(stlink_t *sl) {
   * @brief  Connect to the target and identify it.
   * @param  sl      Pointer to the stlink context
   * @param  connect CONNECT_HOT_PLUG, CONNECT_NORMAL or CONNECT_UNDER_RESET
-  * @retval 0 on success, -1 if SWD mode could not be entered or the target
-  *         could not be identified
+  * @retval 0 on success, -1 if NRST could not be released (CONNECT_UNDER_RESET),
+  *         SWD mode could not be entered or the target could not be identified
   * @note   The 10 ms window in which the core is halted after NRST is released
   *         (CONNECT_UNDER_RESET) is measured as elapsed time: a precomputed
   *         deadline failed when time_ms() wrapped around in between.
+  * @note   NRST is handled as in stlink_reset(): it is only driven with
+  *         STLINK_F_HAS_NRST (the ST-LINK/V1 has no NRST control, stlink_hw.c);
+  *         if it cannot be driven low, a warning is logged and the sequence
+  *         goes on (the soft reset at its end still halts the core); if it
+  *         cannot be released, the target may be held in reset and the
+  *         connect fails with the category recorded by the failed command (see
+  *         stlink_last_error()).
   */
 int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect) {
     if(connect == CONNECT_UNDER_RESET) {
@@ -552,7 +587,11 @@ int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect) {
         // and the soft reset would error on AIRCR.
         stlink_probe_ap(sl);
 
-        stlink_jtag_reset(sl, STLINK_DEBUG_APIV2_DRIVE_NRST_LOW);
+        bool has_nrst = (sl->version.flags & STLINK_F_HAS_NRST) != 0;
+
+        if(has_nrst && stlink_jtag_reset(sl, STLINK_DEBUG_APIV2_DRIVE_NRST_LOW)) {
+            WLOG("Connect under reset: failed to drive NRST low\n");
+        }
 
         // try to halt the core before reset
         // this is useful if the NRST pin is not connected
@@ -561,7 +600,10 @@ int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect) {
         // minimum reset pulse duration of 20 us (RM0008, 8.1.2 Power reset)
         usleep(20);
 
-        stlink_jtag_reset(sl, STLINK_DEBUG_APIV2_DRIVE_NRST_HIGH);
+        if(has_nrst && stlink_jtag_reset(sl, STLINK_DEBUG_APIV2_DRIVE_NRST_HIGH)) {
+            ELOG("Connect under reset failed: NRST could not be released\n");
+            return (-1);
+        }
 
         // try to halt the core after reset
         uint32_t start = time_ms();

@@ -45,7 +45,7 @@
 #include <chipid.h>
 #include <common_flash.h>
 #include <flash_loader.h>
-#include <helper.h>
+#include <cmdline.h>
 #include <logging.h>
 #include <read_write.h>
 #include <remote.h>

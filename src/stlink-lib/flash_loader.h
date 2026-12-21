@@ -130,7 +130,8 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
  * @param base data, @p len bytes; no byte behind it is read
  * @param len  number of bytes; a partial last programming unit of the device
  *             is completed with the erased value (stlink_get_erased_pattern())
- * @return     0 on success, -1 on error
+ * @return     0 on success, -1 on error, also if the page size of the device is
+ *             unknown (stlink_t::flash_pgsz 0)
  */
 STLINK_API
 int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len);

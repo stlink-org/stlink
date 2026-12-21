@@ -82,6 +82,25 @@ void _stlink_usb_close(stlink_t* sl) {
     }
 }
 
+/* Check mode of send_recv_record() for the status of a memory access, in addition to
+ * the CMD_CHECK_* modes of stlink.h: the status is checked as with CMD_CHECK_STATUS,
+ * but a WAIT status is neither logged nor recorded, send_recv_record() returns
+ * SEND_RECV_WAIT instead, so that the caller can repeat the memory access. */
+#define CMD_CHECK_STATUS_WAIT 4
+#define SEND_RECV_WAIT        (-2)
+
+/* Status block (CSW) of the mass storage framing (ST-LINK/V1): length, signature
+ * 'U' 'S' 'B' 'S' and the status "command failed", the values checked by
+ * get_usb_mass_storage_status() and stlink_q() of the legacy backend (sg_legacy.c). */
+#define STLINK_SG_CSW_LEN       13
+#define STLINK_SG_CSW_SIGNATURE 0x53425355
+#define STLINK_SG_CSW_FAILED    1
+
+/* A command or memory access answered with a WAIT status is repeated at most this
+ * number of times, after 1, 2, 4, ... ms: as in OpenOCD (MAX_WAIT_RETRIES and
+ * stlink_cmd_allow_retry() in src/jtag/drivers/stlink_usb.c, commit 9fce8a21c). */
+#define STLINK_USB_WAIT_RETRIES 8
+
 /**
   * @brief  Private Helper Function
   *         Send a command to the ST-LINK and receive the reply, record the
@@ -96,19 +115,41 @@ void _stlink_usb_close(stlink_t* sl) {
   * @param  txsize      Number of bytes to send
   * @param  rxbuf       Receives the reply, may point to the same area as @p txbuf
   * @param  rxsize      Number of bytes of the reply, 0 for none
-  * @param  check_error CMD_CHECK_NO, CMD_CHECK_REP_LEN, CMD_CHECK_STATUS or
-  *                     CMD_CHECK_RETRY (status check, retry on a wait error)
+  * @param  check_error CMD_CHECK_NO, CMD_CHECK_REP_LEN, CMD_CHECK_STATUS,
+  *                     CMD_CHECK_RETRY (status check, retry on a wait error up
+  *                     to STLINK_USB_WAIT_RETRIES times) or
+  *                     CMD_CHECK_STATUS_WAIT (status check, a wait error is
+  *                     returned to the caller)
   * @param  cmd         Name of the command for the log
-  * @retval the number of bytes of the last USB transfer (the reply, or the
-  *         status block with the mass storage framing), -1 on failure
+  * @retval the number of bytes of the reply (of the sent data if no reply is
+  *         expected), -1 on failure, SEND_RECV_WAIT for a wait error with
+  *         CMD_CHECK_STATUS_WAIT
+  * @note   With the mass storage framing (ST-LINK/V1) the status block is read
+  *         after the reply into a buffer and a length of its own, as in
+  *         stlink_q() of the legacy backend (sg_legacy.c): it used to overwrite
+  *         the length of the reply, so a reply of wrong length was recorded as
+  *         STLINK_ERR_TRANSPORT, but the call returned 13 (the length of the
+  *         status block) as success. The status block is also read after a
+  *         reply of wrong length, which keeps the transfers in sequence.
+  * @note   The status block is checked as by stlink_q() of the legacy backend:
+  *         a wrong length or signature is recorded as STLINK_ERR_TRANSPORT,
+  *         the status 1 (command failed) as STLINK_ERR_TARGET and fails the
+  *         call, another status other than 0 is only logged. The tag is not
+  *         compared, as stlink_q() only logs a mismatch.
   * @note   send_recv() keeps its exported signature, which has no device
   *         handle, and calls this function with NULL. The commands of the
   *         libusb backend call it with their handle, so a failure is recorded
   *         at its single source: a failed USB transfer and a reply of
   *         wrong length as STLINK_ERR_TRANSPORT, an error status in the reply
   *         as STLINK_ERR_TARGET, except STLINK_DEBUG_ERR_UNKNOWN_CMD (command
-  *         not supported by the firmware) as STLINK_ERR_UNSUPPORTED. This also
-  *         covers the status of memory accesses (get_last_RW_status()).
+  *         not supported by the firmware) and STLINK_DEBUG_ERR_BAD_AP (access
+  *         port number above the limit of the firmware) as
+  *         STLINK_ERR_UNSUPPORTED. This also covers the status of memory
+  *         accesses (get_last_rw_status()).
+  * @note   STLINK_DEBUG_ERR_BAD_AP as in OpenOCD (commit 5c55fbb06 "stlink:
+  *         handle error bad-AP"): the firmware rejects an access port number
+  *         above its limit with this status. The limit depends on the firmware
+  *         version (OpenOCD documentation: 3 with V2J29, 8 with V2J32).
   */
 static ssize_t send_recv_record(stlink_t *sl, struct stlink_libusb* handle, int32_t terminate,
                                 unsigned char* txbuf, uint32_t txsize, unsigned char* rxbuf,
@@ -143,13 +184,14 @@ static ssize_t send_recv_record(stlink_t *sl, struct stlink_libusb* handle, int3
                 switch(rxbuf[0]) {
                 case STLINK_DEBUG_ERR_AP_WAIT:
                 case STLINK_DEBUG_ERR_DP_WAIT:
-                    if(check_error == CMD_CHECK_RETRY && retry < 3) {
+                    if(check_error == CMD_CHECK_RETRY && retry < STLINK_USB_WAIT_RETRIES) {
                         uint32_t delay_us = (1 << retry) * 1000;
                         DLOG("%s wait error (0x%02X), delaying %u us and retry\n", cmd, rxbuf[0], delay_us);
                         usleep(delay_us);
                         retry++;
                         continue;
                     }
+                    if(check_error == CMD_CHECK_STATUS_WAIT) { return (SEND_RECV_WAIT); }
                     DLOG("%s wait error (0x%02X)\n", cmd, rxbuf[0]);
                     break;
                 case STLINK_DEBUG_ERR_FAULT: DLOG("%s response fault\n", cmd); break;
@@ -161,12 +203,16 @@ static ssize_t send_recv_record(stlink_t *sl, struct stlink_libusb* handle, int3
                 case STLINK_DEBUG_ERR_WRITE:  DLOG("%s write error\n", cmd); break;
                 case STLINK_DEBUG_ERR_GET_IDCODE: DLOG("%s no target answered (IDCODE read failed)\n", cmd); break;
                 case STLINK_DEBUG_ERR_JTAG_NOT_ACTIVE: DLOG("%s needs JTAG mode\n", cmd); break;
+                case STLINK_DEBUG_ERR_BAD_AP:
+                    DLOG("%s access port number not supported by the probe firmware\n", cmd);
+                    break;
                 case STLINK_DEBUG_ERR_UNKNOWN_CMD: DLOG("%s not supported by the probe firmware\n", cmd); break;
                 default: DLOG("%s error (0x%02X)\n", cmd, rxbuf[0]); break;
                 }
 
-                stlink_set_error(sl, (rxbuf[0] == STLINK_DEBUG_ERR_UNKNOWN_CMD) ? STLINK_ERR_UNSUPPORTED
-                                                                                 : STLINK_ERR_TARGET);
+                stlink_set_error(sl, (rxbuf[0] == STLINK_DEBUG_ERR_UNKNOWN_CMD ||
+                                      rxbuf[0] == STLINK_DEBUG_ERR_BAD_AP) ? STLINK_ERR_UNSUPPORTED
+                                                                           : STLINK_ERR_TARGET);
                 return (-1);
             }
 
@@ -178,9 +224,10 @@ static ssize_t send_recv_record(stlink_t *sl, struct stlink_libusb* handle, int3
         }
 
         if((handle->protocol == 1) && terminate) {
-            // read the SG reply
-            unsigned char sg_buf[13];
-            t = libusb_bulk_transfer(handle->usb_handle, handle->ep_rep, sg_buf, 13, &res, 3000);
+            // read the SG reply, keep the length of the reply in res
+            unsigned char sg_buf[STLINK_SG_CSW_LEN];
+            int32_t sg_len = 0;
+            t = libusb_bulk_transfer(handle->usb_handle, handle->ep_rep, sg_buf, STLINK_SG_CSW_LEN, &sg_len, 3000);
 
             if(t) {
                 ELOG("%s read storage failed: %s\n", cmd, libusb_error_name(t));
@@ -190,6 +237,21 @@ static ssize_t send_recv_record(stlink_t *sl, struct stlink_libusb* handle, int3
 
             // The STLink doesn't seem to evaluate the sequence number.
             handle->sg_transfer_idx++;
+
+            // status block checked as in get_usb_mass_storage_status() and stlink_q() (sg_legacy.c)
+            if(sg_len != STLINK_SG_CSW_LEN || stlink_buf_read_u32(sg_buf, 0) != STLINK_SG_CSW_SIGNATURE) {
+                ELOG("%s invalid status block (%d bytes, signature %#x)\n", cmd, sg_len,
+                     (sg_len >= 4) ? stlink_buf_read_u32(sg_buf, 0) : 0);
+                stlink_set_error(sl, STLINK_ERR_TRANSPORT);
+                return (-1);
+            }
+
+            if(sg_buf[12] != 0) { WLOG("%s status not passed: %02x\n", cmd, sg_buf[12]); }
+
+            if(sg_buf[12] == STLINK_SG_CSW_FAILED) {
+                stlink_set_error(sl, STLINK_ERR_TARGET);
+                return (-1);
+            }
         }
 
         return (res);
@@ -249,8 +311,8 @@ static int32_t fill_command(stlink_t * sl, enum SCSI_Generic_Direction dir, uint
         cmd[i++] = 'S';
         cmd[i++] = 'B';
         cmd[i++] = 'C';
-        stlink_write_uint32(&cmd[i], slu->sg_transfer_idx);
-        stlink_write_uint32(&cmd[i + 4], len);
+        stlink_buf_write_u32(&cmd[i], slu->sg_transfer_idx);
+        stlink_buf_write_u32(&cmd[i + 4], len);
         i += 8;
         cmd[i++] = (dir == SG_DXFER_FROM_DEV) ? 0x80 : 0;
         cmd[i++] = 0;   // logical unit
@@ -346,8 +408,9 @@ int32_t _stlink_usb_target_voltage(stlink_t *sl) {
         return (-1);
     }
 
-    factor = (rdata[3] << 24) | (rdata[2] << 16) | (rdata[1] << 8) | (rdata[0] << 0);
-    reading = (rdata[7] << 24) | (rdata[6] << 16) | (rdata[5] << 8) | (rdata[4] << 0);
+    // decoded unsigned: a byte promoted to int and shifted into the sign bit is undefined
+    factor = stlink_buf_read_u32(rdata, 0);
+    reading = stlink_buf_read_u32(rdata, 4);
     DLOG("target voltage factor=%08x reading=%08x\n", factor, reading);
     if(factor != 0 && reading != 0) {
         voltage = 2400 * reading / factor;
@@ -384,21 +447,21 @@ int32_t _stlink_usb_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data) {
     // The same applies to secure transfers, as READDEBUGREG does not take a CSW.
     if (sl->ap || mem_ap_csw(sl, addr)) {
         if (_stlink_usb_read_mem32(sl, addr, 4) != 0) { return (-1); }
-        *data = stlink_read_uint32(sl->q_buf, 0);
+        *data = stlink_buf_read_u32(sl->q_buf, 0);
         return (0);
     }
 
     int32_t i = fill_command(sl, SG_DXFER_FROM_DEV, rep_len);
     cmd[i++] = STLINK_DEBUG_COMMAND;
     cmd[i++] = STLINK_DEBUG_APIV2_READDEBUGREG;
-    stlink_write_uint32(&cmd[i], addr);
+    stlink_buf_write_u32(&cmd[i], addr);
     size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, rep_len, CMD_CHECK_RETRY, "READDEBUGREG");
 
     if(size < 0) {
         return (-1);
     }
 
-    *data = stlink_read_uint32(rdata, 4);
+    *data = stlink_buf_read_u32(rdata, 4);
 
     return (0);
 }
@@ -425,15 +488,15 @@ int32_t _stlink_usb_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
     // See _stlink_usb_read_debug32: route via the MEM-AP when not on AP0
     // or when a secure transfer is required.
     if (sl->ap || mem_ap_csw(sl, addr)) {
-        stlink_write_uint32(sl->q_buf, data);
+        stlink_buf_write_u32(sl->q_buf, data);
         return (_stlink_usb_write_mem32(sl, addr, 4));
     }
 
     int32_t i = fill_command(sl, SG_DXFER_FROM_DEV, rep_len);
     cmd[i++] = STLINK_DEBUG_COMMAND;
     cmd[i++] = STLINK_DEBUG_APIV2_WRITEDEBUGREG;
-    stlink_write_uint32(&cmd[i], addr);
-    stlink_write_uint32(&cmd[i + 4], data);
+    stlink_buf_write_u32(&cmd[i], addr);
+    stlink_buf_write_u32(&cmd[i + 4], data);
     size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, rep_len, CMD_CHECK_RETRY, "WRITEDEBUGREG");
 
     return (size < 0 ? -1 : 0);
@@ -442,11 +505,14 @@ int32_t _stlink_usb_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
 /**
   * @brief  Private Helper Function
   *         Query the status of the last memory read or write command.
-  * @param  sl    Pointer to the stlink context
-  * @param  rdata Receives the reply of the ST-LINK, at least 12 bytes
+  * @param  sl          Pointer to the stlink context
+  * @param  rdata       Receives the reply of the ST-LINK, at least 12 bytes
+  * @param  check_error CMD_CHECK_STATUS, or CMD_CHECK_STATUS_WAIT to get a WAIT
+  *                     status returned as SEND_RECV_WAIT
   * @retval 0 if the access succeeded or the ST-LINK has no status command
   *         (debug API V1), -1 if the access failed on the target or on a
-  *         transport error
+  *         transport error, SEND_RECV_WAIT for a WAIT status of the debug or
+  *         access port with CMD_CHECK_STATUS_WAIT
   * @note   The reply buffer is a parameter, so that a read command can query
   *         its status without overwriting the data it has placed in
   *         stlink_t::q_buf. GETLASTRWSTATUS2 is used where the firmware has it
@@ -455,9 +521,10 @@ int32_t _stlink_usb_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
   *         not evaluate the status byte, so only transport errors are reported.
   *         send_recv_record() records a failed access as STLINK_ERR_TARGET and
   *         a failed transfer as STLINK_ERR_TRANSPORT on @p sl (see
-  *         stlink_last_error()).
+  *         stlink_last_error()); a WAIT status returned as SEND_RECV_WAIT is
+  *         not recorded.
   */
-static int32_t get_last_RW_status(stlink_t *sl, unsigned char *rdata) {
+static int32_t get_last_rw_status(stlink_t *sl, unsigned char *rdata, int32_t check_error) {
     if(sl->version.jtag_api == STLINK_JTAG_API_V1) { return (0); }
 
     struct stlink_libusb * const slu = sl->backend_data;
@@ -470,11 +537,13 @@ static int32_t get_last_RW_status(stlink_t *sl, unsigned char *rdata) {
 
     if(sl->version.flags & STLINK_F_HAS_GETLASTRWSTATUS2) {
         cmd[i++] = STLINK_DEBUG_APIV2_GETLASTRWSTATUS2;
-        ret = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, 12, CMD_CHECK_STATUS, "GETLASTRWSTATUS2");
+        ret = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, 12, check_error, "GETLASTRWSTATUS2");
     } else {
         cmd[i++] = STLINK_DEBUG_APIV2_GETLASTRWSTATUS;
-        ret = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, 2, CMD_CHECK_STATUS, "GETLASTRWSTATUS");
+        ret = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, 2, check_error, "GETLASTRWSTATUS");
     }
+
+    if(ret == SEND_RECV_WAIT) { return (SEND_RECV_WAIT); }
 
     return (ret < 0 ? -1 : 0);
 }
@@ -486,11 +555,53 @@ static int32_t get_last_RW_status(stlink_t *sl, unsigned char *rdata) {
   *         (debug API V1), -1 if the access failed on the target or on a
   *         transport error
   * @note   The reply is placed in stlink_t::q_buf. Use it after a write
-  *         command only, a read command uses get_last_RW_status() with a
-  *         buffer of its own.
+  *         command only. A WAIT status is a failure here. The memory commands
+  *         of the backend use mem_access_status() instead, which has a buffer
+  *         of its own and repeats the access after a WAIT status.
   */
 int32_t _stlink_usb_get_rw_status(stlink_t *sl) {
-    return (get_last_RW_status(sl, sl->q_buf));
+    return (get_last_rw_status(sl, sl->q_buf, CMD_CHECK_STATUS));
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Query the status of the memory access just sent and decide whether
+  *         to repeat it.
+  * @param  sl    Pointer to the stlink context
+  * @param  retry Number of repetitions of the access so far, 0 after the first
+  *               attempt; incremented if the access is to be repeated
+  * @retval 0 if the access succeeded, 1 if the access is to be repeated (the
+  *         delay has passed), -1 if it failed
+  * @note   The ST-LINK answers with STLINK_DEBUG_ERR_AP_WAIT or
+  *         STLINK_DEBUG_ERR_DP_WAIT if the target answered an SWD transfer with
+  *         WAIT several times in a row; the command was not completed. As in
+  *         OpenOCD (stlink_usb_read_ap_mem(), stlink_usb_write_ap_mem(),
+  *         commit 9fce8a21c) the whole memory command is then repeated, up to
+  *         STLINK_USB_WAIT_RETRIES times, with a delay of 2^retry ms before
+  *         each repetition (1 ms ... 128 ms, 255 ms in total). OpenOCD counts
+  *         the repetitions per memory operation of the debugger, here they are
+  *         counted per command, as the backend does not see the operation.
+  * @note   A repeated WAIT is logged at debug level and not recorded; the WAIT
+  *         after the last repetition is a failed access, logged and recorded
+  *         as STLINK_ERR_TARGET by send_recv_record() like any other error
+  *         status. The reply goes to a local buffer, so stlink_t::q_buf keeps
+  *         the data of a write for the repetition.
+  */
+static int32_t mem_access_status(stlink_t *sl, uint32_t *retry) {
+    unsigned char rw_status[12];
+    int32_t check_error = (*retry < STLINK_USB_WAIT_RETRIES) ? CMD_CHECK_STATUS_WAIT : CMD_CHECK_STATUS;
+    int32_t ret = get_last_rw_status(sl, rw_status, check_error);
+
+    if(ret == SEND_RECV_WAIT) {
+        uint32_t delay_us = (1U << *retry) * 1000U;
+
+        DLOG("memory access wait error (0x%02X), delaying %u us and repeating it\n", rw_status[0], delay_us);
+        usleep(delay_us);
+        (*retry)++;
+        return (1);
+    }
+
+    return (ret);
 }
 
 /**
@@ -502,6 +613,8 @@ int32_t _stlink_usb_get_rw_status(stlink_t *sl) {
   * @retval 0 on success, -1 if the access failed on the target or on a
   *         transport error
   * @note   The status of the access is queried after the data has been sent.
+  *         A WAIT status repeats the command and the data, see
+  *         mem_access_status(); stlink_t::q_buf keeps the data.
   * @note   A failed transfer or an error status of the ST-LINK is recorded
   *         on @p sl by send_recv_record() (see stlink_last_error()).
   */
@@ -509,24 +622,29 @@ int32_t _stlink_usb_write_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
     struct stlink_libusb * const slu = sl->backend_data;
     unsigned char* const data = sl->q_buf;
     unsigned char* const cmd  = sl->c_buf;
+    uint32_t retry = 0;
     int32_t i, ret;
 
-    i = fill_command(sl, SG_DXFER_TO_DEV, len);
-    cmd[i++] = STLINK_DEBUG_COMMAND;
-    cmd[i++] = STLINK_DEBUG_WRITEMEM_32BIT;
-    stlink_write_uint32(&cmd[i], addr);
-    stlink_write_uint16(&cmd[i + 4], len);
-    cmd[i + 6] = sl->ap; // access port selector (0 = AP0)
-    fill_mem_ap_csw(sl, &cmd[i + 7], addr);
-    ret = send_only(sl, 0, cmd, slu->cmd_len, "WRITEMEM_32BIT");
+    do {
+        i = fill_command(sl, SG_DXFER_TO_DEV, len);
+        cmd[i++] = STLINK_DEBUG_COMMAND;
+        cmd[i++] = STLINK_DEBUG_WRITEMEM_32BIT;
+        stlink_buf_write_u32(&cmd[i], addr);
+        stlink_buf_write_u16(&cmd[i + 4], len);
+        cmd[i + 6] = sl->ap; // access port selector (0 = AP0)
+        fill_mem_ap_csw(sl, &cmd[i + 7], addr);
+        ret = send_only(sl, 0, cmd, slu->cmd_len, "WRITEMEM_32BIT");
 
-    if(ret == -1) { return (ret); }
+        if(ret == -1) { return (ret); }
 
-    ret = send_only(sl, 1, data, len, "WRITEMEM_32BIT");
+        ret = send_only(sl, 1, data, len, "WRITEMEM_32BIT");
 
-    if(ret == -1) { return (ret); }
+        if(ret == -1) { return (ret); }
 
-    return (_stlink_usb_get_rw_status(sl));
+        ret = mem_access_status(sl, &retry);
+    } while(ret == 1);
+
+    return (ret);
 }
 
 /**
@@ -539,7 +657,8 @@ int32_t _stlink_usb_write_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
   * @note   Like _stlink_usb_write_mem32() the status of the access is queried
   *         after the data has been sent, so a bus or access port fault is
   *         reported instead of being ignored. This costs one USB round trip
-  *         per call.
+  *         per call. A WAIT status repeats the command and the data, see
+  *         mem_access_status(); stlink_t::q_buf keeps the data.
   * @note   A length above the limit is recorded as STLINK_ERR_PARAM, a failed
   *         transfer or access by send_recv_record() (see stlink_last_error()).
   */
@@ -547,6 +666,7 @@ int32_t _stlink_usb_write_mem8(stlink_t *sl, uint32_t addr, uint16_t len) {
     struct stlink_libusb * const slu = sl->backend_data;
     unsigned char* const data = sl->q_buf;
     unsigned char* const cmd  = sl->c_buf;
+    uint32_t retry = 0;
     int32_t i, ret;
 
     if(len > ((sl->version.flags & STLINK_F_HAS_RW8_512BYTES) ? 512 : 64)) {
@@ -555,22 +675,26 @@ int32_t _stlink_usb_write_mem8(stlink_t *sl, uint32_t addr, uint16_t len) {
         return (-1);
     }
 
-    i = fill_command(sl, SG_DXFER_TO_DEV, 0);
-    cmd[i++] = STLINK_DEBUG_COMMAND;
-    cmd[i++] = STLINK_DEBUG_WRITEMEM_8BIT;
-    stlink_write_uint32(&cmd[i], addr);
-    stlink_write_uint16(&cmd[i + 4], len);
-    cmd[i + 6] = sl->ap; // access port selector (0 = AP0)
-    fill_mem_ap_csw(sl, &cmd[i + 7], addr);
-    ret = send_only(sl, 0, cmd, slu->cmd_len, "WRITEMEM_8BIT");
+    do {
+        i = fill_command(sl, SG_DXFER_TO_DEV, 0);
+        cmd[i++] = STLINK_DEBUG_COMMAND;
+        cmd[i++] = STLINK_DEBUG_WRITEMEM_8BIT;
+        stlink_buf_write_u32(&cmd[i], addr);
+        stlink_buf_write_u16(&cmd[i + 4], len);
+        cmd[i + 6] = sl->ap; // access port selector (0 = AP0)
+        fill_mem_ap_csw(sl, &cmd[i + 7], addr);
+        ret = send_only(sl, 0, cmd, slu->cmd_len, "WRITEMEM_8BIT");
 
-    if(ret == -1) { return (ret); }
+        if(ret == -1) { return (ret); }
 
-    ret = send_only(sl, 1, data, len, "WRITEMEM_8BIT");
+        ret = send_only(sl, 1, data, len, "WRITEMEM_8BIT");
 
-    if(ret == -1) { return (ret); }
+        if(ret == -1) { return (ret); }
 
-    return (_stlink_usb_get_rw_status(sl));
+        ret = mem_access_status(sl, &retry);
+    } while(ret == 1);
+
+    return (ret);
 }
 
 /**
@@ -632,7 +756,7 @@ int32_t _stlink_usb_core_id(stlink_t * sl) {
         return (-1);
     }
 
-    sl->core_id = stlink_read_uint32(data, offset);
+    sl->core_id = stlink_buf_read_u32(data, offset);
 
     return (0);
 }
@@ -779,8 +903,9 @@ int32_t _stlink_usb_enter_swd_mode(stlink_t * sl) {
   * @retval 0 on success, -1 on error or if the ST-LINK has no STLINK_F_HAS_AP_INIT
   * @note   Required for targets whose debug and memory access is not on the
   *         default AP0 (e.g. STM32H5 uses AP1).
-  * @note   A failed transfer or an error status of the ST-LINK is recorded
-  *         on @p sl by send_recv_record() (see stlink_last_error()).
+  * @note   Without STLINK_F_HAS_AP_INIT STLINK_ERR_UNSUPPORTED is recorded, a
+  *         failed transfer or an error status of the ST-LINK by
+  *         send_recv_record() (see stlink_last_error()).
   */
 int32_t _stlink_usb_init_ap(stlink_t * sl, uint8_t ap) {
     struct stlink_libusb * const slu = sl->backend_data;
@@ -791,6 +916,7 @@ int32_t _stlink_usb_init_ap(stlink_t * sl, uint8_t ap) {
 
     if(!(sl->version.flags & STLINK_F_HAS_AP_INIT)) {
         DLOG("ST-LINK firmware cannot initialise an access port\n");
+        stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
         return (-1);
     }
 
@@ -965,8 +1091,9 @@ int32_t _stlink_usb_run(stlink_t* sl, enum run_type type) {
   * @retval 0 on success, -1 on error or if the ST-LINK has no
   *         STLINK_F_HAS_SWD_SET_FREQ
   * @note   Without STLINK_F_HAS_SWD_SET_FREQ STLINK_ERR_UNSUPPORTED is
-  *         recorded (see stlink_last_error()), also when stlink_open_usb()
-  *         sets the default frequency and ignores the result.
+  *         recorded (see stlink_last_error()). stlink_open_usb() sets the
+  *         default frequency and ignores the result; it resets the category
+  *         before it returns the handle.
   * @note   A failed transfer or an error status of the ST-LINK is recorded
   *         on @p sl by send_recv_record() (see stlink_last_error()).
   */
@@ -1094,31 +1221,37 @@ int32_t _stlink_usb_exit_debug_mode(stlink_t *sl) {
   *         stlink_t::q_buf stays untouched. This costs one USB round trip per
   *         block. _stlink_usb_read_debug32() reads through this function on
   *         access port 1 (STM32H5) and for secure addresses.
+  * @note   A WAIT status repeats the read, see mem_access_status().
   */
 int32_t _stlink_usb_read_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
     struct stlink_libusb * const slu = sl->backend_data;
     unsigned char* const data = sl->q_buf;
     unsigned char* const cmd = sl->c_buf;
-    unsigned char rw_status[12];
+    uint32_t retry = 0;
     ssize_t size;
-    int32_t i = fill_command(sl, SG_DXFER_FROM_DEV, len);
+    int32_t i, ret;
 
-    cmd[i++] = STLINK_DEBUG_COMMAND;
-    cmd[i++] = STLINK_DEBUG_READMEM_32BIT;
-    stlink_write_uint32(&cmd[i], addr);
-    stlink_write_uint16(&cmd[i + 4], len);
-    cmd[i + 6] = sl->ap; // access port selector (0 = AP0)
-    fill_mem_ap_csw(sl, &cmd[i + 7], addr);
-    size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, data, len, CMD_CHECK_NO, "READMEM_32BIT");
+    do {
+        i = fill_command(sl, SG_DXFER_FROM_DEV, len);
+        cmd[i++] = STLINK_DEBUG_COMMAND;
+        cmd[i++] = STLINK_DEBUG_READMEM_32BIT;
+        stlink_buf_write_u32(&cmd[i], addr);
+        stlink_buf_write_u16(&cmd[i + 4], len);
+        cmd[i + 6] = sl->ap; // access port selector (0 = AP0)
+        fill_mem_ap_csw(sl, &cmd[i + 7], addr);
+        size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, data, len, CMD_CHECK_NO, "READMEM_32BIT");
 
-    if(size < 0) {
-        return (-1);
-    }
+        if(size < 0) {
+            return (-1);
+        }
 
-    sl->q_len = (int32_t) size;
-    stlink_print_data(sl);
+        sl->q_len = (int32_t) size;
+        stlink_print_data(sl);
 
-    return (get_last_RW_status(sl, rw_status));
+        ret = mem_access_status(sl, &retry);
+    } while(ret == 1);
+
+    return (ret);
 }
 
 /**
@@ -1162,13 +1295,13 @@ int32_t _stlink_usb_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
     sl->q_len = (int32_t) size;
     stlink_print_data(sl);
 
-    for(i = 0; i < 16; i++) { regp->r[i] = stlink_read_uint32(sl->q_buf, reg_offset + i * 4); }
+    for(i = 0; i < 16; i++) { regp->r[i] = stlink_buf_read_u32(sl->q_buf, reg_offset + i * 4); }
 
-    regp->xpsr       = stlink_read_uint32(sl->q_buf, reg_offset + 64);
-    regp->main_sp    = stlink_read_uint32(sl->q_buf, reg_offset + 68);
-    regp->process_sp = stlink_read_uint32(sl->q_buf, reg_offset + 72);
-    regp->rw         = stlink_read_uint32(sl->q_buf, reg_offset + 76);
-    regp->rw2        = stlink_read_uint32(sl->q_buf, reg_offset + 80);
+    regp->xpsr       = stlink_buf_read_u32(sl->q_buf, reg_offset + 64);
+    regp->main_sp    = stlink_buf_read_u32(sl->q_buf, reg_offset + 68);
+    regp->process_sp = stlink_buf_read_u32(sl->q_buf, reg_offset + 72);
+    regp->rw         = stlink_buf_read_u32(sl->q_buf, reg_offset + 76);
+    regp->rw2        = stlink_buf_read_u32(sl->q_buf, reg_offset + 80);
 
     if(sl->verbose < 2) { return (0); }
 
@@ -1221,7 +1354,7 @@ int32_t _stlink_usb_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *reg
 
     sl->q_len = (int32_t) size;
     stlink_print_data(sl);
-    r = stlink_read_uint32(sl->q_buf, reg_offset);
+    r = stlink_buf_read_u32(sl->q_buf, reg_offset);
     DLOG("r_idx (%2d) = 0x%08x\n", r_idx, r);
 
     switch (r_idx) {
@@ -1264,7 +1397,7 @@ int32_t _stlink_usb_read_unsupported_reg(stlink_t *sl, int32_t r_idx, struct stl
 
     if(ret == -1) { return (ret); }
 
-    r = stlink_read_uint32(sl->q_buf, 0);
+    r = stlink_buf_read_u32(sl->q_buf, 0);
     DLOG("r_idx (%2d) = 0x%08x\n", r_idx, r);
 
     switch (r_idx) {
@@ -1347,7 +1480,7 @@ int32_t _stlink_usb_write_unsupported_reg(stlink_t *sl, uint32_t val, int32_t r_
         r_idx = 0x14;
     }
 
-    stlink_write_uint32(sl->q_buf, val);
+    stlink_buf_write_u32(sl->q_buf, val);
 
     ret = _stlink_usb_write_mem32(sl, STM32_REG_DCRDR, 4);
 
@@ -1390,7 +1523,7 @@ int32_t _stlink_usb_write_reg(stlink_t *sl, uint32_t reg, int32_t idx) {
     }
 
     cmd[i++] = idx;
-    stlink_write_uint32(&cmd[i], reg);
+    stlink_buf_write_u32(&cmd[i], reg);
     cmd[i + 4] = sl->ap; // access port selector, after the register data (0 = AP0)
     size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, data, rep_len, CMD_CHECK_RETRY, "WRITEREG");
 
@@ -1418,8 +1551,8 @@ int32_t _stlink_usb_enable_trace(stlink_t* sl, uint32_t frequency) {
     int32_t i = fill_command(sl, SG_DXFER_TO_DEV, rep_len);
     cmd[i++] = STLINK_DEBUG_COMMAND;
     cmd[i++] = STLINK_DEBUG_APIV2_START_TRACE_RX;
-    stlink_write_uint16(&cmd[i + 0], 2 * max_trace_buf_len);
-    stlink_write_uint32(&cmd[i + 2], frequency);
+    stlink_buf_write_u16(&cmd[i + 0], 2 * max_trace_buf_len);
+    stlink_buf_write_u32(&cmd[i + 2], frequency);
 
     size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, data, rep_len, CMD_CHECK_STATUS, "START_TRACE_RX");
 
@@ -1459,8 +1592,9 @@ int32_t _stlink_usb_disable_trace(stlink_t* sl) {
   * @retval the number of bytes read (0 if none were buffered), -1 on error or
   *         if @p buf is too small
   * @note   A failed GET_TRACE_NB command is recorded on @p sl by
-  *         send_recv_record() (see stlink_last_error()); the other failures of
-  *         this function record no category.
+  *         send_recv_record(), a reply of wrong length and a failed transfer of
+  *         the trace data as STLINK_ERR_TRANSPORT, a @p buf too small for the
+  *         waiting data as STLINK_ERR_PARAM (see stlink_last_error()).
   */
 int32_t _stlink_usb_read_trace(stlink_t* sl, uint8_t* buf, uint32_t size) {
     struct stlink_libusb * const slu = sl->backend_data;
@@ -1477,13 +1611,15 @@ int32_t _stlink_usb_read_trace(stlink_t* sl, uint8_t* buf, uint32_t size) {
         return (-1);
     } else if(send_size != 2) {
         ELOG("STLINK_DEBUG_APIV2_GET_TRACE_NB reply size %d\n", (int32_t) send_size);
+        stlink_set_error(sl, STLINK_ERR_TRANSPORT);
         return (-1);
     }
 
-    uint16_t trace_count = stlink_read_uint16(sl->q_buf, 0);
+    uint16_t trace_count = stlink_buf_read_u16(sl->q_buf, 0);
 
     if(trace_count > size) {
         ELOG("read_trace insufficient buffer length\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
         return -1;
     }
 
@@ -1493,6 +1629,7 @@ int32_t _stlink_usb_read_trace(stlink_t* sl, uint8_t* buf, uint32_t size) {
 
         if(t || res != (int32_t) trace_count) {
             ELOG("read_trace read error %d\n", t);
+            stlink_set_error(sl, STLINK_ERR_TRANSPORT);
             return (-1);
         }
     }
@@ -1534,9 +1671,237 @@ static stlink_backend_t _stlink_usb_backend = {
     _stlink_usb_init_ap
 };
 
-static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_type connect,
-                                    char serial[STLINK_SERIAL_BUFFER_SIZE],
-                                    int32_t bus, int32_t addr, int32_t freq);
+/*
+ * Registers of the ADIv5 debug port (DP) and access port (AP) used by the DAP
+ * register functions, addresses in the packed format of the ST-LINK command
+ * (DP bank in bits 7:4), as in OpenOCD (src/target/arm_adi_v5.h).
+ */
+#define DAP_ADDR_MAX                 0xfc       // highest register address (DP and AP)
+#define DAP_DP_BANK_MASK             0xf0       // DP bank (DPBANKSEL) in the packed address
+#define DAP_DP_CTRL_STAT             0x04       // DP CTRL/STAT
+#define DAP_DP_SELECT                0x08       // DP SELECT
+#define DAP_DP_RDBUFF                0x0c       // DP RDBUFF
+#define DAP_DP_CTRL_STAT_CORUNDETECT 0x00000001 // CTRL/STAT: CORUNDETECT
+#define DAP_DP_SELECT_DPBANKSEL      0x0000000f // SELECT: DPBANKSEL
+#define DAP_AP_IDR                   0xfc       // AP identification register
+
+/**
+  * @brief  Private Helper Function
+  *         Check whether a DAP register access can be sent.
+  * @param  sl   Pointer to the stlink context, NULL fails without recording
+  * @param  port STLINK_DAP_PORT_DP or an access port number up to STLINK_DAP_AP_MAX
+  * @param  addr Register address, a multiple of 4 up to 0xFC (DP: bank in bits 7:4)
+  * @param  op   Name of the public function for the log
+  * @retval 0 if the access can be sent, -1 otherwise
+  * @note   Records STLINK_ERR_UNSUPPORTED for another backend (the commands
+  *         need the libusb backend; stlink_backend_t has no member for them
+  *         and is kept as in v1.9.0), without STLINK_F_HAS_DAP_REG and for a
+  *         DP bank other than 0 without STLINK_F_HAS_DPBANKSEL, and
+  *         STLINK_ERR_PARAM for a port or address out of range.
+  * @note   Ranges as in OpenOCD (src/jtag/drivers/stlink_usb.c): the port
+  *         0xffff selects the DP (STLINK_DEBUG_PORT_ACCESS), any other value
+  *         is an AP number up to 255 (DP_APSEL_MAX of ADIv5); register
+  *         addresses are 0, 4, ... 0xFC (doc/openocd.texi, commands dpreg and
+  *         apreg). Banked DP registers need firmware V2J32 / V3J2
+  *         (stlink_dap_dp_read(), stlink_dap_dp_write(), OpenOCD commit
+  *         d2308da6e).
+  */
+static int32_t dap_reg_check(stlink_t *sl, uint16_t port, uint16_t addr, const char *op) {
+    if(sl == NULL) { return (-1); }
+
+    if(sl->backend != &_stlink_usb_backend || !(sl->version.flags & STLINK_F_HAS_DAP_REG)) {
+        WLOG("%s: DAP register access not supported by this backend or ST-LINK firmware\n", op);
+        stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
+        return (-1);
+    }
+
+    if((port != STLINK_DAP_PORT_DP && port > STLINK_DAP_AP_MAX) || addr > DAP_ADDR_MAX || (addr & 3) != 0) {
+        ELOG("%s: invalid port 0x%04x or register address 0x%04x\n", op, port, addr);
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
+    if(port == STLINK_DAP_PORT_DP && (addr & DAP_DP_BANK_MASK) != 0 &&
+       !(sl->version.flags & STLINK_F_HAS_DPBANKSEL)) {
+        WLOG("%s: banked DP registers not supported by the ST-LINK firmware\n", op);
+        stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
+        return (-1);
+    }
+
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Send the command STLINK_DEBUG_APIV2_READ_DAP_REG.
+  * @param  sl    Pointer to the stlink context, checked by dap_reg_check()
+  * @param  port  STLINK_DAP_PORT_DP or an access port number
+  * @param  addr  Register address
+  * @param  value Receives the value, unchanged on error
+  * @retval 0 on success, -1 on error
+  * @note   Command and reply as in OpenOCD (stlink_read_dap_register(),
+  *         commit 944d3e677): port and address as 16 bit little endian values
+  *         after the opcode; reply of 8 bytes, the status in byte 0 and the
+  *         value little endian in bytes 4..7. The status is checked by
+  *         send_recv_record(), which retries a wait response like for the
+  *         other register commands and records a failure on @p sl. A reply
+  *         shorter than 8 bytes is recorded as STLINK_ERR_TRANSPORT. The reply
+  *         is received in stlink_t::q_buf.
+  */
+static int32_t dap_read_reg_cmd(stlink_t *sl, uint16_t port, uint16_t addr, uint32_t *value) {
+    struct stlink_libusb * const slu = sl->backend_data;
+    unsigned char* const rdata = sl->q_buf;
+    unsigned char* const cmd = sl->c_buf;
+    const uint32_t rep_len = 8;
+    ssize_t size;
+    int32_t i = fill_command(sl, SG_DXFER_FROM_DEV, rep_len);
+
+    cmd[i++] = STLINK_DEBUG_COMMAND;
+    cmd[i++] = STLINK_DEBUG_APIV2_READ_DAP_REG;
+    cmd[i++] = (unsigned char) (port & 0xff);
+    cmd[i++] = (unsigned char) (port >> 8);
+    cmd[i++] = (unsigned char) (addr & 0xff);
+    cmd[i++] = (unsigned char) (addr >> 8);
+    size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, rep_len, CMD_CHECK_RETRY, "READ_DAP_REG");
+
+    if(size < 0) { return (-1); }
+
+    if(size < (ssize_t) rep_len) {
+        ELOG("READ_DAP_REG wrong reply length\n");
+        stlink_set_error(sl, STLINK_ERR_TRANSPORT);
+        return (-1);
+    }
+
+    *value = le_to_h_u32(&rdata[4]);
+    DLOG("READ_DAP_REG port 0x%04x addr 0x%02x: 0x%08x\n", port, addr, *value);
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Send the command STLINK_DEBUG_APIV2_WRITE_DAP_REG.
+  * @param  sl    Pointer to the stlink context, checked by dap_reg_check()
+  * @param  port  STLINK_DAP_PORT_DP or an access port number
+  * @param  addr  Register address
+  * @param  value Value to write
+  * @retval 0 on success, -1 on error
+  * @note   Command and reply as in OpenOCD (stlink_write_dap_register(),
+  *         commit 944d3e677): port and address as 16 bit and the value as
+  *         32 bit little endian values after the opcode; reply of 2 bytes with
+  *         the status in byte 0, checked by send_recv_record() as for
+  *         dap_read_reg_cmd(). The reply is received in stlink_t::q_buf.
+  */
+static int32_t dap_write_reg_cmd(stlink_t *sl, uint16_t port, uint16_t addr, uint32_t value) {
+    struct stlink_libusb * const slu = sl->backend_data;
+    unsigned char* const rdata = sl->q_buf;
+    unsigned char* const cmd = sl->c_buf;
+    const uint32_t rep_len = 2;
+    ssize_t size;
+    int32_t i = fill_command(sl, SG_DXFER_FROM_DEV, rep_len);
+
+    DLOG("WRITE_DAP_REG port 0x%04x addr 0x%02x: 0x%08x\n", port, addr, value);
+    cmd[i++] = STLINK_DEBUG_COMMAND;
+    cmd[i++] = STLINK_DEBUG_APIV2_WRITE_DAP_REG;
+    cmd[i++] = (unsigned char) (port & 0xff);
+    cmd[i++] = (unsigned char) (port >> 8);
+    cmd[i++] = (unsigned char) (addr & 0xff);
+    cmd[i++] = (unsigned char) (addr >> 8);
+    cmd[i++] = (unsigned char) (value & 0xff);
+    cmd[i++] = (unsigned char) ((value >> 8) & 0xff);
+    cmd[i++] = (unsigned char) ((value >> 16) & 0xff);
+    cmd[i++] = (unsigned char) ((value >> 24) & 0xff);
+    size = send_recv_record(sl, slu, 1, cmd, slu->cmd_len, rdata, rep_len, CMD_CHECK_RETRY, "WRITE_DAP_REG");
+
+    return (size < 0 ? -1 : 0);
+}
+
+/**
+  * @brief  Read a register of the debug port or of an access port (public API,
+  *         see usb.h).
+  * @param  sl    Pointer to the stlink context
+  * @param  port  STLINK_DAP_PORT_DP or an access port number up to STLINK_DAP_AP_MAX
+  * @param  addr  Register address, a multiple of 4 up to 0xFC (DP: bank in bits 7:4)
+  * @param  value Receives the value, unchanged on error
+  * @retval 0 on success, -1 on error (category recorded on @p sl)
+  * @note   An access port is initialised with _stlink_usb_init_ap() before
+  *         the access if the firmware has STLINK_F_HAS_AP_INIT, except for a
+  *         read of the IDR, as OpenOCD does (stlink_dap_ap_read(),
+  *         stlink_dap_open_ap(): "API required to init AP before any AP
+  *         access from J28"). OpenOCD keeps track of the initialised access
+  *         ports; this function has no state and initialises the port before
+  *         every access (stlink_probe_ap() likewise initialises AP1 without
+  *         tracking whether it was initialised before).
+  * @note   The library only uses SWD, so the DP read quirk of the JTAG mode
+  *         (STLINK_F_QUIRK_JTAG_DP_READ) does not apply.
+  */
+int32_t stlink_read_dap_reg(stlink_t *sl, uint16_t port, uint16_t addr, uint32_t *value) {
+    if(dap_reg_check(sl, port, addr, "stlink_read_dap_reg") != 0) { return (-1); }
+
+    if(value == NULL) {
+        ELOG("stlink_read_dap_reg: no place for the value\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
+    if(port != STLINK_DAP_PORT_DP && addr != DAP_AP_IDR && (sl->version.flags & STLINK_F_HAS_AP_INIT) &&
+       _stlink_usb_init_ap(sl, (uint8_t) port) != 0) {
+        return (-1);
+    }
+
+    return (dap_read_reg_cmd(sl, port, addr, value));
+}
+
+/**
+  * @brief  Write a register of the debug port or of an access port (public API,
+  *         see usb.h).
+  * @param  sl    Pointer to the stlink context
+  * @param  port  STLINK_DAP_PORT_DP or an access port number up to STLINK_DAP_AP_MAX
+  * @param  addr  Register address, a multiple of 4 up to 0xFC (DP: bank in bits 7:4)
+  * @param  value Value to write
+  * @retval 0 on success, -1 on error (category recorded on @p sl)
+  * @note   As in OpenOCD (stlink_dap_dp_write(), commits 944d3e677 and
+  *         d2308da6e): DPBANKSEL is cleared in a value for DP SELECT, as old
+  *         firmware cannot switch back to bank 0 and new firmware ignores it,
+  *         and CORUNDETECT in a value for DP CTRL/STAT ("ST-Link does not like
+  *         that we set CORUNDETECT").
+  * @note   An access port is initialised before the write if the firmware has
+  *         STLINK_F_HAS_AP_INIT (stlink_dap_ap_write() in OpenOCD). The
+  *         ST-LINK returns the status of an AP write before the write has
+  *         completed, so DP RDBUFF is read afterwards, which OpenOCD does
+  *         after its queued AP writes (stlink_dap_op_queue_run(), commit
+  *         944d3e677); its status is the status of the write.
+  */
+int32_t stlink_write_dap_reg(stlink_t *sl, uint16_t port, uint16_t addr, uint32_t value) {
+    uint32_t rdbuff;
+
+    if(dap_reg_check(sl, port, addr, "stlink_write_dap_reg") != 0) { return (-1); }
+
+    if(port == STLINK_DAP_PORT_DP) {
+        if(addr == DAP_DP_SELECT && (value & DAP_DP_SELECT_DPBANKSEL) != 0) {
+            DLOG("stlink_write_dap_reg: DPBANKSEL cleared in DP SELECT, select the bank with the address\n");
+            value &= ~(uint32_t) DAP_DP_SELECT_DPBANKSEL;
+        }
+
+        if(addr == DAP_DP_CTRL_STAT && (value & DAP_DP_CTRL_STAT_CORUNDETECT) != 0) {
+            DLOG("stlink_write_dap_reg: CORUNDETECT cleared in DP CTRL/STAT\n");
+            value &= ~(uint32_t) DAP_DP_CTRL_STAT_CORUNDETECT;
+        }
+
+        return (dap_write_reg_cmd(sl, port, addr, value));
+    }
+
+    if((sl->version.flags & STLINK_F_HAS_AP_INIT) && _stlink_usb_init_ap(sl, (uint8_t) port) != 0) {
+        return (-1);
+    }
+
+    if(dap_write_reg_cmd(sl, port, addr, value) != 0) { return (-1); }
+
+    return (dap_read_reg_cmd(sl, STLINK_DAP_PORT_DP, DAP_DP_RDBUFF, &rdbuff));
+}
+
+static stlink_t *stlink_usb_open_device(enum ugly_loglevel verbose, enum connect_type connect,
+                                        char serial[STLINK_SERIAL_BUFFER_SIZE],
+                                        int32_t bus, int32_t addr, int32_t freq);
 
 /* Argument structure for threaded probing */
 struct stlink_probe_arg {
@@ -1550,7 +1915,7 @@ struct stlink_probe_arg {
 /* Worker invoked by each thread to open one of the devices the probe found */
 static void stlink_probe_worker(void *varg) {
     struct stlink_probe_arg *arg = (struct stlink_probe_arg *)varg;
-    arg->res = stlink_open_usb_at(0, arg->connect, NULL, arg->bus, arg->addr, arg->freq);
+    arg->res = stlink_usb_open_device(0, arg->connect, NULL, arg->bus, arg->addr, arg->freq);
 }
 
 /* return the length of serial or (0) in case of errors */
@@ -1600,9 +1965,9 @@ uint32_t stlink_serial(struct libusb_device_handle *handle, struct libusb_device
   *               of an STM32 application)
   * @retval !NULL Descriptor of the ST-LINK variant
   * @note   The one filter for ST-LINKs, shared by stlink_open_usb(),
-  *         stlink_probe_usb() and stlink_list_USB().
+  *         stlink_probe_usb() and stlink_list_usb().
   */
-static const struct stlink_hw_desc *stlink_USB_variant(const struct libusb_device_descriptor *desc) {
+static const struct stlink_hw_desc *stlink_usb_variant(const struct libusb_device_descriptor *desc) {
     if(desc->idVendor != STLINK_USB_VID_ST) { return (NULL); }
 
     return (stlink_hw_lookup(desc->idProduct));
@@ -1623,7 +1988,7 @@ static const struct stlink_hw_desc *stlink_USB_variant(const struct libusb_devic
   *         GET_DESCRIPTOR requests on the control endpoint. No interface is
   *         claimed and no ST-LINK command is sent.
   */
-static uint32_t stlink_USB_read_serial(libusb_device *dev, struct libusb_device_descriptor *desc, char *serial) {
+static uint32_t stlink_usb_read_serial(libusb_device *dev, struct libusb_device_descriptor *desc, char *serial) {
     struct libusb_device_handle *handle;
 
     serial[0] = '\0';
@@ -1638,7 +2003,8 @@ static uint32_t stlink_USB_read_serial(libusb_device *dev, struct libusb_device_
 }
 
 /**
- * @brief Open a stlink, by serial or by its place on the bus
+ * @brief Private Helper Function
+ *        Open a stlink, by serial or by its place on the bus
  * @param verbose Verbosity loglevel
  * @param connect Type of connect to target
  * @param serial  Serial number to search for, when NULL the first stlink found is opened (binary format)
@@ -1647,12 +2013,13 @@ static uint32_t stlink_USB_read_serial(libusb_device *dev, struct libusb_device_
  * @param freq    SWD frequency in kHz, 0 for the default
  * @retval NULL   Error while opening the stlink
  * @retval !NULL  Stlink found and ready to use
- * @note  ST-LINKs are selected with stlink_USB_variant(), their serial is read
- *        with stlink_USB_read_serial().
+ * @note  ST-LINKs are selected with stlink_usb_variant(), their serial is read
+ *        with stlink_usb_read_serial(). Shared by stlink_open_usb(),
+ *        stlink_open_usb_at() and the threads of stlink_probe_usb().
  */
-static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_type connect,
-                                    char serial[STLINK_SERIAL_BUFFER_SIZE],
-                                    int32_t bus, int32_t addr, int32_t freq) {
+static stlink_t *stlink_usb_open_device(enum ugly_loglevel verbose, enum connect_type connect,
+                                        char serial[STLINK_SERIAL_BUFFER_SIZE],
+                                        int32_t bus, int32_t addr, int32_t freq) {
     stlink_t* sl = NULL;
     struct stlink_libusb* slu = NULL;
     int32_t ret = -1;
@@ -1692,7 +2059,7 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
 
         // Only ST-LINKs: other devices with the vendor id of ST, e.g. the virtual
         // COM port of an STM32 application, can have a serial of the same length.
-        hw = stlink_USB_variant(&desc);
+        hw = stlink_usb_variant(&desc);
 
         if(hw == NULL) { continue; }
 
@@ -1703,7 +2070,7 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
                     (libusb_get_device_address(list[cnt]) == addr);
         } else {
             // could not open the device or read the serial
-            if(stlink_USB_read_serial(list[cnt], &desc, sl->serial) != STLINK_SERIAL_LENGTH) { continue; }
+            if(stlink_usb_read_serial(list[cnt], &desc, sl->serial) != STLINK_SERIAL_LENGTH) { continue; }
 
             // no serial provided, or the serial matches this device
             match = ((serial == NULL) || (*serial == 0)) || (memcmp(serial, &sl->serial, STLINK_SERIAL_LENGTH) == 0);
@@ -1718,7 +2085,11 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
     }
 
     if(cnt < 0) {
-        WLOG ("Couldn't find any ST-Link devices\n");
+        if(bus >= 0) {
+            WLOG("No ST-Link device at %03d:%03d\n", bus, addr);
+        } else {
+            WLOG("Couldn't find any ST-Link devices\n");
+        }
         libusb_free_device_list(list, 1);
         goto on_error;
     } else {
@@ -1815,6 +2186,10 @@ static stlink_t *stlink_open_usb_at(enum ugly_loglevel verbose, enum connect_typ
     _stlink_usb_set_swdclk(sl, freq);
 
     stlink_target_connect(sl, connect);
+
+    // a new handle reports no error: the open sequence tolerates failures (e.g. no SWD clock setting
+    // on firmware without STLINK_F_HAS_SWD_SET_FREQ, no target connected), see stlink_last_error()
+    stlink_clear_error(sl);
     return (sl);
 
 on_libusb_error:
@@ -1843,7 +2218,25 @@ stlink_t *stlink_open_usb(enum ugly_loglevel verbose, enum connect_type connect,
     // The loglevel is process wide, so only a caller that asked for one sets it,
     // and only if the application didn't set it with stlink_log_set_level().
     stlink_log_open_level(verbose);
-    return (stlink_open_usb_at(verbose, connect, serial, -1, -1, freq));
+    return (stlink_usb_open_device(verbose, connect, serial, -1, -1, freq));
+}
+
+/**
+ * @brief  Open the ST-LINK at a place on the USB, given by bus number and address.
+ * @param  verbose Log level, see stlink_open_usb()
+ * @param  connect How to connect to the target, see stlink_target_connect()
+ * @param  bus     Number of the USB bus, as stlink_usb_info::bus
+ * @param  address Address of the ST-LINK on that bus, as stlink_usb_info::address
+ * @param  freq    SWD frequency in kHz, 0 for the default
+ * @retval NULL    No supported ST-LINK at @p bus / @p address, or it could not be opened
+ * @retval !NULL   The device handle
+ * @note   Same sequence as stlink_open_usb(); only the device is selected by its
+ *         place on the bus, which is known without opening the other devices.
+ */
+stlink_t *stlink_open_usb_at(stlink_log_level_t verbose, enum connect_type connect, uint8_t bus, uint8_t address,
+                             int32_t freq) {
+    stlink_log_open_level(verbose);
+    return (stlink_usb_open_device(verbose, connect, NULL, bus, address, freq));
 }
 
 /**
@@ -1854,7 +2247,7 @@ stlink_t *stlink_open_usb(enum ugly_loglevel verbose, enum connect_type connect,
   * @param  connect How to connect to the targets, see stlink_target_connect()
   * @param  freq    SWD frequency in kHz, 0 for the default
   * @retval Number of handles in @p sldevs
-  * @note   ST-LINKs are selected with stlink_USB_variant(); devices that cannot
+  * @note   ST-LINKs are selected with stlink_usb_variant(); devices that cannot
   *         be opened are skipped.
   */
 static uint32_t stlink_probe_usb_devs(libusb_device **devs, stlink_t **sldevs[], enum connect_type connect, int32_t freq) {
@@ -1876,7 +2269,7 @@ static uint32_t stlink_probe_usb_devs(libusb_device **devs, stlink_t **sldevs[],
 
         if(desc.idVendor != STLINK_USB_VID_ST) { continue; }
 
-        if(stlink_USB_variant(&desc) == NULL) {
+        if(stlink_usb_variant(&desc) == NULL) {
             WLOG("skipping ST device : %#04x:%#04x)\n", desc.idVendor, desc.idProduct);
             continue;
         }
@@ -1915,7 +2308,7 @@ static uint32_t stlink_probe_usb_devs(libusb_device **devs, stlink_t **sldevs[],
             break;
         }
 
-        if(stlink_USB_variant(&desc) == NULL) { continue; }
+        if(stlink_usb_variant(&desc) == NULL) { continue; }
 
         /* prepare thread args */
         args[job_idx].bus = libusb_get_bus_number(dev);
@@ -1964,6 +2357,9 @@ static uint32_t stlink_probe_usb_devs(libusb_device **devs, stlink_t **sldevs[],
   *         defined on every return and the caller can always pass it to
   *         stlink_probe_usb_free(), even if its own pointer was not
   *         initialised.
+  * @note   Every successful libusb_init() is paired with libusb_exit(), also
+  *         if the device list cannot be read (libusb counts the references of
+  *         the default context).
   */
 uint32_t stlink_probe_usb(stlink_t **stdevs[], enum connect_type connect, int32_t freq) {
     libusb_device **devs;
@@ -1981,7 +2377,10 @@ uint32_t stlink_probe_usb(stlink_t **stdevs[], enum connect_type connect, int32_
 
     cnt = libusb_get_device_list(NULL, &devs);
 
-    if(cnt < 0) { return (0); }
+    if(cnt < 0) {
+        libusb_exit(NULL);
+        return (0);
+    }
 
     slcnt = stlink_probe_usb_devs(devs, &sldevs, connect, freq);
     libusb_free_device_list(devs, 1);
@@ -2020,17 +2419,17 @@ void stlink_probe_usb_free(stlink_t ***stdevs, uint32_t size) {
   *              list the devices, or out of memory
   * @note   Uses a libusb context of its own and leaves the default context of
   *         the application alone. Each ST-LINK is opened only to read its
-  *         serial (stlink_USB_read_serial()), no ST-LINK command is sent. Bus
-  *         number, address and the variant are known without opening the
-  *         device. The entries are kept in a list, so that fields can be added
-  *         at the end of struct stlink_USB_info without changing the binary
+  *         serial (stlink_usb_read_serial()), no ST-LINK command is sent. Bus
+  *         number, address, port path and the variant are known without opening
+  *         the device. The entries are kept in a list, so that fields can be added
+  *         at the end of struct stlink_usb_info without changing the binary
   *         interface.
   */
-int32_t stlink_list_USB(struct stlink_USB_info **list) {
+int32_t stlink_list_usb(struct stlink_usb_info **list) {
     libusb_context *ctx = NULL;
     libusb_device **devs = NULL;
-    struct stlink_USB_info *head = NULL;
-    struct stlink_USB_info **tail = &head;
+    struct stlink_usb_info *head = NULL;
+    struct stlink_usb_info **tail = &head;
     int32_t count = 0;
 
     if(list == NULL) { return (-1); }
@@ -2062,26 +2461,30 @@ int32_t stlink_list_USB(struct stlink_USB_info **list) {
             continue;
         }
 
-        const struct stlink_hw_desc *hw = stlink_USB_variant(&desc);
+        const struct stlink_hw_desc *hw = stlink_usb_variant(&desc);
 
         if(hw == NULL) { continue; }
 
-        struct stlink_USB_info *info = calloc(1, sizeof(*info));
+        struct stlink_usb_info *info = calloc(1, sizeof(*info));
 
         if(info == NULL) {
             count = -1;
             break;
         }
 
-        info->VID = desc.idVendor;
-        info->PID = desc.idProduct;
+        info->vid = desc.idVendor;
+        info->pid = desc.idProduct;
         info->stlink_v = stlink_hw_major(hw);
         info->name = hw->name;
         info->bus = libusb_get_bus_number(devs[i]);
         info->address = libusb_get_device_address(devs[i]);
 
+        // LIBUSB_ERROR_OVERFLOW (deeper than USB 3.0 allows) leaves the path empty
+        ret = libusb_get_port_numbers(devs[i], info->port_path, (int) sizeof(info->port_path));
+        info->port_path_len = (ret > 0) ? (uint8_t) ret : 0;
+
         // same validity check as stlink_open_usb(): a serial of another length is not used
-        if(stlink_USB_read_serial(devs[i], &desc, info->serial) != STLINK_SERIAL_LENGTH) {
+        if(stlink_usb_read_serial(devs[i], &desc, info->serial) != STLINK_SERIAL_LENGTH) {
             info->serial[0] = '\0';
             WLOG("could not open %s %03d:%03d or read its serial\n", info->name, info->bus, info->address);
         }
@@ -2095,7 +2498,7 @@ int32_t stlink_list_USB(struct stlink_USB_info **list) {
     libusb_exit(ctx);
 
     if(count < 0) {
-        stlink_list_USB_free(&head);
+        stlink_list_usb_free(&head);
         return (-1);
     }
 
@@ -2104,18 +2507,18 @@ int32_t stlink_list_USB(struct stlink_USB_info **list) {
 }
 
 /**
-  * @brief  Free the list returned by stlink_list_USB().
-  * @param  list The list from stlink_list_USB(), set to NULL. NULL or a pointer
+  * @brief  Free the list returned by stlink_list_usb().
+  * @param  list The list from stlink_list_usb(), set to NULL. NULL or a pointer
   *              to NULL is accepted and does nothing.
   * @retval None
   */
-void stlink_list_USB_free(struct stlink_USB_info **list) {
+void stlink_list_usb_free(struct stlink_usb_info **list) {
     if(list == NULL) { return; }
 
-    struct stlink_USB_info *info = *list;
+    struct stlink_usb_info *info = *list;
 
     while (info != NULL) {
-        struct stlink_USB_info *next = info->next;
+        struct stlink_usb_info *next = info->next;
         free(info);
         info = next;
     }

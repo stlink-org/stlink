@@ -62,28 +62,28 @@ enum erase_type_t {
 uint32_t get_stm32l0_flash_base(stlink_t *sl);
 
 /**
- * Address of the flash register base (secure or non-secure) of an STM32L5/U3/U5.
- * Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
- * @param sl device handle
- * @return   the register address
+ * @brief  Address of the flash register base (secure or non-secure) of an STM32L5/U3/U5.
+ * @note   Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
+ * @param  sl device handle
+ * @retval the register address
  */
 STLINK_LOCAL
 uint32_t get_stm32l5_u3_u5_flash_base(stlink_t *sl);
 
 /**
- * Address of the flash control register (NSCR or SECCR) of an STM32L5/U3/U5.
- * Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
- * @param sl device handle
- * @return   the register address
+ * @brief  Address of the flash control register (NSCR or SECCR) of an STM32L5/U3/U5.
+ * @note   Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
+ * @param  sl device handle
+ * @retval the register address
  */
 STLINK_LOCAL
 uint32_t get_stm32l5_u3_u5_flash_cr(stlink_t *sl);
 
 /**
- * Address of the flash status register (NSSR or SECSR) of an STM32L5/U3/U5.
- * Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
- * @param sl device handle
- * @return   the register address
+ * @brief  Address of the flash status register (NSSR or SECSR) of an STM32L5/U3/U5.
+ * @note   Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
+ * @param  sl device handle
+ * @retval the register address
  */
 STLINK_LOCAL
 uint32_t get_stm32l5_u3_u5_flash_sr(stlink_t *sl);
@@ -173,9 +173,9 @@ uint32_t is_flash_busy(stlink_t *sl);
 void wait_flash_busy(stlink_t *sl);
 
 /**
- * Check whether the flash controller is waiting for more data to write.
- * @param sl device handle
- * @return   the busy bit(s), 0 if idle
+ * @brief  Check whether the flash controller is waiting for more data to write.
+ * @param  sl device handle
+ * @retval the busy bit(s), 0 if idle
  */
 STLINK_LOCAL
 uint32_t is_flash_waiting_for_data_write(stlink_t *sl);
@@ -192,9 +192,11 @@ int32_t check_flash_error(stlink_t *sl);
 // static void unlock_flash(stlink_t *sl);
 
 /**
- * Unlock the flash control register if it is locked.
+ * Unlock the flash control register if it is locked. On STM32L5 and U3 the voltage
+ * range needed for flash operations is set first, also if the flash is unlocked.
  * @param sl device handle
- * @return   0 on success, -1 if it is still locked (requires a reset to unlock again)
+ * @return   0 on success, -1 if the voltage range cannot be set or the flash is still
+ *           locked (requires a reset to unlock again)
  */
 int32_t unlock_flash_if(stlink_t *sl);
 
@@ -254,7 +256,8 @@ void clear_flash_cr_pg(stlink_t *sl, uint32_t bank);
  *
  * @param sl        device handle
  * @param flashaddr an address in the page or sector to erase
- * @return          0 on success, -1 on error or for an unsupported flash type
+ * @return          0 on success, -1 on error, for an unsupported flash type or an
+ *                  unknown page size (stlink_t::flash_pgsz 0)
  */
 STLINK_API
 int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr);
@@ -272,7 +275,8 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr);
  *                   inside it; false: fail if the range does not end on a page
  *                   boundary (checked at the last page, when the pages before
  *                   it have been erased already)
- * @return           0 on success, -1 on error (range outside the flash, misaligned, erase failed)
+ * @return           0 on success, -1 on error (range outside the flash, misaligned, page size
+ *                   unknown (0), erase failed)
  */
 STLINK_API
 int32_t stlink_erase_flash_section(stlink_t *sl, stm32_addr_t base_addr, uint32_t size, bool align_size);
@@ -300,13 +304,17 @@ int32_t stlink_erase_flash_mass(stlink_t *sl);
  * the core is not started. A failure to start the core is logged and does not
  * change the return value.
  *
+ * An address inside the OTP area of the device is programmed with
+ * stlink_write_otp() instead (no erase), and the core is not started, as with
+ * stlink_fwrite_flash(). Reset the device afterwards (st-flash does).
+ *
  * With stlink_t::opt set, trailing bytes equal to the erased pattern are not
- * written.
+ * written, also in the OTP area.
  *
  * @param sl     device handle
  * @param data   data to write
  * @param length number of bytes
- * @param addr   destination, the start of a flash page
+ * @param addr   destination, the start of a flash page or inside the OTP area
  * @param erase  SECTION_ERASE to erase the pages first, NO_ERASE or MASS_ERASE
  *               if the flash was erased before
  * @return       0 on success, -1 on error
@@ -342,7 +350,7 @@ int32_t stlink_fwrite_flash(stlink_t *sl, const char *path, stm32_addr_t addr,
  * Compare a binary file with the target memory.
  * @param sl   device handle
  * @param path binary file
- * @param addr address of the first byte to compare
+ * @param addr address of the first byte to compare, no alignment needed
  * @return     0 if the memory matches the file, -1 if it differs or the file or
  *             the target memory cannot be read
  */

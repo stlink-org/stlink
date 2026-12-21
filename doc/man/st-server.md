@@ -53,6 +53,9 @@ this on trusted networks or behind another access-control layer such as SSH.
 \--help
 :   Print usage information.
 
+\--version
+:   Print version information
+
 # EXAMPLES
 
 Serve the first local ST-LINK on the default loopback address:

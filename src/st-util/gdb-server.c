@@ -42,6 +42,10 @@ static stlink_t *connected_stlink = NULL;
 
 static const char hex[] = "0123456789abcdef";
 
+/* Longest read of an 'm' packet: the reply holds two hex digits per byte, and
+ * gdb_send_packet() keeps the length of the packet (reply + 4) in an int32_t. */
+#define MEM_READ_MAX_LEN (((uint32_t) INT32_MAX - 4) / 2)
+
 typedef struct _st_state_t {
     // things from command line, bleh
     int32_t logging_level;
@@ -82,7 +86,17 @@ static void cleanup(int32_t signum) {
 }
 
 #if defined(_WIN32)
-BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
+/**
+  * @brief  Private Helper Function
+  *         Console control handler (Ctrl+C, Ctrl+Break, closing the console): cleans up.
+  * @param  fdwCtrlType type of the control signal
+  * @retval FALSE, so that the next handler is called and finally the default one, which
+  *         terminates the process
+  *         (https://learn.microsoft.com/en-us/windows/console/handlerroutine)
+  * @note   Registered with SetConsoleCtrlHandler(); only used in this file, so it is static
+  *         and needs no prototype.
+  */
+static BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
     printf("Receive signal %i. Exiting...\r\n", (int32_t) fdwCtrlType);
     _cleanup();
     return FALSE;
@@ -184,7 +198,7 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
             st->connect_mode = CONNECT_UNDER_RESET;
             break;
         case 'F':
-            st->freq = stlink_arg_parse_freq(optarg);
+            st->freq = cmdline_parse_freq(optarg);
             if(st->freq < 0) {
                 fprintf(stderr, "Can't parse a frequency: %s\n", optarg);
                 exit(EXIT_FAILURE);
@@ -225,7 +239,7 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
   * @retval 0 after the last GDB connection, 1 if no ST-LINK can be opened, the
   *         target is not supported or the debug output cannot be configured
   * @note   The target description is read with the accessor functions of the
-  *         library (stlink_get_chip_ID(), stlink_get_core_ID()).
+  *         library (stlink_get_chip_id(), stlink_get_core_id()).
   */
 int32_t main(int32_t argc, char** argv) {
     stlink_t *sl = NULL;
@@ -250,9 +264,9 @@ int32_t main(int32_t argc, char** argv) {
     }
     if(sl == NULL) { return (1); }
 
-    if(stlink_get_chip_ID(sl) == STM32_CHIPID_UNKNOWN) {
+    if(stlink_get_chip_id(sl) == STM32_CHIPID_UNKNOWN) {
         ELOG("Unsupported Target (Chip ID is %#010x, Core ID is %#010x).\n",
-             stlink_get_chip_ID(sl), stlink_get_core_ID(sl));
+             stlink_get_chip_id(sl), stlink_get_core_id(sl));
         return (1);
     }
 
@@ -271,7 +285,7 @@ int32_t main(int32_t argc, char** argv) {
     signal(SIGSEGV, &cleanup);
 #endif
 
-    DLOG("Chip ID is %#010x, Core ID is %#08x.\n", stlink_get_chip_ID(sl), stlink_get_core_ID(sl));
+    DLOG("Chip ID is %#010x, Core ID is %#08x.\n", stlink_get_chip_id(sl), stlink_get_core_id(sl));
 
 #if defined(_WIN32)
     WSADATA wsadata;
@@ -379,8 +393,8 @@ static const char* const target_description =
   *         follow the flash size and the bank mode of the connected chip instead
   *         of a fixed layout. Neighbouring blocks of equal size form one region.
   * @note   stlink_calculate_pagesize() stores the size of the last block in
-  *         stlink_t::flash_pgsz; the previous value is written back directly,
-  *         as the library has no setter for it.
+  *         stlink_t::flash_pgsz; the previous value is restored with
+  *         stlink_set_flash_pagesize().
   */
 static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
     uint32_t pgsz = stlink_get_flash_pagesize(sl); // stlink_calculate_pagesize() overwrites it
@@ -416,7 +430,10 @@ static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
         used += (uint32_t) len;
     }
 
-    sl->flash_pgsz = pgsz; // restore, the library has no setter for the page size
+    // restore; unchanged if no block was calculated (e.g. flash size 0)
+    if(stlink_get_flash_pagesize(sl) != pgsz && stlink_set_flash_pagesize(sl, pgsz) != 0) {
+        WLOG("Could not restore the flash page size 0x%x\n", pgsz);
+    }
 }
 
 /**
@@ -427,28 +444,28 @@ static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
   *         because the sector layout of these chips depends on the flash size
   *         and on the bank mode.
   * @note   The target description is read with the accessor functions of the
-  *         library (stlink_get_chip_ID(), stlink_get_flash_size(), ...).
+  *         library (stlink_get_chip_id(), stlink_get_flash_size(), ...).
   */
 char* make_memory_map(stlink_t *sl) {
     // this will be freed in serve()
     const uint32_t sz = 4096;
     char* map = malloc(sz);
     char flash_regions[1024];
-    const uint32_t chip_id = stlink_get_chip_ID(sl);
+    const uint32_t chip_id = stlink_get_chip_id(sl);
     map[0] = '\0';
 
     if(chip_id == STM32_CHIPID_F4 ||
         chip_id == STM32_CHIPID_F446 ||
         chip_id == STM32_CHIPID_F411xx) {
         snprintf(map, sz, memory_map_template_F4,
-                 stlink_get_SRAM_size(sl));
+                 stlink_get_sram_size(sl));
     } else if(chip_id == STM32_CHIPID_F4_DE) {
         snprintf(map, sz, "%s", memory_map_template_F4_DE);
-    } else if(stlink_get_core_ID(sl) == STM32_CORE_ID_M7F_SWD) {
+    } else if(stlink_get_core_id(sl) == STM32_CORE_ID_M7F_SWD) {
         make_flash_regions(sl, flash_regions, sizeof(flash_regions));
         snprintf(map, sz, memory_map_template_F7,
                  stlink_get_flash_size(sl),
-                 stlink_get_SRAM_size(sl),
+                 stlink_get_sram_size(sl),
                  flash_regions);
     } else if(chip_id == STM32_CHIPID_H74xxx) {
         snprintf(map, sz, memory_map_template_H7,
@@ -462,7 +479,7 @@ char* make_memory_map(stlink_t *sl) {
     } else if(chip_id == STM32_CHIPID_F2) {
         snprintf(map, sz, memory_map_template_F2,
                  stlink_get_flash_size(sl),
-                 stlink_get_SRAM_size(sl),
+                 stlink_get_sram_size(sl),
                  stlink_get_flash_size(sl) - 0x20000,
                  stlink_get_system_memory_base(sl),
                  stlink_get_system_memory_size(sl));
@@ -483,7 +500,7 @@ char* make_memory_map(stlink_t *sl) {
     } else {
         snprintf(map, sz, memory_map_template,
                  stlink_get_flash_size(sl),
-                 stlink_get_SRAM_size(sl),
+                 stlink_get_sram_size(sl),
                  stlink_get_flash_size(sl),
                  stlink_get_flash_pagesize(sl),
                  stlink_get_system_memory_base(sl),
@@ -686,7 +703,7 @@ static int32_t update_code_breakpoint(stlink_t *sl, stm32_addr_t addr, int32_t s
     }
 
     // DDI0403E, p. 759, FP_COMPn register description
-    mask = ((bp->type&0x03) << 30) | bp->addr | 1;
+    mask = ((uint32_t) (bp->type & 0x03) << 30) | bp->addr | 1;
 
     if(bp->type == 0) {
         DLOG("clearing hw break %d\n", id);
@@ -717,8 +734,10 @@ static struct flash_block* flash_root;
   * @param  length Length of the block, a multiple of the page size
   * @param  sl     Pointer to the stlink context
   * @retval 0 on success, -1 if the block is outside the flash or not page aligned
+  *         or the page size is unknown
   * @note   The flash size is read with stlink_get_flash_size(), the page size
-  *         at @p addr with stlink_calculate_pagesize() (FLASH_PAGE).
+  *         at @p addr with stlink_calculate_pagesize() (FLASH_PAGE). A page size
+  *         of 0 is rejected before the alignment check divides by it.
   */
 static int32_t flash_add_block(stm32_addr_t addr, uint32_t length, stlink_t *sl) {
 
@@ -728,6 +747,11 @@ static int32_t flash_add_block(stm32_addr_t addr, uint32_t length, stlink_t *sl)
     }
 
     stlink_calculate_pagesize(sl, addr);
+
+    if(FLASH_PAGE == 0) {
+        ELOG("flash_add_block: flash page size unknown\n");
+        return (-1);
+    }
 
     if(addr % FLASH_PAGE != 0 || length % FLASH_PAGE != 0) {
         ELOG("flash_add_block: unaligned block\n");
@@ -1009,6 +1033,77 @@ static uint32_t unhexify(const char *in, char *out, uint32_t out_count) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Parse a hexadecimal number of a GDB packet.
+  * @param  s     Start of the number, NULL if the field is missing
+  * @param  value Receives the number
+  * @retval Pointer to the first character behind the number; NULL if @p s is
+  *         NULL, does not start with a hex digit or the number does not fit
+  *         into 32 bit
+  * @note   The caller checks the character behind the number (separator or end
+  *         of the packet). strtoull() detects a number wider than 32 bit on
+  *         all platforms, unsigned long has 32 bit on Windows.
+  */
+static char *parse_hex(char *s, uint32_t *value) {
+    char *end;
+    unsigned long long v;
+
+    if(s == NULL || !isxdigit((unsigned char) *s)) { return (NULL); }
+
+    v = strtoull(s, &end, 16);
+
+    if(v > UINT32_MAX) { return (NULL); }
+
+    *value = (uint32_t) v;
+    return (end);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Parse the fields "addr,length" of a GDB packet.
+  * @param  s      Start of the address, NULL if the fields are missing
+  * @param  addr   Receives the address
+  * @param  length Receives the length
+  * @retval Pointer to the first character behind the length; NULL if a field
+  *         or the comma is missing or a field is invalid (see parse_hex())
+  * @note   Used for the 'm', 'M', 'Z', 'z', 'vFlashErase' and 'qXfer' packets.
+  */
+static char *parse_addr_length(char *s, uint32_t *addr, uint32_t *length) {
+    char *end = parse_hex(s, addr);
+
+    if(end == NULL || *end != ',') { return (NULL); }
+
+    return (parse_hex(end + 1, length));
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Encode data for a reply as binary data of the GDB remote protocol.
+  * @param  out Receives the encoded data and a terminating NUL; room for
+  *             2 * @p len + 1 characters
+  * @param  in  Data to encode, without NUL characters
+  * @param  len Number of characters of @p in
+  * @retval None
+  * @note   '#', '$', '}' and, in replies, '*' are sent as '}' followed by the
+  *         character XOR 0x20 (GDB manual, "Binary Data"); gdbserver escapes the
+  *         same characters (needs_escaping() in gdbsupport/rsp-low.cc).
+  */
+static void binary_escape(char *out, const char *in, uint32_t len) {
+    for(uint32_t i = 0; i < len; i++) {
+        char c = in[i];
+
+        if(c == '#' || c == '$' || c == '}' || c == '*') {
+            *out++ = '}';
+            c ^= 0x20;
+        }
+
+        *out++ = c;
+    }
+
+    *out = '\0';
+}
+
+/**
   * @brief  Wait for a GDB connection and process its packets until the connection ends.
   * @param  sl Pointer to the stlink context
   * @param  st State of st-util (command line settings, memory map)
@@ -1016,9 +1111,20 @@ static uint32_t unhexify(const char *in, char *out, uint32_t out_count) {
   *         connection, a reply cannot be sent or a critical error of the
   *         target; the packet loop has no other exit
   * @note   The target description is read with the accessor functions of the
-  *         library. The semihosting check reads the instruction at PC with
-  *         stlink_read_mem(); the 'm' packet still reads through
-  *         stlink_t::q_buf, see there.
+  *         library. The semihosting check reads the instruction at PC and the
+  *         'm' packet reads memory with stlink_read_mem(), which logs a failed
+  *         read at debug level only: the semihosting check logs it as an error,
+  *         the 'm' packet replies with an error (GDB reads unreadable addresses
+  *         in normal use). The 'M' packet writes memory with stlink_write_mem()
+  *         and replies with an error if a transfer fails; GDB reports it.
+  * @note   A malformed packet (a field or separator missing, a number that is
+  *         not hexadecimal or wider than 32 bit, 'M' data that do not match the
+  *         length, an escape character at the end of 'vFlashWrite' data) and a
+  *         qXfer offset beyond the end of the data are answered with the error
+  *         reply "E00" and do not access the target. Unsupported packets get the
+  *         empty reply. The data of qXfer replies are escaped as binary data.
+  * @note   The reply to 'p' has two hex digits per byte of the register as given
+  *         by target_description (control, faultmask, basepri, primask: 8 bit).
   */
 int32_t serve(stlink_t *sl, st_state_t *st) {
     SOCKET sock = socket(AF_INET, SOCK_STREAM, 0);
@@ -1062,12 +1168,12 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
     close_socket(sock);
 
-    uint32_t chip_id = stlink_get_chip_ID(sl);
+    uint32_t chip_id = stlink_get_chip_id(sl);
 
     stlink_target_connect(sl, st->connect_mode);
     stlink_force_debug(sl);
 
-    if(stlink_get_chip_ID(sl) != chip_id) {
+    if(stlink_get_chip_id(sl) != chip_id) {
         WLOG("Target has changed!\n");
     }
 
@@ -1130,24 +1236,20 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             if(!strcmp(queryName, "Supported")) {
                 reply = strdup("PacketSize=3fff;qXfer:memory-map:read+;qXfer:features:read+");
             } else if(!strcmp(queryName, "Xfer")) {
-                char *type, *op, *__s_addr, *s_length;
+                char *type, *op, *annex;
                 char *tok = params;
-                char *annex __attribute__((unused));
+                uint32_t addr = 0, length = 0;
 
+                // "qXfer:object:read:annex:offset,length"; strsep() leaves tok NULL
+                // and returns NULL for the following fields if a ':' is missing
                 type     = strsep(&tok, ":");
                 op       = strsep(&tok, ":");
                 annex    = strsep(&tok, ":");
-                __s_addr = strsep(&tok, ",");
-                s_length = tok;
 
-                uint32_t addr = (uint32_t) strtoul(__s_addr, NULL, 16),
-                         length = (uint32_t) strtoul(s_length, NULL, 16);
-
-                DLOG("Xfer: type:%s;op:%s;annex:%s;addr:%d;length:%d\n",
-                     type, op, annex, addr, length);
+                char *end = parse_addr_length(tok, &addr, &length);
 
                 const char* data;
-                if(strcmp(op, "read")) {
+                if(op == NULL || strcmp(op, "read")) {
                     data = NULL;
                 } else if(!strcmp(type, "memory-map")) {
                     data = st->current_memory_map;
@@ -1157,17 +1259,27 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                     data = NULL;
                 }
 
-                if(data) {
+                // "qXfer" without ':' is no qXfer request: empty reply (set below), as gdbserver
+                if(*separator != '\0' && (op == NULL || (data != NULL && (end == NULL || *end != '\0')))) {
+                    reply = strdup("E00"); // malformed: a field missing, offset or length invalid
+                } else if(data != NULL) {
+                    DLOG("Xfer: type:%s;op:%s;annex:%s;addr:%d;length:%d\n",
+                         type, op, annex, addr, length);
+
                     uint32_t data_length = (uint32_t) strlen(data);
 
-                    if(addr + length > data_length) { length = data_length - addr; }
-
-                    if(length == 0) {
-                        reply = strdup("l");
+                    if(addr > data_length) {
+                        reply = strdup("E00"); // offset beyond the end of the data (gdbserver: error reply)
                     } else {
-                        reply = calloc(1, length + 2);
-                        reply[0] = 'm';
-                        memcpy(&reply[1], data, length);
+                        if(length > data_length - addr) { length = data_length - addr; }
+
+                        if(length == 0) {
+                            reply = strdup("l"); // offset at the end of the data
+                        } else {
+                            reply = calloc(1, 2 * (size_t) length + 2); // each byte may need an escape
+                            reply[0] = 'm';
+                            binary_escape(&reply[1], data + addr, length);
+                        }
                     }
                 }
             } else if(!strncmp(queryName, "Rcmd,", 4)) {
@@ -1295,40 +1407,44 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             cmdName++; // vCommand -> Command
 
             if(!strcmp(cmdName, "FlashErase")) {
-                char *__s_addr, *s_length;
-                char *tok = params;
-
-                __s_addr   = strsep(&tok, ",");
-                s_length = tok;
-
-                uint32_t addr = (uint32_t) strtoul(__s_addr, NULL, 16),
-                         length = (uint32_t) strtoul(s_length, NULL, 16);
+                uint32_t addr = 0, length = 0;
+                // "vFlashErase:addr,length"; params is NULL or empty if the fields are missing
+                char *end = parse_addr_length(params, &addr, &length);
 
                 DLOG("FlashErase: addr:%08x,len:%04x\n",
                      addr, length);
 
-                if(flash_add_block(addr, length, sl) < 0) {
+                if(end == NULL || *end != '\0' || flash_add_block(addr, length, sl) < 0) {
                     reply = strdup("E00");
                 } else {
                     reply = strdup("OK");
                 }
             } else if(!strcmp(cmdName, "FlashWrite")) {
-                char *__s_addr, *data;
-                char *tok = params;
+                uint32_t addr = 0;
+                // "vFlashWrite:addr:XX..."; NULL if the address is missing or invalid
+                char *data = parse_hex(params, &addr);
 
-                __s_addr = strsep(&tok, ":");
-                data   = tok;
+                if(data == NULL || *data != ':') {
+                    reply = strdup("E00"); // malformed: address or ':' missing
+                    break;
+                }
 
-                uint32_t addr = (uint32_t) strtoul(__s_addr, NULL, 16);
+                data++;
                 uint32_t data_length = status - (uint32_t) (data - packet);
 
                 // Length of decoded data cannot be more than encoded, as escapes are removed.
                 // Additional byte is reserved for alignment fix.
                 uint8_t *decoded = calloc(1, data_length + 1);
                 uint32_t dec_index = 0;
+                bool escape_error = false;
 
                 for(uint32_t i = 0; i < data_length; i++) {
                     if(data[i] == 0x7d) {
+                        if(i + 1 == data_length) { // '}' as last byte: the escaped byte is missing
+                            escape_error = true;
+                            break;
+                        }
+
                         i++;
                         decoded[dec_index++] = data[i] ^ 0x20;
                     } else {
@@ -1341,7 +1457,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
                 DLOG("binary packet %d -> %d\n", data_length, dec_index);
 
-                if(flash_populate(addr, decoded, dec_index) < 0) {
+                if(escape_error || flash_populate(addr, decoded, dec_index) < 0) {
                     reply = strdup("E00");
                 } else {
                     reply = strdup("OK");
@@ -1413,6 +1529,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                     ret = stlink_read_mem(sl, pc, (uint8_t *) &insn, sizeof(insn));
 
                     if(ret != 0) {
+                        ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(insn), pc);
                         DLOG("Semihost: cannot read instructions at: 0x%08x\n", addr);
                         break;
                     }
@@ -1488,10 +1605,15 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             break;
 
         case 'p': {
-            uint32_t id = (uint32_t) strtoul(&packet[1], NULL, 16);
+            uint32_t id = 0;
+            char *end = parse_hex(&packet[1], &id); // "p n"
             uint32_t myreg = 0xDEADDEAD;
+            bool reg_8bit = false; // control, faultmask, basepri, primask: bitsize 8 in target_description
 
-            if(id < 16) {
+            if(end == NULL || *end != '\0') {
+                ret = 1;
+                reply = strdup("E00"); // malformed: register number missing or invalid
+            } else if(id < 16) {
                 ret = stlink_read_reg(sl, id, &regp);
                 myreg = htonl(regp.r[id]);
             } else if(id == 0x19) {
@@ -1505,16 +1627,20 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                 myreg = htonl(regp.process_sp);
             } else if(id == 0x1C) {
                 ret = stlink_read_unsupported_reg(sl, id, &regp);
-                myreg = htonl(regp.control);
+                myreg = regp.control;
+                reg_8bit = true;
             } else if(id == 0x1D) {
                 ret = stlink_read_unsupported_reg(sl, id, &regp);
-                myreg = htonl(regp.faultmask);
+                myreg = regp.faultmask;
+                reg_8bit = true;
             } else if(id == 0x1E) {
                 ret = stlink_read_unsupported_reg(sl, id, &regp);
-                myreg = htonl(regp.basepri);
+                myreg = regp.basepri;
+                reg_8bit = true;
             } else if(id == 0x1F) {
                 ret = stlink_read_unsupported_reg(sl, id, &regp);
-                myreg = htonl(regp.primask);
+                myreg = regp.primask;
+                reg_8bit = true;
             } else if(id >= 0x20 && id < 0x40) {
                 ret = stlink_read_unsupported_reg(sl, id, &regp);
                 myreg = htonl(regp.s[id - 0x20]);
@@ -1529,23 +1655,30 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             if(ret) { DLOG("p packet: could not read register with id %u\n", id); }
 
             if(reply == NULL) {
-                // if reply is set to "E00", skip
+                // if reply is set to "E00", skip; two hex digits per byte of the register, its size is
+                // given by target_description (GDB copies the reply into a buffer of that size)
                 reply = calloc(1, 8 + 1);
-                snprintf(reply, 9, "%08x", myreg);
+
+                if(reg_8bit) {
+                    snprintf(reply, 3, "%02x", myreg & 0xFF);
+                } else {
+                    snprintf(reply, 9, "%08x", myreg);
+                }
             }
 
             break;
         }
 
         case 'P': {
-            char* s_reg = &packet[1];
-            char* s_value = strstr(&packet[1], "=") + 1;
+            uint32_t reg = 0, value = 0;
+            // "P n...=r..."; NULL if a field or the '=' is missing
+            char* s_value = parse_hex(&packet[1], &reg);
+            char* end = (s_value != NULL && *s_value == '=') ? parse_hex(s_value + 1, &value) : NULL;
 
-            uint32_t reg   = (uint32_t) strtoul(s_reg,   NULL, 16);
-            uint32_t value = (uint32_t) strtoul(s_value, NULL, 16);
-
-
-            if(reg < 16) {
+            if(end == NULL || *end != '\0') {
+                ret = 1;
+                reply = strdup("E00"); // malformed: register number or value missing or invalid
+            } else if(reg < 16) {
                 ret = stlink_write_reg(sl, ntohl(value), reg);
             } else if(reg == 0x19) {
                 ret = stlink_write_reg(sl, ntohl(value), 16);
@@ -1579,6 +1712,12 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
         case 'G':
 
+            // "G XX...": r0..r15 with 8 hex digits each, the layout of the reply to 'g'
+            if(strlen(&packet[1]) < 16 * 8) {
+                reply = strdup("E00"); // malformed: would read beyond the end of the packet
+                break;
+            }
+
             for(int32_t i = 0; i < 16; i++) {
                 char str[9] = {0};
                 memcpy(str, &packet[1 + i * 8], 8);
@@ -1592,105 +1731,89 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             break;
 
         case 'm': {
-            char* s_start = &packet[1];
-            char* s_count = strstr(&packet[1], ",") + 1;
+            stm32_addr_t start = 0;
+            uint32_t count = 0;
+            // "m addr,length"; NULL if a field or the comma is missing
+            char* end = parse_addr_length(&packet[1], &start, &count);
+            uint8_t* data = NULL;
 
-            stm32_addr_t start = (stm32_addr_t) strtoul(s_start, NULL, 16);
-            uint32_t count = (uint32_t) strtoul(s_count, NULL, 16);
-
-            uint32_t adj_start = start % 4;
-            uint32_t count_rnd = (count + adj_start + 4 - 1) / 4 * 4;
-
-            if(count_rnd > stlink_get_flash_pagesize(sl)) { count_rnd = stlink_get_flash_pagesize(sl); }
-
-            if(count_rnd > 0x1800) { count_rnd = 0x1800; }
-
-            if(count_rnd < count) { count = count_rnd; }
-
-            /* Read through stlink_t::q_buf, not with stlink_read_mem(): GDB reads
+            /* stlink_read_mem() takes any address and length, reads in blocks of
+             * its own and logs a failed read at debug level only: GDB reads
              * unreadable addresses in normal use (e.g. above the initial stack
-             * pointer), and stlink_read_mem() logs every failed read as an error. */
-            if(stlink_read_mem32(sl, start - adj_start, count_rnd) != 0) { count = 0; }
+             * pointer). All requested bytes are read, or none. */
+            if(end != NULL && *end == '\0' && count <= MEM_READ_MAX_LEN) { data = malloc(count > 0 ? count : 1); }
 
-            // read failed somehow, don't return stale buffer
-
-            reply = calloc(1, count * 2 + 1);
-
-            for(uint32_t i = 0; i < count; i++) {
-                reply[i * 2 + 0] = hex[sl->q_buf[i + adj_start] >> 4];
-                reply[i * 2 + 1] = hex[sl->q_buf[i + adj_start] & 0xf];
+            if(data != NULL && stlink_read_mem(sl, start, data, count) == 0) {
+                reply = calloc(1, count * 2 + 1);
             }
 
+            if(reply != NULL) {
+                for(uint32_t i = 0; i < count; i++) {
+                    reply[i * 2 + 0] = hex[data[i] >> 4];
+                    reply[i * 2 + 1] = hex[data[i] & 0xf];
+                }
+            } else {
+                /* malformed packet, memory not readable or no buffer: error reply
+                 * "E NN", see
+                 * https://sourceware.org/gdb/current/onlinedocs/gdb.html/Standard-Replies.html */
+                reply = strdup("E00");
+            }
+
+            free(data);
             break;
         }
 
         case 'M': {
-            char* s_start = &packet[1];
-            char* s_count = strstr(&packet[1], ",") + 1;
-            char* hexdata = strstr(packet, ":") + 1;
+            stm32_addr_t start = 0;
+            uint32_t count = 0;
+            // "M addr,length:XX..."; NULL if a field or the comma is missing
+            char* hexdata = parse_addr_length(&packet[1], &start, &count);
+            uint8_t* data = NULL;
 
-            stm32_addr_t start = (stm32_addr_t) strtoul(s_start, NULL, 16);
-            uint32_t count = (uint32_t) strtoul(s_count, NULL, 16);
-            int32_t err = 0;
-
-            if(start % 4) {
-                uint32_t align_count = 4 - start % 4;
-
-                if(align_count > count) { align_count = count; }
-
-                for(uint32_t i = 0; i < align_count; i++) {
-                    char hextmp[3] = { hexdata[i * 2], hexdata[i * 2 + 1], 0 };
-                    uint8_t byte = (uint8_t) strtoul(hextmp, NULL, 16);
-                    sl->q_buf[i] = byte;
-                }
-
-                err |= stlink_write_mem8(sl, start, align_count);
-                cache_change(start, align_count);
-                start += align_count;
-                count -= align_count;
-                hexdata += 2 * align_count;
+            // two hex digits per byte: shorter data would be read beyond the end of the packet
+            if(hexdata == NULL || *hexdata != ':' ||
+               strlen(hexdata + 1) % 2 != 0 || strlen(hexdata + 1) / 2 != count) {
+                reply = strdup("E00"); // malformed
+                break;
             }
 
-            if(count - count % 4) {
-                uint32_t aligned_count = count - count % 4;
+            hexdata++;
 
-                for(uint32_t i = 0; i < aligned_count; i++) {
-                    char hextmp[3] = { hexdata[i * 2], hexdata[i * 2 + 1], 0 };
-                    uint8_t byte = (uint8_t) strtoul(hextmp, NULL, 16);
-                    sl->q_buf[i] = byte;
-                }
+            /* stlink_write_mem() takes any address and length, writes whole words
+             * with 32 bit and the bytes around them with 8 bit accesses, in blocks
+             * of at most 1 KiB, and stops at the first failed transfer. The buffer
+             * has half the length of the data field of the received packet, so no
+             * other limit of the length is needed. */
+            data = malloc(count > 0 ? count : 1);
 
-                err |= stlink_write_mem32(sl, start, aligned_count);
-                cache_change(start, aligned_count);
-                count -= aligned_count;
-                start += aligned_count;
-                hexdata += 2 * aligned_count;
-            }
-
-            if(count) {
+            if(data != NULL) {
                 for(uint32_t i = 0; i < count; i++) {
                     char hextmp[3] = { hexdata[i * 2], hexdata[i * 2 + 1], 0 };
-                    uint8_t byte = (uint8_t) strtoul(hextmp, NULL, 16);
-                    sl->q_buf[i] = byte;
+                    data[i] = (uint8_t) strtoul(hextmp, NULL, 16);
                 }
-
-                err |= stlink_write_mem8(sl, start, count);
-                cache_change(start, count);
             }
 
-            reply = strdup(err ? "E00" : "OK");
+            if(data == NULL || stlink_write_mem(sl, start, data, count) != 0) {
+                reply = strdup("E00"); // no buffer or a failed transfer, see the 'm' packet
+            } else {
+                reply = strdup("OK");
+            }
+
+            cache_change(start, count); // also after a failed write: a part may have been written
+            free(data);
             break;
         }
 
         case 'Z': {
-            char *endptr;
-            stm32_addr_t addr = (stm32_addr_t) strtoul(&packet[3], &endptr, 16);
-            stm32_addr_t len  = (stm32_addr_t) strtoul(&endptr[1], NULL, 16);
+            stm32_addr_t addr = 0, len = 0;
+            // "Z type,addr,kind[;cond_list][;cmds:...]"; NULL if a field or a comma is missing
+            char *end = (packet[1] != '\0' && packet[2] == ',') ? parse_addr_length(&packet[3], &addr, &len) : NULL;
+            bool valid = end != NULL && (*end == '\0' || *end == ';'); // the optional lists are ignored
 
             switch (packet[1]) {
             case '1':
 
-                if(update_code_breakpoint(sl, addr, 1) < 0) {
+                if(!valid || update_code_breakpoint(sl, addr, 1) < 0) {
                     reply = strdup("E00");
                 } else {
                     reply = strdup("OK");
@@ -1711,7 +1834,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                     wf = WATCHACCESS;
                 }
 
-                if(add_data_watchpoint(sl, wf, addr, len) < 0) {
+                if(!valid || add_data_watchpoint(sl, wf, addr, len) < 0) {
                     reply = strdup("E00");
                 } else {
                     reply = strdup("OK");
@@ -1726,21 +1849,22 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             break;
         }
         case 'z': {
-            char *endptr;
-            stm32_addr_t addr = (stm32_addr_t) strtoul(&packet[3], &endptr, 16);
-            // stm32_addr_t len  = strtoul(&endptr[1], NULL, 16);
+            stm32_addr_t addr = 0, len = 0; // len (kind) is not used for removing
+            // "z type,addr,kind"; NULL if a field or a comma is missing
+            char *end = (packet[1] != '\0' && packet[2] == ',') ? parse_addr_length(&packet[3], &addr, &len) : NULL;
+            bool valid = end != NULL && *end == '\0';
 
             switch (packet[1]) {
             case '1': // remove breakpoint
-                update_code_breakpoint(sl, addr, 0);
-                reply = strdup("OK");
+                if(valid) { update_code_breakpoint(sl, addr, 0); }
+                reply = strdup(valid ? "OK" : "E00");
                 break;
 
             case '2': // remove write watchpoint
             case '3': // remove read watchpoint
             case '4': // remove access watchpoint
 
-                if(delete_data_watchpoint(sl, addr) < 0) {
+                if(!valid || delete_data_watchpoint(sl, addr) < 0) {
                     reply = strdup("E00");
                     break;
                 } else {
@@ -1791,7 +1915,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             } else {
                 sl = stlink_open_usb(st->logging_level, st->connect_mode, st->serialnumber, st->freq);
             }
-            if(sl == NULL || stlink_get_chip_ID(sl) == STM32_CHIPID_UNKNOWN) { cleanup(0); }
+            if(sl == NULL || stlink_get_chip_id(sl) == STM32_CHIPID_UNKNOWN) { cleanup(0); }
 
             connected_stlink = sl;
 

@@ -47,36 +47,38 @@
   * @note   The result of stlink_read_mem32() was ignored. After a failed read
   *         the buffer still held earlier data, e.g. the last block written to
   *         the target, so the comparison could report a match.
+  * @note   The file is compared in blocks of one flash page, at most 0x1800
+  *         bytes; without a page size (stlink_t::flash_pgsz 0) in blocks of
+  *         0x1800 bytes, as a block of 0 bytes never ended the loop.
+  * @note   The blocks are read with stlink_read_mem(), which accepts any
+  *         address and length and reads only the words that hold the block.
+  *         Before, the length was rounded up to a multiple of 4 and read from
+  *         the address of the block as given, which stlink_read_mem32()
+  *         requires to be word aligned; from an unaligned address this read up
+  *         to 3 bytes beyond the word that holds the last byte of the block.
   */
 int32_t check_file(stlink_t *sl, mapped_file_t *mf, stm32_addr_t addr) {
     uint32_t off;
     uint32_t n_cmp = sl->flash_pgsz;
+    uint8_t block[0x1800];
 
-    if(n_cmp > 0x1800) {
-        n_cmp = 0x1800;
+    if(n_cmp == 0 || n_cmp > sizeof(block)) {
+        n_cmp = sizeof(block);
     }
 
     for(off = 0; off < mf->len; off += n_cmp) {
-        uint32_t aligned_size;
-
         uint32_t cmp_size = n_cmp; // adjust last page size
 
         if((off + n_cmp) > mf->len) {
             cmp_size = mf->len - off;
         }
 
-        aligned_size = cmp_size;
-
-        if(aligned_size & (4 - 1)) {
-            aligned_size = (cmp_size + 4) & ~(4 - 1);
-        }
-
-        if(stlink_read_mem32(sl, addr + off, (uint16_t) aligned_size)) {
+        if(stlink_read_mem(sl, addr + off, block, cmp_size)) {
             ELOG("Failed to read target memory at %#010x for verification\n", addr + off);
             return (-1);
         }
 
-        if(memcmp(sl->q_buf, mf->base + off, cmp_size)) {
+        if(memcmp(block, mf->base + off, cmp_size)) {
             return (-1);
         }
     }

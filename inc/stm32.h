@@ -220,10 +220,12 @@ enum stm32_chipids {
 #define STM32_H7_FLASH_BANK2_BASE   ((uint32_t) 0x08100000)
 
 // watchdog freeze + RCC constants fixes
+// F1 (despite the name): DBGMCU_CR, DBG_IWDG_STOP bit 8, DBG_WWDG_STOP bit 9 (RM0008, RM0041)
 #define STM32F0_DBGMCU_CR           ((uint32_t) 0xe0042004)
 #define STM32F0_DBGMCU_CR_IWDG_STOP             8
 #define STM32F0_DBGMCU_CR_WWDG_STOP             9
 
+// also F3 DBGMCU_APB1_FZ (RM0313, RM0316, RM0364, RM0365, RM0366) and G4 (RM0440)
 #define STM32F4_DBGMCU_APB1FZR1     ((uint32_t) 0xe0042008)
 #define STM32F4_DBGMCU_APB1FZR1_WWDG_STOP       11
 #define STM32F4_DBGMCU_APB1FZR1_IWDG_STOP       12
@@ -236,6 +238,7 @@ enum stm32_chipids {
 #define STM32L1_DBGMCU_APB1_FZ_WWDG_STOP        11
 #define STM32L1_DBGMCU_APB1_FZ_IWDG_STOP        12
 
+// L5 DBGMCU_APB1FZR1 (RM0438), U3/U5 DBGMCU_APB1LFZR (RM0487, RM0456): same address and bits
 #define STM32L5_U3_U5_DBGMCU_APB1_FZR1 ((uint32_t) 0xe0044008)
 #define STM32L5_U3_U5_DBGMCU_APB1_FZR1_WWDG_STOP 11
 #define STM32L5_U3_U5_DBGMCU_APB1_FZR1_IWDG_STOP 12
@@ -252,10 +255,11 @@ enum stm32_chipids {
 #define STM32H7_DBGMCU_APB3FZ1      ((uint32_t) 0x5c001034)
 #define STM32H7_DBGMCU_APB3FZ1_WWDG1_STOP      6
 
-// F0/C0 keep DBGMCU at 0x40015800 (RM0091, RM0490); layout as L0
+// F0/C0/U0 keep DBGMCU at 0x40015800 (RM0091, RM0360, RM0490, RM0503); layout as L0
 #define STM32F0_C0_DBGMCU_APB1_FZ   ((uint32_t) 0x40015808)
 
-// C5/H5 keep DBGMCU at 0x44024000 (RM0522, RM0481)
+// C5/H5 keep DBGMCU at 0x44024000 (RM0522, RM0481, RM0517): DBGMCU_APB1LFZR, address
+// for software; the debugger view of the same register is 0xE00E4008
 #define STM32C5_H5_DBGMCU_APB1_FZ   ((uint32_t) 0x44024008)
 #define STM32C5_H5_DBGMCU_APB1_FZ_WWDG_STOP  11
 #define STM32C5_H5_DBGMCU_APB1_FZ_IWDG_STOP  12
@@ -342,6 +346,16 @@ enum stm32_chipids {
 
 // U5 keeps PWR at 0x46020800 (RM0456)
 #define STM32U5_PWR_CR1             ((uint32_t) 0x46020800) // RM0456
+
+/*
+ * Deprecated, kept for source compatibility with v1.9.0.
+ * Names installed with v1.9.0 that have been renamed since: aliases of their
+ * successors, with the same values. Do not use them in new code.
+ */
+/** @deprecated Use STM32H7_DBGMCU_APB4FZ1 (same register, named as in RM0433). */
+#define STM32H7_DBGMCU_APB1HFZ                  STM32H7_DBGMCU_APB4FZ1
+/** @deprecated Use STM32H7_DBGMCU_APB4FZ1_IWDG_STOP. */
+#define STM32H7_DBGMCU_APB1HFZ_IWDG_STOP        STM32H7_DBGMCU_APB4FZ1_IWDG_STOP
 
 #ifdef __cplusplus
 }

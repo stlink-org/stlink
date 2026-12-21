@@ -56,6 +56,9 @@ typedef bool (*save_block_fn)(void *arg, uint8_t *block, ssize_t len);
 
 /* === Functions === */
 
+// largest block that stlink_read() reads and passes to its callback (as stlink_read_mem() reads it)
+#define STLINK_READ_BLOCK_SIZE 0x1800U
+
 /**
   * @brief  Private Helper Function
   *         Read a memory range of the target and pass it block by block to a
@@ -71,16 +74,27 @@ typedef bool (*save_block_fn)(void *arg, uint8_t *block, ssize_t len);
   *         and size 0 reads up to there. Any other range (SRAM, system memory,
   *         OTP) is read with exactly size bytes; size 0 is an error there, as such
   *         a range has no defined end, and so is a range beyond the 32 bit address
-  *         space. The blocks are read with a length rounded up to a multiple of
-  *         4 bytes, which stlink_read_mem32() requires, but only the bytes of the
-  *         range are passed to fn.
-  * @note   An invalid range is recorded as STLINK_ERR_PARAM (see
+  *         space.
+  * @note   The blocks are read with stlink_read_mem(), which accepts any
+  *         address and length and reads only the words that hold the range.
+  *         Before, the length was rounded up to a multiple of 4 and read from
+  *         the address of the block as given, which stlink_read_mem32()
+  *         requires to be word aligned; from an unaligned address this read up
+  *         to 3 bytes beyond the word that holds the last byte of the range.
+  * @note   A block holds one flash page, at most STLINK_READ_BLOCK_SIZE bytes.
+  *         Without a page size (stlink_t::flash_pgsz 0, e.g. a target with an
+  *         unknown flash type) STLINK_READ_BLOCK_SIZE is used: a block of 0
+  *         bytes never ended the loop.
+  * @note   An invalid range is recorded as STLINK_ERR_PARAM, a failed callback
+  *         as STLINK_ERR_FILE: the callbacks (stlink_fread_worker(),
+  *         stlink_fread_ihex_worker()) write the output file (see
   *         stlink_last_error()).
   */
 static int32_t stlink_read(stlink_t *sl, stm32_addr_t addr, uint32_t size, save_block_fn fn, void *fn_arg) {
 
     int32_t error = -1;
     uint64_t flash_end = (uint64_t) sl->flash_base + sl->flash_size;
+    uint8_t block[STLINK_READ_BLOCK_SIZE];
 
     if(addr >= sl->flash_base && addr < flash_end) {
         // limit a range in the flash to the end of the flash
@@ -97,29 +111,22 @@ static int32_t stlink_read(stlink_t *sl, stm32_addr_t addr, uint32_t size, save_
         return (-1);
     }
 
-    uint32_t cmp_size = (sl->flash_pgsz > 0x1800) ? 0x1800 : sl->flash_pgsz;
+    uint32_t cmp_size = (sl->flash_pgsz == 0 || sl->flash_pgsz > STLINK_READ_BLOCK_SIZE) ?
+                        STLINK_READ_BLOCK_SIZE : sl->flash_pgsz;
 
     for(uint32_t off = 0; off < size; off += cmp_size) {
-        uint32_t aligned_size;
-
         // adjust last page size
         if(cmp_size > size - off) {
             cmp_size = size - off;
         }
 
-        aligned_size = cmp_size;
-
-        if(aligned_size & (4 - 1)) {
-            aligned_size = (cmp_size + 4) & ~(4 - 1);
-        }
-
-        if(stlink_read_mem32(sl, addr + off, (uint16_t) aligned_size)) {
-            ELOG("Failed to read %u bytes from %#010x\n", aligned_size, addr + off);
+        if(stlink_read_mem(sl, addr + off, block, cmp_size)) {
+            ELOG("Failed to read %u bytes from %#010x\n", cmp_size, addr + off);
             goto on_error;
         }
 
-        // pass on the requested bytes only, not the padding of the last block
-        if(!fn(fn_arg, sl->q_buf, cmp_size)) {
+        if(!fn(fn_arg, block, cmp_size)) {
+            stlink_set_error(sl, STLINK_ERR_FILE);
             goto on_error;
         }
     }
@@ -260,21 +267,18 @@ static bool stlink_fread_ihex_worker(void *arg, uint8_t *block, ssize_t len) {
   * @retval true on success, false if a record could not be written or
   *         fclose() failed
   * @note   No Start Linear Address record is written (see the FIXME in the
-  *         code). If a record cannot be written, the function returns before
-  *         fclose(), so the stream is not closed then.
+  *         code). The stream is closed in any case: after a failed write the
+  *         function returned before fclose(), and the stream and its file
+  *         descriptor were leaked.
   */
 static bool stlink_fread_ihex_finalize(struct stlink_fread_ihex_worker_arg *the_arg) {
-    if(!stlink_fread_ihex_writeline(the_arg)) {
-        return (false);
-    }
-
     // FIXME: do we need the Start Linear Address?
 
-    if(13 != fprintf(the_arg->file, ":00000001FF\r\n")) { // EoF
-        return (false);
-    }
+    bool written = stlink_fread_ihex_writeline(the_arg) &&
+                   (13 == fprintf(the_arg->file, ":00000001FF\r\n")); // EoF
+    bool closed = (0 == fclose(the_arg->file));
 
-    return (0 == fclose(the_arg->file));
+    return (written && closed);
 }
 
 /**
@@ -348,14 +352,10 @@ int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t *data, uint32_t length, stm32_a
         uint32_t size = 1024;
 
         if((off + size) > len) {
-            size = len - off;
+            size = len - off; // len and off are multiples of 4, so is size
         }
 
         memcpy(sl->q_buf, data + off, size);
-
-        if(size & 3) {
-            size += 2;
-        } // round size if needed
 
         if(stlink_write_mem32(sl, addr + off, (uint16_t) size)) {
             ELOG("Failed to write SRAM at %#010x\n", addr + off);
@@ -402,7 +402,7 @@ int32_t stlink_fwrite_sram(stlink_t *sl, const char *path, stm32_addr_t addr) {
     mapped_file_t mf = MAPPED_FILE_INITIALIZER;
 
     if(stlink_map_file(&mf, path) == -1) {
-        ELOG("map_file() == -1\n");
+        ELOG("stlink_map_file() == -1\n");
         stlink_set_error(sl, STLINK_ERR_FILE);
         return (-1);
     }
@@ -439,14 +439,10 @@ int32_t stlink_fwrite_sram(stlink_t *sl, const char *path, stm32_addr_t addr) {
         uint32_t size = 1024;
 
         if((off + size) > len) {
-            size = len - off;
+            size = len - off; // len and off are multiples of 4, so is size
         }
 
         memcpy(sl->q_buf, mf.base + off, size);
-
-        if(size & 3) {
-            size += 2;
-        } // round size if needed
 
         if(stlink_write_mem32(sl, addr + off, (uint16_t) size)) {
             ELOG("Failed to write SRAM at %#010x\n", addr + off);
@@ -536,10 +532,9 @@ int32_t stlink_write_buffer_to_sram(stlink_t *sl, flash_loader_t *fl, const uint
   * @note   The range rules are those of stlink_read(). If the file descriptor
   *         cannot be converted to a stream for the Intel HEX output, it is closed
   *         here, as no stream owns it.
-  * @note   A file that cannot be opened, or an Intel HEX file that cannot be
-  *         completed and closed, is recorded as STLINK_ERR_FILE (see
-  *         stlink_last_error()). A failed write while the blocks are read
-  *         records no category, as stlink_read() only sees a failed callback.
+  * @note   A file that cannot be opened or written, or an Intel HEX file that
+  *         cannot be completed and closed, is recorded as STLINK_ERR_FILE (see
+  *         stlink_last_error()).
   */
 int32_t stlink_fread(stlink_t *sl, const char *path, bool is_ihex, stm32_addr_t addr, uint32_t size) {
     // read size bytes from addr to file

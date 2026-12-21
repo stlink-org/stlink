@@ -89,6 +89,9 @@ extern "C" {
 #define STM32_REG_DBGMCU_CR_DBG_STANDBY       (1U << 2)
 #define STM32_REG_DBGMCU_CR_TRACE_IOEN        (1U << 5)
 #define STM32_REG_DBGMCU_CR_TRACE_MODE_ASYNC  (0U << 6)
+// TRACE_MODE[1:0] at bits 7:6 (RM0008, RM0041, RM0440), also on C5/H5/L5/U3/U5
+// (RM0522, RM0481, RM0517, RM0438, RM0487, RM0456)
+#define STM32_REG_DBGMCU_CR_TRACE_MODE_MASK   (3U << 6)
 
 /* STM32H5 (RM0481):
  * Pin routing (TRACE_IOEN) and TPIU clocking (TRACE_CLKEN) are separate bits;
@@ -179,6 +182,19 @@ extern "C" {
 #define STM32_REG_CM7_DCCSW                   ((uint32_t) 0xe000ef6c)
 #define STM32_REG_CM7_ICIALLU                 ((uint32_t) 0xe000ef50)
 #define STM32_REG_CM7_CCSIDR                  ((uint32_t) 0xe000ed80)
+
+/*
+ * Deprecated, kept for source compatibility with v1.9.0.
+ * Names installed with v1.9.0 that have been renamed since (STM32U3 shares the
+ * DBGMCU_CR layout of STM32L5/U5): aliases of their successors, with the same
+ * values. Do not use them in new code.
+ */
+/** @deprecated Use STM32_REG_DBGMCU_CR_L5_U3_U5. */
+#define STM32_REG_DBGMCU_CR_L5_U5             STM32_REG_DBGMCU_CR_L5_U3_U5
+/** @deprecated Use STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5. */
+#define STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U5  STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5
+/** @deprecated Use STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5. */
+#define STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U5 STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5
 
 #ifdef __cplusplus
 }

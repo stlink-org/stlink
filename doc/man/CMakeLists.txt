@@ -4,7 +4,8 @@
 
 set(MANPAGES st-info st-flash st-util st-server)
 
-# Only generate manpages with pandoc in Debug builds
+# Generate the manpages with pandoc (STLINK_GENERATE_MANPAGES) into this directory of the build tree;
+# no copy is exported elsewhere (NO_EXPORT_PRODUCT)
 if (${STLINK_GENERATE_MANPAGES})
     include(pandocology)
     foreach (manpage ${MANPAGES})
@@ -12,17 +13,17 @@ if (${STLINK_GENERATE_MANPAGES})
             ${manpage}.1
             SOURCES ${manpage}.md
             PANDOC_DIRECTIVES -s -t man
-            PRODUCT_DIRECTORY ${CMAKE_INSTALL_FULL_DATADIR}
+            NO_EXPORT_PRODUCT
             )
     endforeach ()
 else ()
     message(STATUS "Manpage generation disabled")
 endif()
 
-# Install from output folder or this folder
+# Install the generated manpages, otherwise the ones of this folder
 foreach (manpage ${MANPAGES})
-    if (EXISTS ${CMAKE_INSTALL_FULL_DATADIR}/${manpage}.1)
-        set(f "${CMAKE_INSTALL_FULL_DATADIR}/${manpage}.1")
+    if (STLINK_GENERATE_MANPAGES AND PANDOC_EXECUTABLE)
+        set(f "${CMAKE_CURRENT_BINARY_DIR}/${manpage}.1")
     elseif (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${manpage}.1)
         set(f "${CMAKE_CURRENT_SOURCE_DIR}/${manpage}.1")
     else ()
@@ -30,7 +31,7 @@ foreach (manpage ${MANPAGES})
     endif()
 
     if (f AND NOT WIN32)
-        install(FILES ${f} DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/man/man1)
+        install(FILES ${f} DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
         unset(f)
     endif()
 endforeach ()

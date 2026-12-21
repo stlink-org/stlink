@@ -14,14 +14,18 @@
 /*
  * Replaces the libusb functions called by the library with a mock of a USB bus
  * (linker option --wrap, see tests/CMakeLists.txt) and checks
- *  - stlink_list_USB(): no device, several devices, other ST devices skipped,
- *    serials in both formats, unreadable serials, libusb errors, out of memory;
- *    only GET_DESCRIPTOR requests for string descriptors are sent, no interface
- *    is claimed and no ST-LINK command is sent; every handle and context is
- *    released
- *  - stlink_list_USB_free(): NULL safe, sets the list to NULL
+ *  - stlink_list_usb(): no device, several devices, other ST devices skipped,
+ *    serials in both formats, unreadable serials, port paths (also one deeper
+ *    than libusb allows), libusb errors, out of memory; only GET_DESCRIPTOR
+ *    requests for string descriptors are sent, no interface is claimed and no
+ *    ST-LINK command is sent; every handle and context is released
+ *  - stlink_list_usb_free(): NULL safe, sets the list to NULL
  *  - stlink_open_usb() and stlink_probe_usb(): select the same ST-LINKs as before
- *    the common filter and serial helper were extracted
+ *    the common filter and serial helper were extracted; stlink_probe_usb()
+ *    releases the libusb context also if the device list cannot be read
+ *  - stlink_open_usb_at(): opens the ST-LINK at the given bus and address and no
+ *    other device; fails cleanly (NULL, nothing left open) for a bus or address
+ *    without a usable ST-LINK
  * Leaks are reported when the test is built with AddressSanitizer.
  */
 
@@ -36,6 +40,7 @@
 
 #include <stlink.h>
 #include <logging.h>
+#include <stlink_error.h>
 #include <stlink_hw.h>
 #include <usb.h>
 
@@ -47,6 +52,8 @@
 
 #define MOCK_MAX_DEVICES 10   // devices on the mock bus
 #define MOCK_SERIAL_INDEX 3   // index of the serial string descriptor
+
+#define MOCK_PORT_DEPTH_MAX 8   // port numbers a mock device can have, one more than libusb allows
 
 #define VID_OTHER         0x1d6b // vendor id of another manufacturer (Linux Foundation root hub)
 #define PID_ST_VCP        0x5740 // ST virtual COM port of an STM32 application, not an ST-LINK
@@ -69,6 +76,8 @@ struct mock_device {
     uint16_t pid;              ///< USB product id
     uint8_t bus;               ///< bus number
     uint8_t address;           ///< address on the bus
+    uint8_t ports[MOCK_PORT_DEPTH_MAX]; ///< port numbers from the root hub
+    uint8_t port_depth;        ///< number of entries in ports
     int32_t open_error;        ///< result of libusb_open(), 0 to succeed
     bool descriptor_error;     ///< libusb_get_device_descriptor() fails
     enum mock_serial format;   ///< answer to the serial requests
@@ -135,7 +144,9 @@ static void mock_reset(void) {
   * @param  format Answer to the serial requests
   * @param  serial MOCK_SERIAL_ASCII, MOCK_SERIAL_TRUNCATED: the serial, otherwise unused
   * @retval The device, to adjust its behaviour
-  * @note   Bus number 1, the address is the position on the bus plus 10.
+  * @note   Bus number 1, the address is the position on the bus plus 10, the
+  *         port path is 2, position on the bus plus 1 (a hub at port 2 of the
+  *         root hub).
   */
 static struct mock_device *mock_add(uint16_t vid, uint16_t pid, enum mock_serial format, const char *serial) {
     struct mock_device *d = &mock_bus[mock_count];
@@ -144,6 +155,9 @@ static struct mock_device *mock_add(uint16_t vid, uint16_t pid, enum mock_serial
     d->pid = pid;
     d->bus = 1;
     d->address = (uint8_t)(10 + mock_count);
+    d->ports[0] = 2;
+    d->ports[1] = (uint8_t)(1 + mock_count);
+    d->port_depth = 2;
     d->format = format;
     d->serial = serial;
     mock_count++;
@@ -337,6 +351,28 @@ uint8_t __wrap_libusb_get_device_address(libusb_device *dev);
 uint8_t __wrap_libusb_get_device_address(libusb_device *dev) {
     struct mock_device *d = mock_of_dev(dev);
     return ((d != NULL) ? d->address : 0);
+}
+
+int __wrap_libusb_get_port_numbers(libusb_device *dev, uint8_t *port_numbers, int port_numbers_len);
+
+/**
+  * @brief  Mock of libusb_get_port_numbers().
+  * @param  dev              The device
+  * @param  port_numbers     Receives the port numbers from the root hub
+  * @param  port_numbers_len Size of @p port_numbers
+  * @retval Number of port numbers, LIBUSB_ERROR_OVERFLOW if @p port_numbers is
+  *         too small (as documented for libusb), LIBUSB_ERROR_NOT_FOUND for an
+  *         unknown device
+  */
+int __wrap_libusb_get_port_numbers(libusb_device *dev, uint8_t *port_numbers, int port_numbers_len) {
+    struct mock_device *d = mock_of_dev(dev);
+
+    if(d == NULL) { return (LIBUSB_ERROR_NOT_FOUND); }
+
+    if(d->port_depth > port_numbers_len) { return (LIBUSB_ERROR_OVERFLOW); }
+
+    memcpy(port_numbers, d->ports, d->port_depth);
+    return ((int)d->port_depth);
 }
 
 int __wrap_libusb_open(libusb_device *dev, libusb_device_handle **handle);
@@ -604,19 +640,28 @@ int __wrap_libusb_clear_halt(libusb_device_handle *handle, unsigned char endpoin
   *         cannot be opened, an STLINK-V3PWR whose serial cannot be read, an
   *         STLINK-V3 without device descriptor, the DFU bootloader of ST and an
   *         ST-LINK/V2 whose serial is returned with a wrong length.
+  *         The root hub has no port path, the ST-LINK/V2-1 sits behind 7 hubs
+  *         (the deepest path libusb reports) and the STLINK-V3PWR behind 8 (too
+  *         deep, libusb_get_port_numbers() fails).
   */
 static void mock_standard_bus(void) {
     static const uint8_t binary[12] = {0x55, 0xff, 0x6b, 0x06, 0x49, 0x77, 0x56, 0x52, 0x29, 0x26, 0x18, 0x87};
+    static const uint8_t deep[MOCK_PORT_DEPTH_MAX] = {1, 2, 3, 4, 5, 6, 7, 1};
+    struct mock_device *d;
 
     mock_reset();
-    mock_add(VID_OTHER, 0x0002, MOCK_SERIAL_UNREADABLE, NULL);
+    mock_add(VID_OTHER, 0x0002, MOCK_SERIAL_UNREADABLE, NULL)->port_depth = 0;
     mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_32L, MOCK_SERIAL_ASCII, "0670FF484849785087085717");
     mock_add(STLINK_USB_VID_ST, PID_ST_VCP, MOCK_SERIAL_ASCII, "AAAAAAAAAAAAAAAAAAAAAAAA"); // serial of the same length
-    memcpy(mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_NUCLEO, MOCK_SERIAL_BINARY, NULL)->binary,
-           binary, sizeof(binary));
+    d = mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_NUCLEO, MOCK_SERIAL_BINARY, NULL);
+    memcpy(d->binary, binary, sizeof(binary));
+    memcpy(d->ports, deep, STLINK_USB_PORT_PATH_MAX);
+    d->port_depth = STLINK_USB_PORT_PATH_MAX;
     mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_V3S_PID, MOCK_SERIAL_ASCII,
              "003A00333033510135383538")->open_error = LIBUSB_ERROR_ACCESS;
-    mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_V3P, MOCK_SERIAL_UNREADABLE, NULL);
+    d = mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_V3P, MOCK_SERIAL_UNREADABLE, NULL);
+    memcpy(d->ports, deep, MOCK_PORT_DEPTH_MAX);
+    d->port_depth = MOCK_PORT_DEPTH_MAX;
     mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_V3E_PID, MOCK_SERIAL_ASCII,
              "001C00283132511138363431")->descriptor_error = true;
     mock_add(STLINK_USB_VID_ST, PID_ST_DFU, MOCK_SERIAL_ASCII, "BBBBBBBBBBBBBBBBBBBBBBBB");
@@ -632,43 +677,51 @@ static void mock_standard_bus(void) {
   * @param  serial   Expected serial, "" if it cannot be read
   * @retval None
   */
-static void check_entry(const struct stlink_USB_info *info, const struct mock_device *d, uint32_t stlink_v,
+static void check_entry(const struct stlink_usb_info *info, const struct mock_device *d, uint32_t stlink_v,
                         const char *serial) {
     CHECK(info != NULL);
 
     if(info == NULL) { return; }
 
-    CHECK(info->VID == d->vid);
-    CHECK(info->PID == d->pid);
+    CHECK(info->vid == d->vid);
+    CHECK(info->pid == d->pid);
     CHECK(info->stlink_v == stlink_v);
     CHECK(info->name != NULL && info->name == stlink_hw_lookup(d->pid)->name);
     CHECK(info->bus == d->bus);
     CHECK(info->address == d->address);
     CHECK(strcmp(info->serial, serial) == 0);
+
+    // a path deeper than STLINK_USB_PORT_PATH_MAX is not reported
+    if(d->port_depth <= STLINK_USB_PORT_PATH_MAX) {
+        CHECK(info->port_path_len == d->port_depth);
+        CHECK(memcmp(info->port_path, d->ports, d->port_depth) == 0);
+    } else {
+        CHECK(info->port_path_len == 0);
+    }
 }
 
 /**
   * @brief  Private Helper Function
-  *         stlink_list_USB() with several devices on the bus.
+  *         stlink_list_usb() with several devices on the bus.
   * @param  None
   * @retval None
   */
 static void check_list_devices(void) {
-    struct stlink_USB_info *list = NULL;
-    struct stlink_USB_info *info;
+    struct stlink_usb_info *list = NULL;
+    struct stlink_usb_info *info;
 
     mock_standard_bus();
-    int32_t n = stlink_list_USB(&list);
+    int32_t n = stlink_list_usb(&list);
 
     CHECK(n == 5);
     info = list;
     check_entry(info, &mock_bus[1], 2, "0670FF484849785087085717");
     info = (info != NULL) ? info->next : NULL;
-    check_entry(info, &mock_bus[3], 2, "55FF6B064977565229261887");
+    check_entry(info, &mock_bus[3], 2, "55FF6B064977565229261887"); // port path of 7 entries
     info = (info != NULL) ? info->next : NULL;
     check_entry(info, &mock_bus[4], 3, "");  // cannot be opened
     info = (info != NULL) ? info->next : NULL;
-    check_entry(info, &mock_bus[5], 3, "");  // serial cannot be read
+    check_entry(info, &mock_bus[5], 3, "");  // serial cannot be read, port path too deep
     info = (info != NULL) ? info->next : NULL;
     check_entry(info, &mock_bus[8], 2, "");  // serial of a wrong length
     info = (info != NULL) ? info->next : NULL;
@@ -685,24 +738,24 @@ static void check_list_devices(void) {
     CHECK(calls.claim == 0 && calls.configuration == 0 && calls.kernel_driver == 0 && calls.bulk == 0);
     CHECK(mock_released());
 
-    stlink_list_USB_free(&list);
+    stlink_list_usb_free(&list);
     CHECK(list == NULL);
 }
 
 /**
   * @brief  Private Helper Function
-  *         stlink_list_USB() without ST-LINKs, with libusb errors and out of memory.
+  *         stlink_list_usb() without ST-LINKs, with libusb errors and out of memory.
   * @param  None
   * @retval None
   */
 static void check_list_errors(void) {
-    struct stlink_USB_info *list;
+    struct stlink_usb_info *list;
     int32_t n;
 
     // no device at all
     mock_reset();
-    list = (struct stlink_USB_info *)(uintptr_t)0xdeadbeef; // like an uninitialised variable
-    n = stlink_list_USB(&list);
+    list = (struct stlink_usb_info *)(uintptr_t)0xdeadbeef; // like an uninitialised variable
+    n = stlink_list_usb(&list);
     CHECK(n == 0 && list == NULL);
     CHECK(calls.init == 1 && mock_released());
 
@@ -711,7 +764,7 @@ static void check_list_errors(void) {
     mock_add(VID_OTHER, 0x0002, MOCK_SERIAL_UNREADABLE, NULL);
     mock_add(STLINK_USB_VID_ST, PID_ST_VCP, MOCK_SERIAL_ASCII, "AAAAAAAAAAAAAAAAAAAAAAAA");
     mock_add(STLINK_USB_VID_ST, PID_ST_DFU, MOCK_SERIAL_ASCII, "BBBBBBBBBBBBBBBBBBBBBBBB");
-    n = stlink_list_USB(&list);
+    n = stlink_list_usb(&list);
     CHECK(n == 0 && list == NULL);
     CHECK(mock_bus[0].opens == 0 && mock_bus[1].opens == 0 && mock_bus[2].opens == 0);
     CHECK(mock_released());
@@ -719,38 +772,38 @@ static void check_list_errors(void) {
     // libusb_init() fails
     mock_standard_bus();
     mock_init_error = LIBUSB_ERROR_OTHER;
-    list = (struct stlink_USB_info *)(uintptr_t)0xdeadbeef;
-    n = stlink_list_USB(&list);
+    list = (struct stlink_usb_info *)(uintptr_t)0xdeadbeef;
+    n = stlink_list_usb(&list);
     CHECK(n == -1 && list == NULL);
     CHECK(calls.list == 0 && mock_released());
 
     // libusb_get_device_list() fails
     mock_standard_bus();
     mock_list_error = LIBUSB_ERROR_NO_MEM;
-    list = (struct stlink_USB_info *)(uintptr_t)0xdeadbeef;
-    n = stlink_list_USB(&list);
+    list = (struct stlink_usb_info *)(uintptr_t)0xdeadbeef;
+    n = stlink_list_usb(&list);
     CHECK(n == -1 && list == NULL);
     CHECK(calls.init == 1 && mock_released());
 
     // out of memory for the second entry: the first one is released again
     mock_standard_bus();
     calloc_fail_in = 1;
-    list = (struct stlink_USB_info *)(uintptr_t)0xdeadbeef;
-    n = stlink_list_USB(&list);
+    list = (struct stlink_usb_info *)(uintptr_t)0xdeadbeef;
+    n = stlink_list_usb(&list);
     CHECK(n == -1 && list == NULL);
     CHECK(calloc_fail_in == -1);
     CHECK(mock_released());
 
     // no place for the list
     mock_standard_bus();
-    CHECK(stlink_list_USB(NULL) == -1);
+    CHECK(stlink_list_usb(NULL) == -1);
     CHECK(calls.init == 0);
 
-    // stlink_list_USB_free() is NULL safe
+    // stlink_list_usb_free() is NULL safe
     list = NULL;
-    stlink_list_USB_free(&list);
+    stlink_list_usb_free(&list);
     CHECK(list == NULL);
-    stlink_list_USB_free(NULL);
+    stlink_list_usb_free(NULL);
 }
 
 /**
@@ -803,6 +856,91 @@ static void check_open_and_probe(void) {
     CHECK(calls.bulk == 0 && mock_released());
     stlink_probe_usb_free(&devs, n);
     CHECK(devs == NULL);
+
+    // probe: the device list cannot be read, the default context is released nevertheless
+    mock_standard_bus();
+    mock_list_error = LIBUSB_ERROR_NO_MEM;
+    devs = (stlink_t **)(uintptr_t)0xdeadbeef; // like an uninitialised variable
+    n = stlink_probe_usb(&devs, CONNECT_NORMAL, 0);
+    CHECK(n == 0 && devs == NULL);
+    CHECK(calls.init == 1 && mock_released());
+}
+
+/**
+  * @brief  Private Helper Function
+  *         stlink_open_usb_at() opens the ST-LINK at the given bus and address.
+  * @param  None
+  * @retval None
+  * @note   As in check_open_and_probe(), libusb_claim_interface() fails, so the
+  *         open stops before the first ST-LINK command and returns NULL; the
+  *         claimed device shows the selection.
+  */
+static void check_open_at(void) {
+    stlink_t *sl;
+    uint32_t opens;
+
+    // the first ST-LINK/V2 of the bus, although another one with the same product
+    // id comes later in the device list (the search by serial starts at its end)
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, mock_bus[1].bus, mock_bus[1].address, 0);
+    CHECK(sl == NULL);
+    CHECK(mock_bus[1].claims == 1 && calls.claim == 1);
+    opens = 0;
+
+    for(uint32_t i = 0; i < mock_count; i++) {
+        if(i != 1) { opens += mock_bus[i].opens; }
+    }
+
+    CHECK(opens == 0 && mock_bus[1].opens == 1); // no other device opened
+    CHECK(calls.bulk == 0 && calls.other_control == 0 && mock_released());
+
+    // the ST-LINK/V2-1 with a binary serial
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, mock_bus[3].address, 0);
+    CHECK(sl == NULL);
+    CHECK(mock_bus[3].claims == 1 && calls.claim == 1);
+    CHECK(mock_bus[1].opens == 0 && mock_bus[8].opens == 0);
+    CHECK(mock_released());
+
+    // nothing at this address: NULL, no device opened, everything released
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, 99, 0);
+    CHECK(sl == NULL);
+    CHECK(stlink_last_error(sl) == STLINK_ERR_PARAM);
+    CHECK(calls.open == 0 && calls.claim == 0 && calls.get_descriptor == 0);
+    CHECK(calls.init == 1 && calls.list == 1 && mock_released());
+
+    // address of an ST-LINK, but on another bus
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 2, mock_bus[1].address, 0);
+    CHECK(sl == NULL && calls.open == 0 && calls.claim == 0 && mock_released());
+
+    // a device of ST that is not an ST-LINK (virtual COM port) is not opened
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, mock_bus[2].address, 0);
+    CHECK(sl == NULL && mock_bus[2].opens == 0 && calls.claim == 0 && mock_released());
+
+    // an ST-LINK that cannot be opened (access rights)
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, mock_bus[4].address, 0);
+    CHECK(sl == NULL && mock_bus[4].opens == 1 && calls.claim == 0 && mock_released());
+
+    // an ST-LINK whose serial cannot be read: closed again, not claimed
+    mock_standard_bus();
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, mock_bus[5].address, 0);
+    CHECK(sl == NULL && mock_bus[5].opens == 1 && calls.claim == 0 && mock_released());
+
+    // libusb_init() fails
+    mock_standard_bus();
+    mock_init_error = LIBUSB_ERROR_OTHER;
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, mock_bus[1].address, 0);
+    CHECK(sl == NULL && calls.list == 0 && calls.open == 0 && mock_released());
+
+    // out of memory for the handle
+    mock_standard_bus();
+    calloc_fail_in = 0;
+    sl = stlink_open_usb_at(UWARN, CONNECT_NORMAL, 1, mock_bus[1].address, 0);
+    CHECK(sl == NULL && calloc_fail_in == -1 && calls.init == 0 && mock_released());
 }
 
 /**
@@ -816,6 +954,7 @@ int32_t main(void) {
     check_list_devices();
     check_list_errors();
     check_open_and_probe();
+    check_open_at();
 
     if(failures != 0) {
         fprintf(stderr, "test-usb-list: %d check(s) failed\n", failures);

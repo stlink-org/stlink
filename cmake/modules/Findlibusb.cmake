@@ -77,59 +77,83 @@ elseif(MINGW AND EXISTS "/etc/debian_version")
     if(NOT LIBUSB_FOUND)
         message(STATUS "libusb-1.0 not found locally. Downloading and building from source via FetchContent...")
 
+        set(_LIBUSB_MINGW_TAG "v1.0.30")
         FetchContent_Declare(
             libusb
             GIT_REPOSITORY "https://github.com/libusb/libusb.git"
-            GIT_TAG "v1.0.30"
+            GIT_TAG "${_LIBUSB_MINGW_TAG}"
         )
         FetchContent_MakeAvailable(libusb)
 
-        # Run bootstrap.sh (if available)
-        if(EXISTS "${libusb_SOURCE_DIR}/bootstrap.sh")
-            execute_process(
-                COMMAND ./bootstrap.sh
-                WORKING_DIRECTORY ${libusb_SOURCE_DIR}
-                RESULT_VARIABLE BOOTSTRAP_RESULT
-            )
-            if(NOT BOOTSTRAP_RESULT EQUAL 0)
-                message(FATAL_ERROR "libusb bootstrap.sh failed with code ${BOOTSTRAP_RESULT}")
+        # libusb is built at configure time. A complete build is reused at the next configure
+        # run instead of being bootstrapped, configured, built and installed again (which also
+        # relinked all targets, as "make install" renews the library): the stamp file is
+        # written only after a successful "make install" and holds the tag and the configure
+        # options, so a failed or different build is never reused.
+        set(_LIBUSB_MINGW_PREFIX "${libusb_BINARY_DIR}/install")
+        set(_LIBUSB_MINGW_OPTIONS --host=${TOOLCHAIN_PREFIX} --prefix=${_LIBUSB_MINGW_PREFIX}
+                                  --enable-static --disable-shared --disable-udev)
+        set(_LIBUSB_MINGW_STAMP "${libusb_BINARY_DIR}/stlink-libusb-install.stamp")
+        set(_LIBUSB_MINGW_STAMP_TEXT "${_LIBUSB_MINGW_TAG} ${_LIBUSB_MINGW_OPTIONS}")
+        set(LIBUSB_LIBRARY "${_LIBUSB_MINGW_PREFIX}/lib/libusb-1.0.a")
+
+        set(_LIBUSB_MINGW_STAMP_FOUND "")
+        if(EXISTS "${_LIBUSB_MINGW_STAMP}" AND EXISTS "${LIBUSB_LIBRARY}")
+            file(READ "${_LIBUSB_MINGW_STAMP}" _LIBUSB_MINGW_STAMP_FOUND)
+        endif()
+
+        if(_LIBUSB_MINGW_STAMP_FOUND STREQUAL _LIBUSB_MINGW_STAMP_TEXT)
+            message(STATUS "libusb-1.0: reusing the complete build in ${_LIBUSB_MINGW_PREFIX}")
+        else()
+            file(REMOVE "${_LIBUSB_MINGW_STAMP}")
+
+            # Run bootstrap.sh (if available)
+            if(EXISTS "${libusb_SOURCE_DIR}/bootstrap.sh")
+                execute_process(
+                    COMMAND ./bootstrap.sh
+                    WORKING_DIRECTORY ${libusb_SOURCE_DIR}
+                    RESULT_VARIABLE BOOTSTRAP_RESULT
+                )
+                if(NOT BOOTSTRAP_RESULT EQUAL 0)
+                    message(FATAL_ERROR "libusb bootstrap.sh failed with code ${BOOTSTRAP_RESULT}")
+                endif()
             endif()
+
+            # Configure
+            execute_process(
+                COMMAND ./configure ${_LIBUSB_MINGW_OPTIONS}
+                WORKING_DIRECTORY ${libusb_SOURCE_DIR}
+                RESULT_VARIABLE CONFIGURE_RESULT
+            )
+            if(NOT CONFIGURE_RESULT EQUAL 0)
+                message(FATAL_ERROR "libusb configure failed with code ${CONFIGURE_RESULT}")
+            endif()
+
+            # Build library
+            execute_process(
+                COMMAND make
+                WORKING_DIRECTORY ${libusb_SOURCE_DIR}
+                RESULT_VARIABLE MAKE_RESULT
+            )
+            if(NOT MAKE_RESULT EQUAL 0)
+                message(FATAL_ERROR "libusb make failed with code ${MAKE_RESULT}")
+            endif()
+
+            # Install library
+            execute_process(
+                COMMAND make install
+                WORKING_DIRECTORY ${libusb_SOURCE_DIR}
+                RESULT_VARIABLE INSTALL_RESULT
+            )
+            if(NOT INSTALL_RESULT EQUAL 0)
+                message(FATAL_ERROR "libusb make install failed with code ${INSTALL_RESULT}")
+            endif()
+
+            file(WRITE "${_LIBUSB_MINGW_STAMP}" "${_LIBUSB_MINGW_STAMP_TEXT}")
         endif()
 
-        # Configure
-        execute_process(
-            COMMAND ./configure --host=${TOOLCHAIN_PREFIX} --prefix=${libusb_BINARY_DIR}/install
-                                --enable-static --disable-shared --disable-udev
-            WORKING_DIRECTORY ${libusb_SOURCE_DIR}
-            RESULT_VARIABLE CONFIGURE_RESULT
-        )
-        if(NOT CONFIGURE_RESULT EQUAL 0)
-            message(FATAL_ERROR "libusb configure failed with code ${CONFIGURE_RESULT}")
-        endif()
-
-        # Build library
-        execute_process(
-            COMMAND make
-            WORKING_DIRECTORY ${libusb_SOURCE_DIR}
-            RESULT_VARIABLE MAKE_RESULT
-        )
-        if(NOT MAKE_RESULT EQUAL 0)
-            message(FATAL_ERROR "libusb make failed with code ${MAKE_RESULT}")
-        endif()
-
-        # Install library
-        execute_process(
-            COMMAND make install
-            WORKING_DIRECTORY ${libusb_SOURCE_DIR}
-            RESULT_VARIABLE INSTALL_RESULT
-        )
-        if(NOT INSTALL_RESULT EQUAL 0)
-            message(FATAL_ERROR "libusb make install failed with code ${INSTALL_RESULT}")
-        endif()
-
-        # Get include dir and library path from the target
+        # Include dir: the headers of the source tree
         set(LIBUSB_INCLUDE_DIR "${libusb_SOURCE_DIR}/libusb")
-        set(LIBUSB_LIBRARY "${libusb_SOURCE_DIR}/../libusb-build/install/lib/libusb-1.0.a")
 
         # Create a CMake target
         if(NOT TARGET libusb::libusb)

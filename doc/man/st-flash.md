@@ -31,11 +31,15 @@ write *FILE* *ADDR*
     vector, so that the firmware on the target cannot interfere with the flash
     loader. This step is skipped with \--hot-plug and \--connect-under-reset.
 
+    After writing the OTP area or a file into the option bytes, the target is
+    reset. Intel HEX data for the OTP area or the option bytes must not leave
+    gaps between its data records.
+
 read *FILE* *ADDR* *SIZE*
 :   Read firmware from device starting from *ADDR* up to *SIZE* bytes to *FILE*
 
 erase
-:   Perform a mass erasing of the device firmware
+:   Perform a mass erasing of the device firmware, then reset the target
 
 reset
 :   Reset the target
@@ -49,7 +53,9 @@ reset
 :   TODO
 
 \--reset
-:   Reset the target after the command has finished
+:   Reset the target after the command has finished. Not repeated after an
+    erase, the reset command or writing the OTP area or a file into the option
+    bytes, which reset the target already
 
 \--connect-under-reset
 :   Pull reset low while connecting
@@ -58,7 +64,8 @@ reset
 :   Connect without reset
 
 \--opt
-:   Enable ignore ending empty bytes optimization
+:   Enable ignore ending empty bytes optimization (flash and OTP area, not the
+    option bytes)
 
 \--mass-erase
 :   Mass erase before writing

@@ -67,6 +67,7 @@ static void setup_signal_handlers(void) {
 static void usage(void) {
     puts("st-server - serve a local ST-LINK over TCP for st-flash/st-info --remote");
     puts("Usage: st-server [--bind=<address>[:port]] [--port=<port>] [--serial=<serial>] [--freq=<kHz>] [--verbose[=n]]");
+    puts("       st-server --version");
     printf("  default bind: 127.0.0.1:%d\n", STLINK_REMOTE_DEFAULT_PORT);
     puts("  use --bind=0.0.0.0 or --bind=:4500 to listen on all IPv4 interfaces");
 }
@@ -118,11 +119,12 @@ int32_t main(int32_t argc, char **argv) {
         {"freq",    required_argument, NULL, 'f'},
         {"verbose", optional_argument, NULL, 'v'},
         {"help",    no_argument,       NULL, 'h'},
+        {"version", no_argument,       NULL, 'V'},
         {NULL, 0, NULL, 0}
     };
 
     int32_t c, option_index = 0;
-    while ((c = getopt_long(argc, argv, "b:p:s:f:v::h", long_options, &option_index)) != -1) {
+    while ((c = getopt_long(argc, argv, "b:p:s:f:v::hV", long_options, &option_index)) != -1) {
         switch (c) {
         case 'b':
             if (parse_bind(optarg, bind_addr, sizeof(bind_addr), &port)) {
@@ -146,6 +148,7 @@ int32_t main(int32_t argc, char **argv) {
         case 'f': freq = (int32_t)strtol(optarg, NULL, 0) * 1000; break;
         case 'v': verbose = optarg ? atoi(optarg) : UDEBUG; break;
         case 'h': usage(); return (0);
+        case 'V': printf("v%s\n", STLINK_VERSION); return (0);
         default:  usage(); return (1);
         }
     }

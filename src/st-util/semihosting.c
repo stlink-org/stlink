@@ -24,11 +24,18 @@
   * @param  data Receives the byte
   * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
   * @note   stlink_read_mem() reads the aligned word that holds the byte.
+  * @note   A failed read is logged as an error here: stlink_read_mem() logs it at
+  *         debug level only.
   */
 static int32_t mem_read_u8(stlink_t *sl, uint32_t addr, uint8_t *data) {
     if(sl == NULL || data == NULL) { return (-1); }
 
-    return (stlink_read_mem(sl, addr, data, sizeof(*data)) != 0 ? -1 : 0);
+    if(stlink_read_mem(sl, addr, data, sizeof(*data)) != 0) {
+        ELOG("Failed to read 1 byte from %#010x\n", addr);
+        return (-1);
+    }
+
+    return (0);
 }
 
 #ifdef UNUSED
@@ -40,11 +47,18 @@ static int32_t mem_read_u8(stlink_t *sl, uint32_t addr, uint8_t *data) {
   * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
   * @note   stlink_read_mem() reads the aligned words that hold the value
   *         (4 bytes, 8 if it crosses a word boundary).
+  * @note   A failed read is logged as an error here: stlink_read_mem() logs it at
+  *         debug level only.
   */
 static int32_t mem_read_u16(stlink_t *sl, uint32_t addr, uint16_t *data) {
     if(sl == NULL || data == NULL) { return (-1); }
 
-    return (stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0 ? -1 : 0);
+    if(stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0) {
+        ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(*data), addr);
+        return (-1);
+    }
+
+    return (0);
 }
 
 /**
@@ -55,11 +69,18 @@ static int32_t mem_read_u16(stlink_t *sl, uint32_t addr, uint16_t *data) {
   * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
   * @note   stlink_read_mem() reads the aligned words that hold the value
   *         (4 bytes, 8 if @p addr is not word aligned).
+  * @note   A failed read is logged as an error here: stlink_read_mem() logs it at
+  *         debug level only.
   */
 static int32_t mem_read_u32(stlink_t *sl, uint32_t addr, uint32_t *data) {
     if(sl == NULL || data == NULL) { return (-1); }
 
-    return (stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0 ? -1 : 0);
+    if(stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0) {
+        ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(*data), addr);
+        return (-1);
+    }
+
+    return (0);
 }
 #endif
 
@@ -71,36 +92,45 @@ static int32_t mem_read_u32(stlink_t *sl, uint32_t addr, uint32_t *data) {
   * @param  len  Number of bytes
   * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
   * @note   stlink_read_mem() reads the aligned words that hold the buffer, in
-  *         blocks of at most 6 KiB; @p len 0 does not access the target.
+  *         blocks of at most 1 KiB; @p len 0 does not access the target.
+  * @note   @p len has the width of the length of stlink_read_mem(): the callers
+  *         pass up to MAX_BUFFER_SIZE bytes (more than 64 KiB), which a 16 bit
+  *         length truncated, so the rest of the buffer was not read.
+  * @note   A failed read is logged as an error here: stlink_read_mem() logs it at
+  *         debug level only.
   */
-static int32_t mem_read(stlink_t *sl, uint32_t addr, void *data, uint16_t len) {
+static int32_t mem_read(stlink_t *sl, uint32_t addr, void *data, uint32_t len) {
     if(sl == NULL || data == NULL) { return (-1); }
 
-    return (stlink_read_mem(sl, addr, (uint8_t *) data, len) != 0 ? -1 : 0);
+    if(stlink_read_mem(sl, addr, (uint8_t *) data, len) != 0) {
+        ELOG("Failed to read %u bytes from %#010x\n", len, addr);
+        return (-1);
+    }
+
+    return (0);
 }
 
-static int32_t mem_write(stlink_t *sl, uint32_t addr, void *data, uint16_t len) {
-    /* Note: this function can write more than it is asked to!
-     * If addr is not an even 32 bit boundary, or len is not a multiple of 4.
-     * If only 32 bit values can be written to the target, then this function should read
-     * the target memory at the start and end of the buffer where it will write more that
-     * the requested bytes. (perhaps reading the whole area is faster??).
-     * If 16 and 8 bit writes are available, then they could be used instead.
-     * Just return when the length is zero avoiding unneeded work. */
-    if(len == 0) { return (0); }
-
-    int32_t offset = addr % 4;
-    int32_t write_len = len + offset;
-
+/**
+  * @brief  Write a buffer to the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Target address of the first byte, no alignment needed
+  * @param  data The @p len bytes to write
+  * @param  len  Number of bytes
+  * @retval 0 on success, -1 if @p sl or @p data is NULL or the write fails
+  * @note   stlink_write_mem() writes only the bytes of the buffer (whole words with
+  *         32 bit accesses, up to 3 bytes at the start and at the end with 8 bit
+  *         accesses), in blocks of at most 1 KiB, and stops at the first failed
+  *         transfer; @p len 0 does not access the target.
+  * @note   A failed write is logged as an error here: stlink_write_mem() logs it
+  *         at debug level only.
+  */
+static int32_t mem_write(stlink_t *sl, uint32_t addr, const void *data, uint32_t len) {
     if(sl == NULL || data == NULL) { return (-1); }
 
-    // align read size
-    if((write_len % 4) != 0) { write_len += 4 - (write_len % 4); }
-
-    memcpy(&sl->q_buf[offset], data, len);
-
-    // address and length must be aligned
-    if(stlink_write_mem32(sl, addr - offset, write_len) != 0) { return (-1); }
+    if(stlink_write_mem(sl, addr, (const uint8_t *) data, len) != 0) {
+        ELOG("Failed to write %u bytes to %#010x\n", len, addr);
+        return (-1);
+    }
 
     return (0);
 }
@@ -111,9 +141,16 @@ static int32_t mem_write(stlink_t *sl, uint32_t addr, void *data, uint16_t len) 
  */
 #define WRITE0_BUFFER_SIZE 64
 
-/* Define a maximum size for buffers transmitted by semihosting. There is no
- * limit in the ARM specification but this is a safety net.
- * We remove 4 byte from Q_BUF_LEN to handle alignment correction.
+/* Define a maximum size for buffers transmitted by semihosting (the name of
+ * SYS_OPEN and SYS_REMOVE, the data of SYS_WRITE and SYS_READ). There is no
+ * limit in the ARM specification but this is a safety net: the target decides
+ * the size of the buffer allocated on the host.
+ * mem_read() and mem_write() transfer the buffer with stlink_read_mem() and
+ * stlink_write_mem(), which split any length into blocks of their own, so the
+ * limit no longer depends on stlink_t::q_buf. It used to: mem_write() copied
+ * the buffer into q_buf behind the alignment offset of the target address (up
+ * to 3 bytes), hence the 4 bytes less than Q_BUF_LEN. The value is kept, so
+ * that the accepted sizes do not change.
  */
 #define MAX_BUFFER_SIZE (Q_BUF_LEN - 4)
 
@@ -340,7 +377,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         if(read_result == -1) {
             *ret = buffer_len;
         } else {
-            if(mem_write(sl, buffer_address, buffer, read_result) != 0) {
+            if(mem_write(sl, buffer_address, buffer, (uint32_t) read_result) != 0) { // read_result <= buffer_len
                 DLOG("Semihosting SYS_READ error: cannot write buffer to target memory\n");
                 free(buffer);
                 *ret = buffer_len;

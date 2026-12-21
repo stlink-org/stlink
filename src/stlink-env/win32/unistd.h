@@ -2,12 +2,17 @@
   ******************************************************************************
   * @file             unistd.h
   * @brief            Replacement of unistd.h for Windows
-  * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
+  * @copyright        AShelly (Stack Overflow answer), modified for stlink
   * @date             2026-10-08
-  * SPDX-License-Identifier: BSD-3-Clause
+  * SPDX-License-Identifier: CC-BY-SA-3.0
   *
-  * This file is licensed under the BSD 3-Clause License.
-  * See the LICENSE file in the project root for full license information.
+  * Based on the answer of AShelly (https://stackoverflow.com/users/10396/ashelly) to the Stack
+  * Overflow question "Is there a replacement for unistd.h for Windows (Visual C)?",
+  * https://stackoverflow.com/a/826027 (answered 2009-05-05; the revision taken over into stlink in
+  * 2017 dates from 2013 or later), licensed under CC BY-SA 3.0:
+  * https://creativecommons.org/licenses/by-sa/3.0/
+  * Modified for stlink: include guard, ssize_t, fixed-width integer types, usleep(), getopt
+  * reference, comments and code style. This modified version is licensed under CC BY-SA 3.0 as well.
   ******************************************************************************
   */
 
@@ -42,9 +47,13 @@ typedef SSIZE_T ssize_t;
 #pragma warning(pop)
 #endif
 
-#include <getopt.h>  // getopt at: https://gist.github.com/ashelly/7776712
+#include <getopt.h>  // getopt_port, see src/stlink-env/getopt/README.md
 #include <process.h> // for getpid() and the exec..() family
 #include <direct.h>  // for _getcwd() and _chdir()
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 #define srandom srand
 #define random rand
@@ -93,5 +102,9 @@ typedef SSIZE_T ssize_t;
 //#ifndef STLINK_HAVE_UNISTD_H
 int32_t usleep(uint32_t waitTime);
 //#endif
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // UNISTD_H

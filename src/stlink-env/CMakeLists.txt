@@ -5,6 +5,7 @@
 # Check for system-specific additional header files and libraries
 include(CheckIncludeFile)
 include(CheckLibraryExists)
+include(CheckSymbolExists)
 
 set(STLINK_DEFINITIONS)      # collect all system-specific compiler definitions here
 set(STLINK_COMPILE_OPTIONS)  # collect all system-specific compiler flags here
@@ -26,8 +27,6 @@ if (WIN32)
 
     # Include directories containing windows-specific header files
     list(APPEND STLINK_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/win32)
-
-    link_libraries(ws2_32)      # Link Windows-Socket library
 
     # TODO: Additional win32_socket ???
     list(APPEND STLINK_SOURCES src/stlink-env/win32/win32_socket.c)
@@ -95,6 +94,25 @@ else ()
 endif()
 
 
+### Monotonic clock clock_gettime() [POSIX], used by time_ms() (Windows: GetTickCount64())
+# glibc before 2.17 provides it in librt only: "Link with -lrt (only for glibc versions before
+# 2.17)" (https://man7.org/linux/man-pages/man3/clock_gettime.3.html). rt is linked only if the
+# C library itself does not provide the function.
+
+set(STLINK_RT_LIBRARY "")
+if (NOT WIN32)
+    CHECK_SYMBOL_EXISTS(clock_gettime "time.h" STLINK_HAVE_CLOCK_GETTIME)
+    if (NOT STLINK_HAVE_CLOCK_GETTIME)
+        CHECK_LIBRARY_EXISTS(rt clock_gettime "" STLINK_HAVE_CLOCK_GETTIME_RT)
+        if (STLINK_HAVE_CLOCK_GETTIME_RT)
+            set(STLINK_RT_LIBRARY rt)
+        else ()
+            message(FATAL_ERROR "clock_gettime() not found, neither in the C library nor in librt.")
+        endif()
+    endif()
+endif()
+
+
 ### Check for C standard library include files [POSIX]
 
 CHECK_INCLUDE_FILE(sys/mman.h STLINK_HAVE_SYS_MMAN_H)
@@ -151,3 +169,4 @@ set(STLINK_DEFINITIONS ${STLINK_DEFINITIONS} PARENT_SCOPE)
 set(STLINK_COMPILE_OPTIONS ${STLINK_COMPILE_OPTIONS} PARENT_SCOPE)
 set(STLINK_INCLUDE_DIRS ${STLINK_INCLUDE_DIRS} PARENT_SCOPE)
 set(SSP_LIB ${SSP_LIB} PARENT_SCOPE)
+set(STLINK_RT_LIBRARY ${STLINK_RT_LIBRARY} PARENT_SCOPE)

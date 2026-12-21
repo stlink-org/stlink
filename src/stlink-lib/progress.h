@@ -34,32 +34,32 @@ extern "C" {
  */
 
 /**
- * Report an event without data to the progress handler set with
- * stlink_set_progress_handler(), or print it to stdout without a handler.
- * @param sl           device handle
- * @param event        the event
- * @param verbose_only print to stdout only if sl->verbose >= 1 (as before for these call sites)
+ * @brief  Report an event without data to the progress handler set with
+ *         stlink_set_progress_handler(), or print it to stdout without a handler.
+ * @param  sl           device handle
+ * @param  event        the event
+ * @param  verbose_only print to stdout only if sl->verbose >= 1 (as before for these call sites)
  */
 STLINK_LOCAL
 void stlink_progress_event(stlink_t *sl, enum stlink_progress_event event, bool verbose_only);
 
 /**
- * Report the progress of a flash write (STLINK_PROGRESS_WRITE).
- * @param sl           device handle
- * @param unit         unit of @p done and @p total
- * @param done         amount written
- * @param total        amount to write
- * @param verbose_only print to stdout only if sl->verbose >= 1
+ * @brief  Report the progress of a flash write (STLINK_PROGRESS_WRITE).
+ * @param  sl           device handle
+ * @param  unit         unit of @p done and @p total
+ * @param  done         amount written
+ * @param  total        amount to write
+ * @param  verbose_only print to stdout only if sl->verbose >= 1
  */
 STLINK_LOCAL
 void stlink_progress_write(stlink_t *sl, enum stlink_progress_unit unit, uint32_t done, uint32_t total,
                            bool verbose_only);
 
 /**
- * Report an erased flash page or sector (STLINK_PROGRESS_PAGE_ERASED).
- * @param sl   device handle
- * @param addr start address of the page
- * @param size size of the page in bytes
+ * @brief  Report an erased flash page or sector (STLINK_PROGRESS_PAGE_ERASED).
+ * @param  sl   device handle
+ * @param  addr start address of the page
+ * @param  size size of the page in bytes
  */
 STLINK_LOCAL
 void stlink_progress_page_erased(stlink_t *sl, uint32_t addr, uint32_t size);
@@ -69,7 +69,6 @@ void stlink_progress_page_erased(stlink_t *sl, uint32_t addr, uint32_t size);
  * @param  sl   device handle
  * @param  path path of the file
  * @param  mf   the mapped file
- * @retval None
  */
 STLINK_LOCAL
 void stlink_progress_file(stlink_t *sl, const char *path, const mapped_file_t *mf);

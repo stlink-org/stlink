@@ -28,8 +28,22 @@ add_cflag_if_supported("-Wmaybe-uninitialized")
 add_cflag_if_supported("-Wmissing-variable-declarations")
 add_cflag_if_supported("-Wimplicit-function-declaration")
 add_cflag_if_supported("-Wshorten-64-to-32")
-add_cflag_if_supported("-O")
-add_cflag_if_supported("-D_FORTIFY_SOURCE=2")
+
+# -O only if CMAKE_C_FLAGS (initialized from the CFLAGS environment variable, e.g. -O2 of
+# dpkg-buildflags) has no optimization level yet; a later -O would override it.
+string(REGEX MATCH "(^|[ \t])-O[^ \t]*([ \t]|$)" STLINK_OPTIMIZATION_GIVEN "${CMAKE_C_FLAGS}")
+if (NOT STLINK_OPTIMIZATION_GIVEN)
+    add_cflag_if_supported("-O")
+endif()
+
+# _FORTIFY_SOURCE: a definition or undefinition already given in CMAKE_C_FLAGS (initialized from the
+# CFLAGS environment variable; debhelper appends the CPPFLAGS of dpkg-buildflags to it) is kept,
+# a second -D_FORTIFY_SOURCE would redefine it.
+string(REGEX MATCH "(^|[ \t])-[DU][ \t]*_FORTIFY_SOURCE([= \t]|$)" STLINK_FORTIFY_SOURCE_GIVEN "${CMAKE_C_FLAGS}")
+if (NOT STLINK_FORTIFY_SOURCE_GIVEN)
+    add_cflag_if_supported("-D_FORTIFY_SOURCE=2")
+endif()
+
 add_cflag_if_supported("-fstrict-aliasing")
 
 

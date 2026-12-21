@@ -23,7 +23,7 @@
 #include <stlink.h>
 #include <stm32.h>
 
-#include <helper.h>
+#include <cmdline.h>
 
 
 #define FLASH_OPTS_INITIALIZER {0, { 0 }, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL}

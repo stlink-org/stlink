@@ -134,6 +134,7 @@ int32_t getopt_long(int32_t argc,
     const struct option* match = NULL;
     int32_t num_matches = 0;
     uint32_t argument_name_length = 0;
+    size_t option_length = 0;
     const char* current_argument = NULL;
     int32_t retval = -1;
 
@@ -148,9 +149,19 @@ int32_t getopt_long(int32_t argc,
 
     // it's an option; starts with -- and is longer than two chars
     current_argument = argv[optind] + 2;
-    argument_name_length = strcspn(current_argument, "=");
+    argument_name_length = (uint32_t)strcspn(current_argument, "=");
 
     for( ; o->name; ++o) {
+        /* Check for exact match first. */
+        option_length = strlen(o->name);
+
+        if(option_length == argument_name_length && strncmp(o->name, current_argument, option_length) == 0) {
+            match = o;
+            num_matches = 1;
+            break;
+        }
+
+        /* If not exact, count the number of abbreviated matches. */
         if(strncmp(o->name, current_argument, argument_name_length) == 0) {
             match = o;
             ++num_matches;
@@ -162,7 +173,7 @@ int32_t getopt_long(int32_t argc,
         /* If longindex is not NULL, it points to a variable which is set to the
          * index of the long option relative to longopts.
          */
-        if(longindex) { *longindex = (match - longopts); }
+        if(longindex) { *longindex = (int)(match - longopts); }
 
         /* If flag is NULL, then getopt_long() shall return val.
          * Otherwise, getopt_long() returns 0, and flag shall point to a variable

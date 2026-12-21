@@ -60,6 +60,15 @@ int32_t gdb_send_packet(int32_t fd, char* data) {
 
 #define ALLOC_STEP 1024
 
+/**
+  * @brief  Receive one packet of the GDB remote protocol and acknowledge it.
+  * @param  fd     Socket of the GDB connection
+  * @param  buffer Receives the packet data without '$', '#' and checksum,
+  *                NUL terminated, allocated with malloc()
+  * @retval Length of the packet data, -2 on a socket or allocation error
+  * @note   A packet with a wrong checksum is answered with '-' and received
+  *         again; the checksum is computed anew for each attempt.
+  */
 int32_t gdb_recv_packet(int32_t fd, char** buffer) {
     uint32_t packet_size = ALLOC_STEP + 1, packet_idx = 0;
     uint8_t cksum = 0;
@@ -74,6 +83,7 @@ int32_t gdb_recv_packet(int32_t fd, char** buffer) {
 start:
     state = 0;
     packet_idx = 0;
+    cksum = 0; // a resent packet is summed up from the beginning
     /*
      * 0: waiting $
      * 1: data, waiting #

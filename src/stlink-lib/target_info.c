@@ -43,7 +43,7 @@
  * @param  sl device handle, may be NULL
  * @retval stlink_t::chip_id; 0 if @p sl is NULL
  */
-uint32_t stlink_get_chip_ID(const stlink_t *sl) {
+uint32_t stlink_get_chip_id(const stlink_t *sl) {
     return (sl != NULL ? sl->chip_id : 0);
 }
 
@@ -52,7 +52,7 @@ uint32_t stlink_get_chip_ID(const stlink_t *sl) {
  * @param  sl device handle, may be NULL
  * @retval stlink_t::core_id; 0 if @p sl is NULL
  */
-uint32_t stlink_get_core_ID(const stlink_t *sl) {
+uint32_t stlink_get_core_id(const stlink_t *sl) {
     return (sl != NULL ? sl->core_id : 0);
 }
 
@@ -97,7 +97,7 @@ uint32_t stlink_get_flash_pagesize(const stlink_t *sl) {
  * @param  sl device handle, may be NULL
  * @retval stlink_t::sram_base; 0 if @p sl is NULL
  */
-stm32_addr_t stlink_get_SRAM_base(const stlink_t *sl) {
+stm32_addr_t stlink_get_sram_base(const stlink_t *sl) {
     return (sl != NULL ? sl->sram_base : 0);
 }
 
@@ -106,7 +106,7 @@ stm32_addr_t stlink_get_SRAM_base(const stlink_t *sl) {
  * @param  sl device handle, may be NULL
  * @retval stlink_t::sram_size in bytes; 0 if @p sl is NULL
  */
-uint32_t stlink_get_SRAM_size(const stlink_t *sl) {
+uint32_t stlink_get_sram_size(const stlink_t *sl) {
     return (sl != NULL ? sl->sram_size : 0);
 }
 
@@ -151,7 +151,7 @@ uint32_t stlink_get_option_size(const stlink_t *sl) {
  * @param  sl device handle, may be NULL
  * @retval stlink_t::otp_base; 0 if @p sl is NULL
  */
-stm32_addr_t stlink_get_OTP_base(const stlink_t *sl) {
+stm32_addr_t stlink_get_otp_base(const stlink_t *sl) {
     return (sl != NULL ? sl->otp_base : 0);
 }
 
@@ -160,7 +160,7 @@ stm32_addr_t stlink_get_OTP_base(const stlink_t *sl) {
  * @param  sl device handle, may be NULL
  * @retval stlink_t::otp_size in bytes; 0 if @p sl is NULL
  */
-uint32_t stlink_get_OTP_size(const stlink_t *sl) {
+uint32_t stlink_get_otp_size(const stlink_t *sl) {
     return (sl != NULL ? sl->otp_size : 0);
 }
 
@@ -260,21 +260,63 @@ int32_t stlink_set_skip_erased_tail(stlink_t *sl, bool enable) {
  * @brief  Override the flash size of the target.
  * @param  sl         device handle, may be NULL
  * @param  flash_size new value of stlink_t::flash_size in bytes
- * @retval 0 on success, -1 if @p sl is NULL, @p flash_size is 0 or
- *         stlink_t::flash_base + @p flash_size exceeds 0xffffffff;
+ * @retval 0 on success, -1 if @p sl is NULL, @p flash_size is 0 or the flash
+ *         would end beyond 0xffffffff at one of its base addresses;
  *         stlink_t::flash_size is unchanged then
  * @note   0 is rejected because it marks a target whose flash is unknown (see
  *         stlink_load_device_params()). The library calculates the end of the
  *         flash in 32 bit (flash_base + flash_size, e.g. in
  *         stlink_check_address_range_validity() and stlink_flashloader_write()),
  *         so a larger size would make these range checks wrap around.
+ * @note   Every base address the library uses for the flash of the target is
+ *         checked: stlink_t::flash_base and, on STM32L5/U3/U5, the secure alias
+ *         STM32_FLASH_SECURE_BASE, which stlink_flash_secure_enable() sets as
+ *         flash base and stlink_is_secure_flash_addr() adds the size to. Only
+ *         the current base was checked, so st-flash --flash=0xF4000000 was
+ *         accepted and the end of the secure alias wrapped around to 0.
  */
 int32_t stlink_set_flash_size(stlink_t *sl, uint32_t flash_size) {
-    if(sl == NULL || flash_size == 0 ||
-        (uint64_t) sl->flash_base + flash_size > UINT32_MAX) {
+    uint64_t base;
+
+    if(sl == NULL || flash_size == 0) {
+        return (-1);
+    }
+
+    base = sl->flash_base;
+
+    if((sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
+        sl->flash_type == STM32_FLASH_TYPE_U5) && STM32_FLASH_SECURE_BASE > base) {
+        base = STM32_FLASH_SECURE_BASE;
+    }
+
+    if(base + flash_size > UINT32_MAX) {
         return (-1);
     }
 
     sl->flash_size = flash_size;
+    return (0);
+}
+
+/**
+ * @brief  Set the flash page size of the target.
+ * @param  sl       device handle, may be NULL
+ * @param  pagesize new value of stlink_t::flash_pgsz in bytes
+ * @retval 0 on success, -1 if @p sl is NULL, @p pagesize is 0 or
+ *         stlink_t::flash_base + @p pagesize exceeds 0xffffffff;
+ *         stlink_t::flash_pgsz is unchanged then
+ * @note   The library divides by the page size (e.g. calculate_L4_page(),
+ *         calculate_H7_sectornum(), the page number of the flash erase), so 0
+ *         is rejected. It also adds it to addresses and offsets in 32 bit (e.g.
+ *         the page loop of stlink_flashloader_write()); a page that does not
+ *         fit into the 32 bit address space from stlink_t::flash_base would
+ *         make that arithmetic wrap around. Same limit as stlink_set_flash_size().
+ */
+int32_t stlink_set_flash_pagesize(stlink_t *sl, uint32_t pagesize) {
+    if(sl == NULL || pagesize == 0 ||
+        (uint64_t) sl->flash_base + pagesize > UINT32_MAX) {
+        return (-1);
+    }
+
+    sl->flash_pgsz = pagesize;
     return (0);
 }

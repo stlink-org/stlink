@@ -90,6 +90,7 @@ struct _STlinkGUI {
     struct progress_t progress;
     struct mem_t flash_mem;
     struct mem_t file_mem;
+    guint32 flash_address; /* address entered in the flash dialog, where the file is written */
 
     gchar    *error_message;
     gchar    *filename;

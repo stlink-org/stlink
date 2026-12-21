@@ -17,6 +17,9 @@
  * calls both names, without any hardware, and expects the same results.
  * It is linked against the shared library (except on Windows), so it also
  * checks that both names are exported.
+ * arg_parse_freq() has no successor in the library: it is compared with the
+ * copy the tools use, cmdline_parse_freq() (src/st-common/cmdline.c, compiled
+ * into this test).
  */
 
 
@@ -31,6 +34,8 @@
 #include <helper.h>
 #include <map_file.h>
 #include <read_write.h>
+
+#include <cmdline.h>
 
 
 /* === Private Defines === */
@@ -59,24 +64,26 @@ static void check_read_write(void) {
     static const unsigned char le[6] = {0x00, 0x78, 0x56, 0x34, 0x12, 0xff};
     unsigned char buf[4];
 
-    CHECK(stlink_read_uint16(le, 1) == 0x5678);
-    CHECK(stlink_read_uint32(le, 1) == 0x12345678);
-    stlink_write_uint16(buf, 0xa55a);
-    CHECK(buf[0] == 0x5a && buf[1] == 0xa5);
-    stlink_write_uint32(buf, 0x12345678);
+    CHECK(stlink_buf_read_u32(le, 1) == 0x12345678);
+    stlink_buf_write_u32(buf, 0x12345678);
     CHECK(memcmp(buf, le + 1, 4) == 0);
 }
 
 /**
- * @brief  Check the parsing of a frequency.
+ * @brief  Check the parsing of a frequency by the copy of the tools.
  *         Private Helper Function
  * @retval None
  */
-static void check_arg_parse_freq(void) {
-    CHECK(stlink_arg_parse_freq("1800") == 1800);
-    CHECK(stlink_arg_parse_freq("4M") == 4000);
-    CHECK(stlink_arg_parse_freq("12x") == -1);
-    CHECK(stlink_arg_parse_freq(NULL) == -1);
+static void check_cmdline_parse_freq(void) {
+    CHECK(cmdline_parse_freq("1800") == 1800);
+    CHECK(cmdline_parse_freq("4M") == 4000);
+    CHECK(cmdline_parse_freq("100k") == 100);
+    CHECK(cmdline_parse_freq("100K") == 100);
+    CHECK(cmdline_parse_freq("") == 0);
+    CHECK(cmdline_parse_freq("-5") == -5);
+    CHECK(cmdline_parse_freq("12x") == -1);
+    CHECK(cmdline_parse_freq("4MHz") == -1);
+    CHECK(cmdline_parse_freq(NULL) == -1);
 }
 
 /**
@@ -109,24 +116,25 @@ static void check_map_file(void) {
  */
 static void check_legacy_names(void) {
     static const unsigned char le[6] = {0x00, 0x78, 0x56, 0x34, 0x12, 0xff};
-    static const char *const freqs[] = {"1800", "4M", "100k", "12x", ""};
+    static const char *const freqs[] = {"1800", "4M", "100k", "100K", "12x", "", "-5", "4MHz", "k", " 8"};
     unsigned char buf_new[4];
     unsigned char buf_old[4];
 
-    CHECK(read_uint16(le, 1) == stlink_read_uint16(le, 1));
-    CHECK(read_uint32(le, 2) == stlink_read_uint32(le, 2));
+    // the 16 bit helpers have no public successor, compare with the expected encoding
+    CHECK(read_uint16(le, 1) == 0x5678);
+    CHECK(read_uint32(le, 2) == stlink_buf_read_u32(le, 2));
     write_uint16(buf_old, 0xa55a);
-    stlink_write_uint16(buf_new, 0xa55a);
-    CHECK(memcmp(buf_old, buf_new, 2) == 0);
+    CHECK(buf_old[0] == 0x5a && buf_old[1] == 0xa5);
     write_uint32(buf_old, 0x89abcdef);
-    stlink_write_uint32(buf_new, 0x89abcdef);
+    stlink_buf_write_u32(buf_new, 0x89abcdef);
     CHECK(memcmp(buf_old, buf_new, 4) == 0);
 
     for(size_t i = 0; i < sizeof(freqs) / sizeof(freqs[0]); i++) {
-        CHECK(arg_parse_freq(freqs[i]) == stlink_arg_parse_freq(freqs[i]));
+        CHECK(arg_parse_freq(freqs[i]) == cmdline_parse_freq(freqs[i]));
     }
 
     CHECK(arg_parse_freq(NULL) == -1);
+    CHECK(arg_parse_freq("4M") == 4000);
 
     mapped_file_t mf = MAPPED_FILE_INITIALIZER;
     CHECK(map_file(&mf, DATA_FILE) == 0);
@@ -162,7 +170,7 @@ int32_t main(void) {
     }
 
     check_read_write();
-    check_arg_parse_freq();
+    check_cmdline_parse_freq();
     check_map_file();
     check_legacy_names();
     remove(DATA_FILE);

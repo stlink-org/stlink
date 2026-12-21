@@ -80,11 +80,14 @@ uint32_t time_ms(void) {
 }
 
 /**
- * @brief  Parse a frequency given on the command line.
+ * @brief  Parse a frequency given on the command line (deprecated).
  * @param  str decimal number in kHz, optionally followed by "k"/"K" (kHz) or "M" (MHz)
  * @retval the frequency in kHz, or -1 for NULL or an invalid suffix
+ * @note   Kept for binary and source compatibility with v1.9.0. Command line
+ *         parsing belongs into the application: the tools use their own copy,
+ *         cmdline_parse_freq() in src/st-common/cmdline.c.
  */
-int32_t stlink_arg_parse_freq(const char *str) {
+int32_t arg_parse_freq(const char *str) {
     if(str == NULL) {
         return -1; // faulty input
     }
@@ -110,14 +113,4 @@ int32_t stlink_arg_parse_freq(const char *str) {
         return (value * 1000); // M prefix: MHz
     }
     return -1;                 // invalid prefix
-}
-
-/**
- * @brief  Parse a frequency given on the command line (deprecated name).
- * @param  str decimal number in kHz, optionally followed by "k"/"K" (kHz) or "M" (MHz)
- * @retval the frequency in kHz, or -1 for NULL or an invalid suffix
- * @note   Kept for binary and source compatibility with v1.9.0, see stlink_arg_parse_freq().
- */
-int32_t arg_parse_freq(const char *str) {
-    return (stlink_arg_parse_freq(str));
 }

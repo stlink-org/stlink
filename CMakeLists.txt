@@ -30,10 +30,11 @@ include(${CMAKE_MODULE_PATH}/get_version.cmake) # Determine project version
 
 include(GNUInstallDirs) # Define GNU standard installation directories
 
-## Include test execution for test-targets for target Debug
-if (${CMAKE_BUILD_TYPE} MATCHES "Debug")
-    include(CTest)
-endif()
+## Test execution with ctest, for every build type: the test executables (tests/) are built
+# in all of them. add_test() generates tests only if enable_testing() has been called, which
+# include(CTest) does unless BUILD_TESTING is OFF.
+# (https://cmake.org/cmake/help/latest/command/add_test.html)
+include(CTest)
 
 # Check operating system
 cmake_host_system_information(RESULT OS_NAME QUERY OS_NAME)
@@ -208,6 +209,7 @@ else ()
     target_link_libraries(${STLINK_LIB_SHARED}
         libusb::libusb
         ${STLINK_THREAD_LIBRARY}
+        ${STLINK_RT_LIBRARY}
         ${SSP_LIB}
     )
 endif()
@@ -273,6 +275,7 @@ else ()
     target_link_libraries(${STLINK_LIB_STATIC}
         libusb::libusb
         ${STLINK_THREAD_LIBRARY}
+        ${STLINK_RT_LIBRARY}
         ${SSP_LIB}
     )
 endif()
@@ -287,6 +290,19 @@ install(TARGETS ${STLINK_LIB_STATIC} EXPORT stlinkTargets ARCHIVE DESTINATION ${
 ## pkg-config (stlink.pc)
 # includedir is the directory holding stlink.h. libusb-1.0 is a private requirement:
 # the installed headers include libusb.h, but applications need not link libusb.
+# Libs.private lists the other link dependencies of the static library: the thread library
+# (CMAKE_THREAD_LIBS_INIT of FindThreads, empty where the C library provides the threads) and rt
+# where clock_gettime() needs it (STLINK_RT_LIBRARY); on Windows SSP_LIB, wsock32 and ws2_32
+# (Winsock: remote.c, win32_socket.c) as the static library links them (see above).
+# prefix:
+# - Windows: relative to ${pcfiledir}, the directory pkg-config found the file in, if the file is
+#   installed below the prefix; the binary packages (ZIP) can be unpacked anywhere.
+# - otherwise: the installation prefix of the install step ($<INSTALL_PREFIX> in install(CODE)),
+#   so that it also holds for `cmake --install --prefix`; DESTDIR is not part of it. A relative
+#   --prefix is made absolute, the root directory is the empty prefix. The file is configured in
+#   two steps: everything but prefix now, prefix at install time. An installation moved as a
+#   whole needs `pkg-config --define-prefix`.
+# Install directories given as relative paths are below ${prefix}, absolute ones are used verbatim.
 set(STLINK_PC_LIBDIR ${CMAKE_INSTALL_LIBDIR})
 set(STLINK_PC_INCLUDEDIR ${STLINK_INCLUDE_PATH})
 foreach(STLINK_PC_VAR STLINK_PC_LIBDIR STLINK_PC_INCLUDEDIR)
@@ -294,10 +310,51 @@ foreach(STLINK_PC_VAR STLINK_PC_LIBDIR STLINK_PC_INCLUDEDIR)
         set(${STLINK_PC_VAR} "\${prefix}/${${STLINK_PC_VAR}}") # relative to the installation prefix
     endif()
 endforeach()
+set(STLINK_PC_LIBS_PRIVATE ${CMAKE_THREAD_LIBS_INIT})
+if (STLINK_RT_LIBRARY)
+    list(APPEND STLINK_PC_LIBS_PRIVATE "-l${STLINK_RT_LIBRARY}")
+endif()
+if (WIN32)
+    foreach(STLINK_PC_LIB ${SSP_LIB} wsock32 ws2_32)
+        if (NOT STLINK_PC_LIB MATCHES "^-") # library names only: -static of SSP_LIB would make the
+            list(APPEND STLINK_PC_LIBS_PRIVATE "-l${STLINK_PC_LIB}") # whole application link static
+        endif()
+    endforeach()
+endif()
+set(STLINK_PC_LIBS_PRIVATE_FIELD "") # the field is left out if empty
+if (STLINK_PC_LIBS_PRIVATE)
+    list(JOIN STLINK_PC_LIBS_PRIVATE " " STLINK_PC_LIBS_PRIVATE)
+    set(STLINK_PC_LIBS_PRIVATE_FIELD "\nLibs.private: ${STLINK_PC_LIBS_PRIVATE}")
+endif()
+set(STLINK_PC_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+set(STLINK_PC_PREFIX "@STLINK_PC_PREFIX@") # set at install time
+if (WIN32 AND NOT IS_ABSOLUTE "${STLINK_PC_INSTALL_DIR}")
+    # One ".." per directory level, e.g. "../.." for lib/pkgconfig
+    cmake_path(SET STLINK_PC_PREFIX_PATH NORMALIZE "${CMAKE_INSTALL_PREFIX}")
+    cmake_path(ABSOLUTE_PATH STLINK_PC_INSTALL_DIR BASE_DIRECTORY "${STLINK_PC_PREFIX_PATH}" NORMALIZE
+               OUTPUT_VARIABLE STLINK_PC_INSTALL_PATH)
+    cmake_path(IS_PREFIX STLINK_PC_PREFIX_PATH "${STLINK_PC_INSTALL_PATH}" STLINK_PC_BELOW_PREFIX)
+    if (STLINK_PC_BELOW_PREFIX)
+        cmake_path(RELATIVE_PATH STLINK_PC_PREFIX_PATH BASE_DIRECTORY "${STLINK_PC_INSTALL_PATH}"
+                   OUTPUT_VARIABLE STLINK_PC_PREFIX)
+        string(REGEX REPLACE "/$" "" STLINK_PC_PREFIX "${STLINK_PC_PREFIX}")
+        set(STLINK_PC_PREFIX "\${pcfiledir}/${STLINK_PC_PREFIX}")
+    endif()
+endif()
 configure_file("${CMAKE_SOURCE_DIR}/cmake/pkgconfig/stlink.pc.in"
-               "${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc" @ONLY)
+               "${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc.in" @ONLY)
+install(CODE "
+    set(STLINK_PC_PREFIX \"$<INSTALL_PREFIX>\")
+    if (NOT STLINK_PC_PREFIX STREQUAL \"\" AND NOT IS_ABSOLUTE \"\${STLINK_PC_PREFIX}\")
+        cmake_path(ABSOLUTE_PATH STLINK_PC_PREFIX) # relative to the working directory
+    endif()
+    cmake_path(NORMAL_PATH STLINK_PC_PREFIX)
+    string(REGEX REPLACE \"/+$\" \"\" STLINK_PC_PREFIX \"\${STLINK_PC_PREFIX}\")
+    configure_file(\"${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc.in\"
+                   \"${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc\" @ONLY)
+")
 install(FILES "${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+        DESTINATION ${STLINK_PC_INSTALL_DIR})
 
 ## CMake (find_package(stlink CONFIG))
 # Imported targets stlink::stlink-shared and stlink::stlink-static. The major
@@ -315,6 +372,7 @@ write_basic_package_version_file("${CMAKE_BINARY_DIR}/cmake/stlinkConfigVersion.
                                  COMPATIBILITY SameMajorVersion)
 install(FILES "${CMAKE_BINARY_DIR}/cmake/stlinkConfig.cmake"
               "${CMAKE_BINARY_DIR}/cmake/stlinkConfigVersion.cmake"
+              "${CMAKE_SOURCE_DIR}/cmake/modules/Findlibusb.cmake" # libusb::libusb, see stlinkConfig.cmake.in
         DESTINATION ${STLINK_CMAKE_CONFIG_PATH})
 
 
@@ -323,19 +381,23 @@ install(FILES "${CMAKE_BINARY_DIR}/cmake/stlinkConfig.cmake"
 ###
 
 # Set source files for tools
-set(ST-INFO_SOURCES src/st-info/info.c)
+# src/st-common: helpers shared by several tools, which are not part of the
+# library; compiled into each tool that uses them, like getopt below
+set(ST-INFO_SOURCES src/st-info/info.c src/st-common/cmdline.c)
 set(ST-TRACE_SOURCES src/st-trace/trace.c)
 set(ST-SERVER_SOURCES src/st-server/server.c)
 
 set(ST-FLASH_SOURCES
     src/st-flash/flash.c
     src/st-flash/flash_opts.c
+    src/st-common/cmdline.c
     )
 
 set(ST-UTIL_SOURCES
     src/st-util/gdb-remote.c
     src/st-util/gdb-server.c
     src/st-util/semihosting.c
+    src/st-common/cmdline.c
     )
 
 if (WIN32 OR MSVC OR MINGW)
@@ -359,6 +421,9 @@ target_include_directories(st-trace PRIVATE src/st-trace)
 target_include_directories(st-server PRIVATE src/st-server)
 target_include_directories(st-flash PRIVATE src/st-flash)
 target_include_directories(st-util PRIVATE src/st-util)
+target_include_directories(st-info PRIVATE src/st-common)  # shared helpers of the tools
+target_include_directories(st-flash PRIVATE src/st-common)
+target_include_directories(st-util PRIVATE src/st-common)
 
 # Platform-specific library linking
 if (WIN32)
@@ -381,7 +446,12 @@ install(TARGETS st-trace      RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${C
 install(TARGETS st-server     RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS st-flash      RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS st-util       RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS stlink-shared RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
+if (WIN32)
+    # Windows: adds the dependencies of the DLL to stlink_deps (installed for MSVC below) and
+    # installs the DLL and its import library to bin as well. Elsewhere the shared library is
+    # installed to lib only (see "Shared library" above).
+    install(TARGETS stlink-shared RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 
 if (MSVC)

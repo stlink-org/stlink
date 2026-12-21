@@ -610,14 +610,26 @@ static uint8_t get_flash_loader_block_size(stlink_t *sl) {
   *         between, and the run was reported as an error.
   * @note   A loader that does not stop within 500 ms is recorded as
   *         STLINK_ERR_TIMEOUT, a loader that did not program all bytes as
-  *         STLINK_ERR_FLASH (see stlink_last_error()). The register reads for
-  *         the diagnostic output that follow may overwrite the category if
-  *         they fail as well.
+  *         STLINK_ERR_FLASH (see stlink_last_error()).
+  * @note   A failed write of the loader registers (r0 to r3, pc), a failed
+  *         start of the loader (stlink_run()) and a failed read of the
+  *         remaining byte count (r2) are errors with the category that the
+  *         backend recorded. Their results were ignored: after a failed
+  *         register write the loader ran with stale registers, e.g. a count
+  *         left from the previous block; a loader that was not started left
+  *         the core halted, which looked like a finished loader, and its
+  *         unchanged count was reported as a flash write error
+  *         (STLINK_ERR_FLASH); after a failed read of r2 an uninitialised
+  *         value decided between success and error.
+  * @note   The category of the error is recorded (again) after the register
+  *         reads for the diagnostic output, so a failure of these reads does
+  *         not replace the cause of the error.
   */
 int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t target, const uint8_t* buf, uint32_t size) {
     struct stlink_reg rr;
     uint32_t start;
     bool halted = false;
+    enum stlink_error cause = STLINK_ERR_NONE; // category of the error, recorded after the diagnostic output
     uint32_t flash_base = 0;
     uint32_t dhcsr, dfsr, cfsr, hfsr;
     uint16_t padded_size = size; // bytes in the loader buffer
@@ -656,12 +668,16 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
     }
 
     /* Setup core */
-    stlink_write_reg(sl, fl->buf_addr, 0);     // source
-    stlink_write_reg(sl, target, 1);           // target
-    stlink_write_reg(sl, count, 2);            // count
-    stlink_write_reg(sl, flash_base, 3);       // flash register base
-                                               // only used on VL/F1_XL and L5/U3/U5, but harmless for others
-    stlink_write_reg(sl, fl->loader_addr, 15); // pc register
+    if(stlink_write_reg(sl, fl->buf_addr, 0) ||     // source
+       stlink_write_reg(sl, target, 1) ||           // target
+       stlink_write_reg(sl, count, 2) ||            // count
+       stlink_write_reg(sl, flash_base, 3) ||       // flash register base
+                                                    // only used on VL/F1_XL and L5/U3/U5, but harmless for others
+       stlink_write_reg(sl, fl->loader_addr, 15)) { // pc register
+        ELOG("Failed to set up the registers of the flash loader\n");
+        cause = stlink_last_error(sl); // recorded by the backend
+        goto error;
+    }
 
     /* Reset IWDG */
     if(fl->iwdg_kr) {
@@ -669,7 +685,11 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
     }
 
     /* Run loader */
-    stlink_run(sl, RUN_FLASH_LOADER);
+    if(stlink_run(sl, RUN_FLASH_LOADER)) {
+        ELOG("Failed to start the flash loader\n");
+        cause = stlink_last_error(sl); // recorded by the backend
+        goto error;
+    }
 
 /*
  * This piece of code used to try to spin for .1 second by waiting doing 10000 rounds of 10 µs.
@@ -695,12 +715,16 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
 
     if(!halted) {
         ELOG("Flash loader run error\n");
-        stlink_set_error(sl, STLINK_ERR_TIMEOUT);
+        cause = STLINK_ERR_TIMEOUT;
         goto error;
     }
 
     // check written byte count
-    stlink_read_reg(sl, 2, &rr);
+    if(stlink_read_reg(sl, 2, &rr)) {
+        ELOG("Failed to read the byte count of the flash loader (r2)\n");
+        cause = stlink_last_error(sl); // recorded by the backend
+        goto error;
+    }
 
     /*
     * The flash loader subtracts the size of the written block (1-16 bytes)
@@ -711,7 +735,7 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
     */
     if((int32_t) rr.r[2] > 0 || (int32_t) rr.r[2] < -7) {
         ELOG("Flash loader write error at 0x%08X\n", target + count - rr.r[2]);
-        stlink_set_error(sl, STLINK_ERR_FLASH);
+        cause = STLINK_ERR_FLASH;
         goto error;
     }
 
@@ -735,6 +759,7 @@ error:
         WLOG("MCU state: DHCSR 0x%X DFSR 0x%X CFSR 0x%X HFSR 0x%X\n", dhcsr, dfsr, cfsr, hfsr);
     }
 
+    if(cause != STLINK_ERR_NONE) { stlink_set_error(sl, cause); }
     return (-1);
 }
 
@@ -1128,11 +1153,21 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
   *         unit (word on STM32L0/L1, 64 byte block on STM32H7, loader block on
   *         the devices with a flash loader) is completed with the erased value
   *         (stlink_get_erased_pattern()).
+  * @note   A page size of 0 (stlink_t::flash_pgsz) is rejected as
+  *         STLINK_ERR_PARAM: the STM32F0/F1/F3 path stepped through the data
+  *         by pages and never ended, the progress output of other families
+  *         divided by it.
   */
 int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     uint32_t off;
     bool is_exclusively_otp = addr >= sl->otp_base && addr < sl->otp_base + sl->otp_size;
     bool is_exclusively_flash = addr >= sl->flash_base && addr < sl->flash_base + sl->flash_size;
+
+    if(sl->flash_pgsz == 0) {
+        ELOG("Flash page size unknown, not sure how to write\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
 
     if((sl->flash_type == STM32_FLASH_TYPE_F2_F4) ||
         (sl->flash_type == STM32_FLASH_TYPE_F7) ||
@@ -1243,7 +1278,7 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             // complete a partial last word with the erased value, no read behind base + len
             memset(word, erased_pattern, sizeof(word));
             memcpy(word, base + off, chunk);
-            stlink_write_debug32(sl, addr + off, stlink_read_uint32(word, 0));
+            stlink_write_debug32(sl, addr + off, stlink_buf_read_u32(word, 0));
 
             // wait for sr.busy to be cleared
             do {
@@ -1281,8 +1316,14 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
         uint8_t erased_pattern = stlink_get_erased_pattern(sl);
 
+        /* Program STM32H7x in blocks of 64 bytes, a whole number of flash words on every line:
+         * 2 flash words of 256 bits on STM32H742/743/750/753 (RM0433 Rev 9), STM32H745/747/755/757
+         * (RM0399 Rev 5) and STM32H723/725/730/733/735 (RM0468 Rev 3), 4 flash words of 128 bits
+         * on STM32H7A3/7B3/7B0 (RM0455 Rev 13). The flash controller executes one write command
+         * while the next one waits in its write queue, and stalls the bus while the queue is
+         * full, so a block is written in one transfer and QW is polled once per block
+         * (wait_flash_busy()). */
         for(off = 0; off < len;) {
-            // Program STM32H7x with 64-byte Flash words
             uint32_t chunk = (len - off > 64) ? 64 : len - off;
             memcpy(sl->q_buf, base + off, chunk);
             // complete a partial last block with the erased value, not with stale q_buf data

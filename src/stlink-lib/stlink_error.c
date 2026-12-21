@@ -41,7 +41,8 @@
   * @note   The category is kept in stlink_t::last_error, which is zero
   *         (STLINK_ERR_NONE) in a new handle: all backends allocate the handle
   *         zero-initialised (calloc() in usb.c and remote.c, memset() in
-  *         sg_legacy.c).
+  *         sg_legacy.c), and the open functions reset it with
+  *         stlink_clear_error() before they return the handle.
   */
 enum stlink_error stlink_last_error(const stlink_t *sl) {
     if(sl == NULL) {
@@ -71,7 +72,7 @@ const char *stlink_error_string(enum stlink_error err) {
     switch (err) {
     case STLINK_ERR_NONE:        return ("no error");
     case STLINK_ERR_TRANSPORT:   return ("communication with the ST-LINK or st-server failed");
-    case STLINK_ERR_TARGET:      return ("the ST-LINK reported a failed target access");
+    case STLINK_ERR_TARGET:      return ("target access failed");
     case STLINK_ERR_TIMEOUT:     return ("timeout");
     case STLINK_ERR_FLASH:       return ("flash programming error");
     case STLINK_ERR_UNSUPPORTED: return ("not supported");

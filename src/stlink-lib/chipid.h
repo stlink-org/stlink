@@ -78,7 +78,6 @@ struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chipid);
  *         Not thread safe.
  * @param  params parameters of the device, the member next is set by this
  *                function; NULL is ignored
- * @retval None
  */
 STLINK_API
 void stlink_register_chipid(struct stlink_chipid_params *params);
@@ -98,9 +97,11 @@ void stlink_register_chipid(struct stlink_chipid_params *params);
 void dump_a_chip(struct stlink_chipid_params *dev);
 
 /**
- * Parse a chip description file and add the device to the chip database.
- * Errors are logged; the entry is added even if the file had errors.
- * @param fname path of the file
+ * @brief  Parse a chip description file and add the device to the chip database.
+ * @param  fname path of the file
+ * @note   Errors are logged; the entry is added even if the file had errors.
+ *         The deprecated flash type "L5_U5" of v1.9.0 is accepted and mapped to
+ *         "L5" or "U5" by the chip id of the file.
  */
 void process_chipfile(char *fname);
 
@@ -120,20 +121,23 @@ void process_chipfile(char *fname);
  * relative to the directory of the executable.
  *
  * @ingroup api_chipid
- * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations;
+ *                     not changed by the function
  */
 STLINK_API
-void stlink_init_chipids(char *dir_to_scan);
+void stlink_init_chipids(const char *dir_to_scan);
 
 /**
  * @brief  Load the chip database from the chip description files (*.chip).
  * @deprecated Use stlink_init_chipids().
  * @ingroup api_legacy
  * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @note   The parameter is const char * since v1.9.1 (char * in v1.9.0): callers
+ *         passing a char * compile unchanged, the binary interface is the same.
  */
 STLINK_DEPRECATED("use stlink_init_chipids()")
 STLINK_API
-void init_chipids(char *dir_to_scan);
+void init_chipids(const char *dir_to_scan);
 
 #ifdef __cplusplus
 }

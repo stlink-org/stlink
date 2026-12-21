@@ -118,7 +118,7 @@ enum target_state {
 #define STLINK_F_HAS_JTAG_SET_FREQ      (1U << 2)  ///< JTAG frequency can be set (V2 from J24, V3)
 #define STLINK_F_HAS_MEM_16BIT          (1U << 3)  ///< 16 bit memory accesses (V2 from J26, V3)
 #define STLINK_F_HAS_GETLASTRWSTATUS2   (1U << 4)  ///< extended status of the last read/write command (V2 from J15, V3)
-#define STLINK_F_HAS_DAP_REG            (1U << 5)  ///< DAP register access (V2 from J24, V3)
+#define STLINK_F_HAS_DAP_REG            (1U << 5)  ///< DAP register access (V2 from J24, V3), see stlink_read_dap_reg()
 #define STLINK_F_QUIRK_JTAG_DP_READ     (1U << 6)  ///< quirk of DP reads in JTAG mode (V2 J24 to J31)
 #define STLINK_F_HAS_AP_INIT            (1U << 7)  ///< access port initialisation (V2 from J28, V3)
 #define STLINK_F_HAS_DPBANKSEL          (1U << 8)  ///< DP bank selection (V2 from J32, V3 from J2)
@@ -156,6 +156,7 @@ enum target_state {
 #define STLINK_DEBUG_ERR_DP_WAIT            0x14
 #define STLINK_DEBUG_ERR_DP_FAULT           0x15
 #define STLINK_DEBUG_ERR_DP_ERROR           0x16
+#define STLINK_DEBUG_ERR_BAD_AP             0x1d // access port number above the limit of the probe firmware
 #define STLINK_DEBUG_ERR_UNKNOWN_CMD        0x42 // command not supported by the probe firmware
 
 /* Reply checks of the USB backend */
@@ -272,8 +273,8 @@ enum run_type {
 
 /**
  * Handle of an open ST-LINK device and its target.
- * Created by stlink_open_usb(), stlink_open_remote() or stlink_probe_usb(),
- * released by stlink_close(). The structure is public for historical reasons;
+ * Created by stlink_open_usb(), stlink_open_usb_at(), stlink_open_remote() or
+ * stlink_probe_usb(), released by stlink_close(). The structure is public for historical reasons;
  * applications read the target description with the functions of
  * @ref api_target_info instead of the fields, see struct _stlink.
  */
@@ -333,8 +334,9 @@ typedef void (*stlink_progress_handler_t)(stlink_t *sl, void *user, const struct
  * flash_base, flash_size, flash_pgsz, sram_*, sys_*, option_*, otp_*,
  * chip_flags, serial, max_trace_freq, core_stat, version) with the functions
  * of @ref api_target_info, e.g. stlink_get_flash_size() for flash_size, and
- * set verbose, opt and flash_size with stlink_set_verbose(),
- * stlink_set_skip_erased_tail() and stlink_set_flash_size(). Accessing these
+ * set verbose, opt, flash_size and flash_pgsz with stlink_set_verbose(),
+ * stlink_set_skip_erased_tail(), stlink_set_flash_size() and
+ * stlink_set_flash_pagesize(). Accessing these
  * fields directly still works for compatibility with earlier versions. The
  * memory functions transfer their data through q_buf. All other fields are
  * internal; applications must not modify them.
@@ -546,8 +548,9 @@ int32_t stlink_target_voltage(stlink_t *sl);
  *                CONNECT_NORMAL: attach and reset the target (RESET_AUTO);
  *                CONNECT_UNDER_RESET: hold NRST low while attaching, then halt
  *                the core before its first instruction
- * @return        0 on success, -1 if SWD mode could not be entered or the target could
- *                not be identified (see stlink_load_device_params())
+ * @return        0 on success, -1 if NRST could not be released (CONNECT_UNDER_RESET),
+ *                SWD mode could not be entered or the target could not be identified
+ *                (see stlink_load_device_params())
  */
 STLINK_API
 int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect);
@@ -566,9 +569,10 @@ int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect);
  * when connecting with CONNECT_HOT_PLUG.
  *
  * @param sl device handle
- * @return   0 on success (also for a chip with unknown flash type, then
- *           stlink_t::flash_size is 0), -1 if the chip id could not be read or is
- *           not in the chip database
+ * @return   0 on success (also for a chip with unknown flash type or without a
+ *           flash page size in the chip database, then stlink_t::flash_size is
+ *           0), -1 if the chip id could not be read or is not in the chip
+ *           database
  */
 STLINK_API
 int32_t stlink_load_device_params(stlink_t *sl);
@@ -671,18 +675,20 @@ int32_t stlink_step(stlink_t *sl);
 STLINK_API
 int32_t stlink_reset(stlink_t *sl, enum reset_type type);
 
+/** @} */
+
 /**
- * Set the program counter, run the core and wait while it is halted.
- *
- * Used by the hardware test of the ST-LINK/V1 backend only (tests/sg_legacy.c).
- *
- * @param sl   device handle
- * @param addr new program counter
+ * @brief  Set the program counter, run the core and wait while it is halted.
+ * @deprecated Only used by the hardware test of the ST-LINK/V1 backend
+ *             (tests/sg_legacy.c). Set the program counter with
+ *             stlink_write_reg() (index 15) and start the core with stlink_run().
+ * @ingroup api_legacy
+ * @param  sl   device handle
+ * @param  addr new program counter
  */
+STLINK_DEPRECATED("use stlink_write_reg() and stlink_run()")
 STLINK_API
 void stlink_run_at(stlink_t *sl, stm32_addr_t addr);
-
-/** @} */
 
 /**
  * @addtogroup api_flash
@@ -722,25 +728,24 @@ uint8_t stlink_get_erased_pattern(stlink_t *sl);
  * Read target memory into a file.
  *
  * Reads in chunks of at most one flash page (max. 6 KiB) with
- * stlink_read_mem32() and writes a raw binary file or an Intel HEX file. An
+ * stlink_read_mem() and writes a raw binary file or an Intel HEX file. An
  * existing file is overwritten.
  *
  * If @p addr is in the flash (stlink_t::flash_base up to flash_base +
  * stlink_t::flash_size), the range ends at the end of the flash at the latest.
  * Any other range, e.g. in SRAM or system memory, is read with exactly @p size
- * bytes. The file holds exactly the bytes of the range: the last chunk is read
- * on the target rounded up to a multiple of 4 bytes, but the extra bytes are
- * not written.
+ * bytes. The file holds exactly the bytes of the range; on the target only the
+ * words that hold the range are read.
  *
  * @param sl      device handle
  * @param path    file to write
  * @param is_ihex write Intel HEX instead of raw binary
- * @param addr    first address to read, should be word aligned
+ * @param addr    first address to read, no alignment needed
  * @param size    number of bytes; 0 reads from @p addr to the end of the flash
  *                (the whole flash for @p addr = flash_base) and is an error if
  *                @p addr is not in the flash
  * @return        0 on success, -1 on a file error, an invalid range or a failed
- *                read (see stlink_read_mem32() for the errors it detects)
+ *                read (see stlink_read_mem() for the errors it detects)
  */
 STLINK_API
 int32_t stlink_fread(stlink_t* sl, const char* path, bool is_ihex, stm32_addr_t addr, uint32_t size);
@@ -862,7 +867,7 @@ int32_t stlink_write_buffer_to_sram(stlink_t *sl, flash_loader_t* fl, const uint
  *         or the chip id has not been read
  */
 STLINK_API
-uint32_t stlink_get_chip_ID(const stlink_t *sl);
+uint32_t stlink_get_chip_id(const stlink_t *sl);
 
 /**
  * @brief  Id of the debug port of the target (stlink_t::core_id).
@@ -872,7 +877,7 @@ uint32_t stlink_get_chip_ID(const stlink_t *sl);
  *         0 if @p sl is NULL or it has not been read
  */
 STLINK_API
-uint32_t stlink_get_core_ID(const stlink_t *sl);
+uint32_t stlink_get_core_id(const stlink_t *sl);
 
 /**
  * @brief  Flash type of the target (stlink_t::flash_type).
@@ -924,7 +929,7 @@ uint32_t stlink_get_flash_pagesize(const stlink_t *sl);
  * @retval STM32_SRAM_BASE, set by stlink_load_device_params(); 0 if @p sl is NULL
  */
 STLINK_API
-stm32_addr_t stlink_get_SRAM_base(const stlink_t *sl);
+stm32_addr_t stlink_get_sram_base(const stlink_t *sl);
 
 /**
  * @brief  Size of the SRAM of the target (stlink_t::sram_size).
@@ -932,7 +937,7 @@ stm32_addr_t stlink_get_SRAM_base(const stlink_t *sl);
  * @retval the size in bytes, set by stlink_load_device_params(); 0 if @p sl is NULL
  */
 STLINK_API
-uint32_t stlink_get_SRAM_size(const stlink_t *sl);
+uint32_t stlink_get_sram_size(const stlink_t *sl);
 
 /**
  * @brief  Start address of the system memory (bootloader ROM) of the target (stlink_t::sys_base).
@@ -979,7 +984,7 @@ uint32_t stlink_get_option_size(const stlink_t *sl);
  *         OTP area in the chip database
  */
 STLINK_API
-stm32_addr_t stlink_get_OTP_base(const stlink_t *sl);
+stm32_addr_t stlink_get_otp_base(const stlink_t *sl);
 
 /**
  * @brief  Size of the OTP area of the target (stlink_t::otp_size).
@@ -988,7 +993,7 @@ stm32_addr_t stlink_get_OTP_base(const stlink_t *sl);
  *         stlink_load_device_params(); 0 if @p sl is NULL
  */
 STLINK_API
-uint32_t stlink_get_OTP_size(const stlink_t *sl);
+uint32_t stlink_get_otp_size(const stlink_t *sl);
 
 /**
  * @brief  Additional features of the target (stlink_t::chip_flags).
@@ -1083,7 +1088,9 @@ int32_t stlink_set_skip_erased_tail(stlink_t *sl, bool enable);
  *                    the target, e.g. for a target reporting less flash than it
  *                    has (STM32F103C8 with 128 KiB)
  * @retval 0 on success, -1 if @p sl is NULL, @p flash_size is 0, or
- *         stlink_t::flash_base + @p flash_size exceeds 0xffffffff;
+ *         stlink_t::flash_base + @p flash_size exceeds 0xffffffff, on
+ *         STM32L5/U3/U5 also STM32_FLASH_SECURE_BASE + @p flash_size (the
+ *         secure alias, see stlink_flash_secure_enable());
  *         stlink_t::flash_size is unchanged then
  * @note   Call it after the target has been identified: stlink_load_device_params()
  *         (also called by stlink_target_connect()) reads the size again. The
@@ -1094,6 +1101,26 @@ int32_t stlink_set_skip_erased_tail(stlink_t *sl, bool enable);
  */
 STLINK_API
 int32_t stlink_set_flash_size(stlink_t *sl, uint32_t flash_size);
+
+/**
+ * @brief  Set the flash page size of the target (stlink_t::flash_pgsz).
+ * @param  sl       device handle, may be NULL
+ * @param  pagesize page size in bytes, e.g. a value read before with
+ *                  stlink_get_flash_pagesize()
+ * @retval 0 on success, -1 if @p sl is NULL, @p pagesize is 0, or
+ *         stlink_t::flash_base + @p pagesize exceeds 0xffffffff;
+ *         stlink_t::flash_pgsz is unchanged then
+ * @note   On devices with sectors of different size (STM32F2, F4, F7)
+ *         stlink_calculate_pagesize() overwrites the value with the size of the
+ *         sector it calculated; use this function to restore the previous value
+ *         afterwards (as st-util does). stlink_load_device_params() (also called
+ *         by stlink_target_connect()) sets it from the chip database again. The
+ *         flash erase and write functions use the page size to address the
+ *         pages: a value that does not match the target makes them erase or
+ *         program the wrong pages.
+ */
+STLINK_API
+int32_t stlink_set_flash_pagesize(stlink_t *sl, uint32_t pagesize);
 
 /** @} */
 

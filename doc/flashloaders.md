@@ -8,15 +8,16 @@ As SRAM is usually less in size than FLASH, `stlink` only flashes one page (may 
 
 ## The flashing process
 
-1. `st-flash` loads compiled binary of corresponding flashloader to SRAM by calling `stlink_flash_loader_init` in `src/flash_loader.c`
-2. `st-flash` erases corresponding flash page by calling `stlink_erase_flash_page` in `common_flash.c`.
-3. `st-flash` calls `stlink_flash_loader_run` in `flash_loader.c`. In this function
+1. `st-flash` loads compiled binary of corresponding flashloader to SRAM by calling `stlink_flash_loader_init` in `src/stlink-lib/flash_loader.c`
+2. `st-flash` erases corresponding flash page by calling `stlink_erase_flash_page` in `src/stlink-lib/common_flash.c`.
+3. `st-flash` calls `stlink_flash_loader_run` in `src/stlink-lib/flash_loader.c`. In this function
    + buffer of one flash page is written to SRAM following the flashloader
    + the buffer start address (in SRAM) is written to register `r0`
    + the target start address (in FLASH, page aligned) is written to register `r1`
    + the buffer size is written to register `r2`
+   + the offset or base address of the flash registers is written to register `r3` (bank 2 of STM32F1 XL, STM32L5/U3/U5), 0 for the other devices
    + the start address (for now 0x20000000) of flash loader is written to `r15` (`pc`)
-   + After that, launching the flashloader and waiting for a halted core (triggered by our flashloader) and confirming that flashing is completed with a zeroed `r2`
+   + After that, launching the flashloader and waiting up to 500 ms for a halted core (triggered by our flashloader) and confirming that flashing is completed with `r2` at zero, or down to -7 if the size is not a multiple of the unit the flashloader writes at once
 4. flashloader part: much like a `memcpy` with busy check
    + copy a single unit of data from SRAM to FLASH
    + (for most devices) wait until flash is not busy
@@ -32,7 +33,7 @@ Thus for developers who want to modify flashloaders, the following constraints s
 * for some devices, check if there are any errors during flashing process.
 * respect unit size of a single copy.
 * after flashing, trigger a breakpint to halt the core.
-* a sucessful run ends with `r2` set to zero when halted.
+* a sucessful run ends with `r2` set to zero when halted (down to -7, if the last unit is written beyond the data).
 * be sure that flashloaders are at least be capable of running at 0x20000000 (the base address of SRAM)
 
 
@@ -45,7 +46,7 @@ FLASH_SR related offset and copy unit size may be found in ST official reference
 
 If you find some flashloaders to be broken or you need to write a new flashloader for new devices, the following tricks may help.
 
-1. Modify `WAIT_ROUNDS` marco to a bigger value so that you will have time to kill st-flash when it is waiting for a halted core.
+1. Increase the wait of 500 ms for a halted core in `stlink_flash_loader_run` so that you will have time to kill st-flash when it is waiting for a halted core.
 2. run `st-flash` and kill it after the flashloader is loaded to SRAM
 3. launch `st-util` and `gdb`/`lldb`
 4. set a breakpoint at the base address of SRAM

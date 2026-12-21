@@ -129,7 +129,8 @@ static void stop_wdg_in_debug(stlink_t *sl) {
         break;
     case STM32_FLASH_TYPE_C0:
         // C0 shares the F0 DBGMCU at 0x40015800 (RM0490); previously no case
-        // existed and neither watchdog was frozen
+        // existed and neither watchdog was frozen. U0 (flash type C0) has the
+        // same DBGMCU_APB1FZR at 0x40015808, bits 11/12 (RM0503)
         dbgmcu_cr = STM32F0_C0_DBGMCU_APB1_FZ;
         set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
               (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
@@ -169,7 +170,10 @@ static void stop_wdg_in_debug(stlink_t *sl) {
 
     if(sl->flash_type == STM32_FLASH_TYPE_H7) {
         // WWDG1 lives in DBG_APB3FZ1 and was never frozen; without this the
-        // window watchdog can reset the chip at a breakpoint
+        // window watchdog can reset the chip at a breakpoint.
+        // IWDG2/WWDG2 of the dual-core H745/747/755/757 are not frozen: their
+        // Cortex-M7 freeze bits (APB4FZ1 bit 19, APB1LFZ1 bit 11, RM0399) are
+        // reserved on the single-core parts with the same DEV_ID 0x450 (RM0433)
         if(!stlink_read_debug32(sl, STM32H7_DBGMCU_APB3FZ1, &value)) {
             stlink_write_debug32(sl, STM32H7_DBGMCU_APB3FZ1,
                                  value | (1 << STM32H7_DBGMCU_APB3FZ1_WWDG1_STOP));
@@ -518,10 +522,10 @@ bool stlink_is_core_halted(stlink_t *sl) {
   * @param  sl   Pointer to the stlink context
   * @param  addr New program counter
   * @retval None
-  * @note   Used by the hardware test of the ST-LINK/V1 backend
-  *         (tests/sg_legacy.c). The results of stlink_write_reg() and
-  *         stlink_run() are not checked; the state of the core is read every
-  *         3 s until it is no longer halted.
+  * @note   Deprecated, kept for binary compatibility with v1.9.0: only used by
+  *         the hardware test of the ST-LINK/V1 backend (tests/sg_legacy.c).
+  *         The results of stlink_write_reg() and stlink_run() are not checked;
+  *         the state of the core is read every 3 s until it is no longer halted.
   */
 void stlink_run_at(stlink_t *sl, stm32_addr_t addr) {
     stlink_write_reg(sl, addr, 15); /* pc register */

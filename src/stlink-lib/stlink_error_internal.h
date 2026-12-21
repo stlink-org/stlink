@@ -54,7 +54,9 @@ extern "C" {
  * @note   static inline, so that the setter is not exported from the shared
  *         library on any platform (STLINK_LOCAL has no effect on Windows).
  *         Called once at each place where the library detects the error,
- *         a later error overwrites the category.
+ *         a later error overwrites the category. A function that accesses the
+ *         target after it detected its failure (e.g. stlink_flash_loader_run()
+ *         for the log) records the category after these accesses.
  */
 static inline void stlink_set_error(stlink_t *sl, enum stlink_error err) {
     if(sl != NULL) {

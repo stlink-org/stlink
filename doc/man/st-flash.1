@@ -28,6 +28,11 @@ Before programming, the target is reset through SWD and halted at the
 reset vector, so that the firmware on the target cannot interfere with
 the flash loader.
 This step is skipped with --hot-plug and --connect-under-reset.
+.PP
+After writing the OTP area or a file into the option bytes, the target
+is reset.
+Intel HEX data for the OTP area or the option bytes must not leave gaps
+between its data records.
 .RE
 .TP
 read \f[I]FILE\f[R] \f[I]ADDR\f[R] \f[I]SIZE\f[R]
@@ -35,7 +40,7 @@ Read firmware from device starting from \f[I]ADDR\f[R] up to
 \f[I]SIZE\f[R] bytes to \f[I]FILE\f[R]
 .TP
 erase
-Perform a mass erasing of the device firmware
+Perform a mass erasing of the device firmware, then reset the target
 .TP
 reset
 Reset the target
@@ -48,7 +53,9 @@ Print version information
 TODO
 .TP
 --reset
-Reset the target after the command has finished
+Reset the target after the command has finished.
+Not repeated after an erase, the reset command or writing the OTP area
+or a file into the option bytes, which reset the target already
 .TP
 --connect-under-reset
 Pull reset low while connecting
@@ -57,7 +64,8 @@ Pull reset low while connecting
 Connect without reset
 .TP
 --opt
-Enable ignore ending empty bytes optimization
+Enable ignore ending empty bytes optimization (flash and OTP area, not
+the option bytes)
 .TP
 --mass-erase
 Mass erase before writing

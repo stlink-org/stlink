@@ -166,12 +166,12 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
                 return (-1);
             }
 
-            o->freq = stlink_arg_parse_freq(av[0]);
+            o->freq = cmdline_parse_freq(av[0]);
             if(o->freq < 0) {
                 return (-1);
             }
         } else if(starts_with(av[0], "--freq=")) {
-            o->freq = stlink_arg_parse_freq(av[0] + strlen("--freq="));
+            o->freq = cmdline_parse_freq(av[0] + strlen("--freq="));
             if(o->freq < 0) {
                 return (-1);
             }
