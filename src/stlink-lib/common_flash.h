@@ -172,6 +172,8 @@ uint32_t is_flash_waiting_for_data_write(stlink_t *sl);
 
 /**
  * Check the flash status register(s) for errors and log them.
+ * On STM32H7 only the flags of a failed program or erase operation count
+ * (WRPERR, PGSERR, STRBERR, INCERR, OPERR), not the flags of read accesses.
  * @param sl device handle
  * @return   0 if no error flag is set, -1 otherwise
  */
@@ -189,7 +191,8 @@ int32_t unlock_flash_if(stlink_t *sl);
 /**
  * Lock the option byte control register.
  * @param sl device handle
- * @return   0 on success, -1 for an unsupported flash type
+ * @return   0 on success, -1 for an unsupported flash type or if the register
+ *           cannot be read (nothing is written then)
  */
 int32_t lock_flash_option(stlink_t *sl);
 // static bool is_flash_option_locked(stlink_t *sl);

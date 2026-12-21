@@ -86,10 +86,35 @@ static void stop_wdg_in_debug(stlink_t *sl) {
     switch (sl->flash_type) {
     case STM32_FLASH_TYPE_F0_F1_F3:
     case STM32_FLASH_TYPE_F1_XL:
+        // DBGMCU layout differs inside this family: F0 keeps its
+        // DBGMCU at 0x40015800, F3 freezes through DBG_APB1FZ1 at 0xE0042008,
+        // and only F1/F1_XL use DBGMCU_CR at 0xE0042004 bits 8/9.
+        if(sl->chip_id == STM32_CHIPID_F0 || sl->chip_id == STM32_CHIPID_F09x ||
+           sl->chip_id == STM32_CHIPID_F0xx_SMALL ||
+           sl->chip_id == STM32_CHIPID_F04 || sl->chip_id == STM32_CHIPID_F0_CAN) {
+            dbgmcu_cr = STM32F0_C0_DBGMCU_APB1_FZ;
+            set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
+                  (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
+        } else if(sl->chip_id == STM32_CHIPID_F3 ||
+                  sl->chip_id == STM32_CHIPID_F37x ||
+                  sl->chip_id == STM32_CHIPID_F334 ||
+                  sl->chip_id == STM32_CHIPID_F3xx_SMALL ||
+                  sl->chip_id == STM32_CHIPID_F303_HD) {
+            dbgmcu_cr = STM32F4_DBGMCU_APB1FZR1;
+            set = (1 << STM32F4_DBGMCU_APB1FZR1_IWDG_STOP) |
+                  (1 << STM32F4_DBGMCU_APB1FZR1_WWDG_STOP);
+        } else { // F1, F1_XL (RM0008)
+            dbgmcu_cr = STM32F0_DBGMCU_CR;
+            set = (1 << STM32F0_DBGMCU_CR_IWDG_STOP) |
+                  (1 << STM32F0_DBGMCU_CR_WWDG_STOP);
+        }
+        break;
     case STM32_FLASH_TYPE_G4:
-        dbgmcu_cr = STM32F0_DBGMCU_CR;
-        set = (1 << STM32F0_DBGMCU_CR_IWDG_STOP) |
-              (1 << STM32F0_DBGMCU_CR_WWDG_STOP);
+        // G4 freezes through DBG_APB1FZ1 at 0xE0042008, bits 11 and 12
+        // (RM0440); DBGMCU_CR bits 8/9 do not exist on G4
+        dbgmcu_cr = STM32F4_DBGMCU_APB1FZR1;
+        set = (1 << STM32F4_DBGMCU_APB1FZR1_IWDG_STOP) |
+              (1 << STM32F4_DBGMCU_APB1FZR1_WWDG_STOP);
         break;
     case STM32_FLASH_TYPE_F2_F4:
     case STM32_FLASH_TYPE_F7:
@@ -118,8 +143,22 @@ static void stop_wdg_in_debug(stlink_t *sl) {
               (1 << STM32L5_U3_U5_DBGMCU_APB1_FZR1_IWDG_STOP);
         break;
     case STM32_FLASH_TYPE_H7:
-        dbgmcu_cr = STM32H7_DBGMCU_APB1HFZ;
-        set = (1 << STM32H7_DBGMCU_APB1HFZ_IWDG_STOP);
+        dbgmcu_cr = STM32H7_DBGMCU_APB4FZ1;
+        set = (1 << STM32H7_DBGMCU_APB4FZ1_IWDG_STOP);
+        break;
+    case STM32_FLASH_TYPE_C0:
+        // C0 shares the F0 DBGMCU at 0x40015800 (RM0490); previously no case
+        // existed and neither watchdog was frozen
+        dbgmcu_cr = STM32F0_C0_DBGMCU_APB1_FZ;
+        set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
+              (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
+        break;
+    case STM32_FLASH_TYPE_C5:
+    case STM32_FLASH_TYPE_H5:
+        // C5/H5 keep DBGMCU at 0x44024000
+        dbgmcu_cr = STM32C5_H5_DBGMCU_APB1_FZ;
+        set = (1 << STM32C5_H5_DBGMCU_APB1_FZ_IWDG_STOP) |
+              (1 << STM32C5_H5_DBGMCU_APB1_FZ_WWDG_STOP);
         break;
     case STM32_FLASH_TYPE_WB_WL:
         dbgmcu_cr = STM32WB_DBGMCU_APB1FZR1;
@@ -127,6 +166,13 @@ static void stop_wdg_in_debug(stlink_t *sl) {
               (1 << STM32WB_DBGMCU_APB1FZR1_WWDG_STOP);
         break;
     case STM32_FLASH_TYPE_WB0:
+        if(sl->chip_id == STM32_CHIPID_WL3x) {
+            // WL3x has a DBGMCU (RM0511); freeze instead of gating the clock
+            //
+            dbgmcu_cr = STM32WL3_DBGMCU_APB0_FZ;
+            set = (1 << STM32WL3_DBGMCU_APB0_FZ_IWDG_STOP);
+            break;
+        }
         // WB0 has no DBGMCU, watchdog can only be turned off
         if(!stlink_read_debug32(sl, STM32WB0_RCC_APB0ENR, &value)) {
             stlink_write_debug32(sl, STM32WB0_RCC_APB0ENR, value & (~STM32WB0_RCC_APB0_WDGEN));
@@ -138,6 +184,15 @@ static void stop_wdg_in_debug(stlink_t *sl) {
 
     if(!stlink_read_debug32(sl, dbgmcu_cr, &value)) {
         stlink_write_debug32(sl, dbgmcu_cr, value | set);
+    }
+
+    if(sl->flash_type == STM32_FLASH_TYPE_H7) {
+        // WWDG1 lives in DBG_APB3FZ1 and was never frozen; without this the
+        // window watchdog can reset the chip at a breakpoint
+        if(!stlink_read_debug32(sl, STM32H7_DBGMCU_APB3FZ1, &value)) {
+            stlink_write_debug32(sl, STM32H7_DBGMCU_APB3FZ1,
+                                 value | (1 << STM32H7_DBGMCU_APB3FZ1_WWDG1_STOP));
+        }
     }
 }
 
@@ -1019,9 +1074,22 @@ uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr) {
         }
     } else if(sl->chip_id == STM32_CHIPID_F7 ||
                sl->chip_id == STM32_CHIPID_F76xxx) {
-        uint32_t sector = calculate_F7_sectornum(flashaddr);
+        uint32_t sector = calculate_F7_sectornum(sl, flashaddr);
 
-        if(sector < 4) {
+        if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
+            // F76x/F77x in dual-bank mode: each bank holds sectors of 16, 64 and 128 KB
+            if(sector >= 12) {
+                sector -= 12;
+            }
+
+            if(sector < 4) {
+                sl->flash_pgsz = 0x4000;
+            } else if(sector < 5) {
+                sl->flash_pgsz = 0x10000;
+            } else {
+                sl->flash_pgsz = 0x20000;
+            }
+        } else if(sector < 4) {
             sl->flash_pgsz = 0x8000;
         } else if(sector < 5) {
             sl->flash_pgsz = 0x20000;
@@ -1397,6 +1465,22 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         }
     }
 
+    // F76x/F77x only split the flash into two banks while the nDBANK option bit is cleared
+    if(sl->chip_id == STM32_CHIPID_F76xxx && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK)) {
+        uint32_t flash_optcr;
+
+        if(stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &flash_optcr) ||
+            (flash_optcr & (1u << STM32_FLASH_F7_OPTCR_NDBANK))) {
+            sl->chip_flags &= ~CHIP_F_HAS_DUAL_BANK;
+        }
+    }
+
+    // L4+ in single-bank mode reads the flash 128 bits wide and has 8 KB pages
+    if((sl->chip_id == STM32_CHIPID_L4Rx || sl->chip_id == STM32_CHIPID_L4PX) &&
+        !calculate_L4_dualbank(sl)) {
+        sl->flash_pgsz <<= 1;
+    }
+
     if(sl->chip_id == STM32_CHIPID_L5x2xx) {
         uint32_t flash_optr;
         stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_OPTR, &flash_optr);
@@ -1406,10 +1490,11 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         }
     }
 
-    // H7 devices with small flash has one bank
+    // H7 devices with small flash have one bank: 128 KB on H750 (one 128 KB sector)
+    // and on H7B0 (sixteen 8 KB sectors), so the flash size decides, not the sector count
     if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK &&
         sl->flash_type == STM32_FLASH_TYPE_H7) {
-        if((sl->flash_size / sl->flash_pgsz) <= 1) {
+        if(sl->flash_size <= 0x20000) {
             sl->chip_flags &= ~CHIP_F_HAS_DUAL_BANK;
         }
     }

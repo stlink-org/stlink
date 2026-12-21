@@ -15,7 +15,7 @@
 #include "helper.h"
 
 
-uint32_t time_ms() {
+uint32_t time_ms(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return (uint32_t) (tv.tv_sec * 1000 + tv.tv_usec / 1000);

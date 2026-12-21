@@ -837,6 +837,10 @@ static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
         rcc[1] = STM32U5_RCC_AHB3ENR;
         rcc_dma_mask[1] = STM32U5_RCC_AHB3_DMAEN;
         break;
+    case STM32_FLASH_TYPE_H5:
+        rcc[0] = STM32H5_RCC_AHB1ENR;
+        rcc_dma_mask[0] = STM32H5_RCC_DMAEN;
+        break;
     case STM32_FLASH_TYPE_H7:
         rcc[0] = STM32H7_RCC_AHB1ENR;
         rcc_dma_mask[0] = STM32H7_RCC_DMAEN;

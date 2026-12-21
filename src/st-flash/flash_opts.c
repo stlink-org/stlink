@@ -152,6 +152,8 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
                 o->area = FLASH_OPTCR;
             } else if(strcmp(area, "optcr1") == 0) {
                 o->area = FLASH_OPTCR1;
+            } else if(strcmp(area, "optcr2") == 0) {
+                o->area = FLASH_OPTCR2;
             } else {
                 return (-1);
             }
@@ -329,6 +331,9 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
         } else if(o->area == FLASH_OPTCR1) {
             if(ac > 0) { return invalid_args("option control register 1 read"); }
             break;
+        } else if(o->area == FLASH_OPTCR2) {
+            if(ac > 0) { return invalid_args("option control register 2 read"); }
+            break;
         }
 
         break;
@@ -366,8 +371,8 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
             } else {
                 o->val = val;
             }
-        } else if(o->area == FLASH_OPTCR1) { // expect option control register 1 value
-            if(ac != 1) { return invalid_args("option control register 1 write <value>"); }
+        } else if(o->area == FLASH_OPTCR1 || o->area == FLASH_OPTCR2) { // expect option control register 1 or 2 value
+            if(ac != 1) { return invalid_args("option control register 1/2 write <value>"); }
 
             uint32_t val;
             result = get_integer_from_char_array(av[0], &val);

@@ -61,6 +61,7 @@ libstlink.so.1 libstlink1 #MINVER#
  calculate_F4_sectornum@Base 1.5.0
  calculate_F7_sectornum@Base 1.5.0
  calculate_H7_sectornum@Base 1.7.0
+ calculate_L4_dualbank@Base 1.9.1
  calculate_L4_page@Base 1.5.0
  check_file@Base 1.8.0
  check_flash_error@Base 1.8.0
@@ -68,13 +69,18 @@ libstlink.so.1 libstlink1 #MINVER#
  clear_flash_error@Base 1.8.0
  dump_a_chip@Base 1.8.0
  get_stm32l0_flash_base@Base 1.8.0
+ get_stm32l5_u3_u5_flash_base@Base 1.9.1
+ get_stm32l5_u3_u5_flash_cr@Base 1.9.1
+ get_stm32l5_u3_u5_flash_sr@Base 1.9.1
  init_chipids@Base 1.8.0
 #MISSING: 1.7.0# is_bigendian@Base 1.5.0
  is_flash_busy@Base 1.8.0
+ is_flash_waiting_for_data_write@Base 1.9.1
  lock_flash@Base 1.8.0
  lock_flash_option@Base 1.8.0
  map_file@Base 1.8.0
  md5_calculate@Base 1.8.0
+ md5_calculate_digest@Base 1.9.1
  process_chipfile@Base 1.8.0
  read_flash_cr@Base 1.8.0
  read_flash_sr@Base 1.8.0
@@ -89,6 +95,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_check_address_range_validity@Base 1.8.0
  stlink_check_address_range_validity_otp@Base 1.8.0
  stlink_checksum@Base 1.8.0
+ stlink_checksum_calculate@Base 1.9.1
  stlink_chip_id@Base 1.5.0
  stlink_chipid_get_params@Base 1.5.0
  stlink_close@Base 1.5.0
@@ -108,6 +115,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_flash_loader_init@Base 1.5.0
  stlink_flash_loader_run@Base 1.5.0
  stlink_flash_loader_write_to_sram@Base 1.5.0
+ stlink_flash_secure_enable@Base 1.9.1
  stlink_flashloader_start@Base 1.7.0
  stlink_flashloader_stop@Base 1.7.0
  stlink_flashloader_write@Base 1.7.0
@@ -119,9 +127,22 @@ libstlink.so.1 libstlink1 #MINVER#
 #MISSING: 1.6.1# stlink_fwrite_option_bytes_32bit@Base 1.6.0
  stlink_fwrite_sram@Base 1.5.0
  stlink_get_erased_pattern@Base 1.5.0
+ stlink_hw_capabilities@Base 1.9.1
+ stlink_hw_decode_version@Base 1.9.1
+ stlink_hw_lookup@Base 1.9.1
+ stlink_hw_major@Base 1.9.1
+ stlink_hw_of@Base 1.9.1
+ stlink_hw_parse_version@Base 1.9.1
+ stlink_hw_table@Base 1.9.1
  stlink_is_core_halted@Base 1.5.0
+ stlink_is_secure_flash_addr@Base 1.9.1
  stlink_jtag_reset@Base 1.5.0
  stlink_load_device_params@Base 1.5.0
+ stlink_log_get_level@Base 1.9.1
+ stlink_log_open_level@Base 1.9.1
+ stlink_log_set_handler@Base 1.9.1
+ stlink_log_set_level@Base 1.9.1
+ stlink_log_unfiltered@Base 1.9.1
  stlink_mwrite_flash@Base 1.5.0
  stlink_mwrite_sram@Base 1.5.0
  stlink_open_remote@Base 1.9.0
@@ -131,6 +152,10 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_print_data@Base 1.5.0
  stlink_probe_usb@Base 1.5.0
  stlink_probe_usb_free@Base 1.5.0
+ stlink_progress_event@Base 1.9.1
+ stlink_progress_file@Base 1.9.1
+ stlink_progress_page_erased@Base 1.9.1
+ stlink_progress_write@Base 1.9.1
  stlink_q@Base 1.5.0
  stlink_read_all_regs@Base 1.5.0
  stlink_read_all_unsupported_regs@Base 1.5.0
@@ -147,6 +172,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_read_option_bytes_gx@Base 1.8.0
  stlink_read_option_control_register1_32@Base 1.7.0
  stlink_read_option_control_register1_f7@Base 1.7.0
+ stlink_read_option_control_register2_32@Base 1.9.1
  stlink_read_option_control_register32@Base 1.7.0
 #MISSING: 1.8.0# stlink_read_option_control_register_Gx@Base 1.7.0
  stlink_read_option_control_register_f0@Base 1.8.0
@@ -157,12 +183,14 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_read_option_control_register_wb@Base 1.8.0
  stlink_read_reg@Base 1.5.0
  stlink_read_unsupported_reg@Base 1.5.0
+ stlink_register_chipid@Base 1.9.1
  stlink_remote_serve@Base 1.9.0
  stlink_reset@Base 1.5.0
  stlink_run@Base 1.5.0
  stlink_run_at@Base 1.5.0
  stlink_serial@Base 1.7.0
  stlink_set_hw_bp@Base 1.5.0
+ stlink_set_progress_handler@Base 1.9.1
  stlink_set_swdclk@Base 1.5.0
  stlink_soft_reset@Base 1.7.0
  stlink_stat@Base 1.5.0
@@ -189,6 +217,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_write_option_bytes@Base 1.6.0
  stlink_write_option_bytes_boot_add32@Base 1.7.0
  stlink_write_option_control_register1_32@Base 1.7.0
+ stlink_write_option_control_register2_32@Base 1.9.1
  stlink_write_option_control_register32@Base 1.7.0
  stlink_write_otp@Base 1.8.0
  stlink_write_reg@Base 1.5.0

@@ -46,7 +46,8 @@ enum flash_area {
     FLASH_OPTION_BYTES = 3,
     FLASH_OPTION_BYTES_BOOT_ADD = 4,
     FLASH_OPTCR = 5,
-    FLASH_OPTCR1 = 6
+    FLASH_OPTCR1 = 6,
+    FLASH_OPTCR2 = 7
 };
 
 struct flash_opts {
