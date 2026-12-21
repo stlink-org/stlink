@@ -7,7 +7,7 @@ on:
     branches: [master, develop, testing]
 
 jobs:
-  # Linux builds with GCC and Clang on Ubuntu 22.04 and 24.04
+  # Linux builds with GCC and Clang on Ubuntu 22.04, 24.04 and 26.04
   linux_64_bit:
     strategy:
       fail-fast: false
@@ -72,6 +72,33 @@ jobs:
             cc: clang-18
             cxx: clang++-18
             packages: clang-18
+
+          # === Ubuntu 26.04 (Resolute Raccoon) ===
+          # GCC versions
+          - name: Ubuntu26.04_x64 gcc15
+            os: ubuntu-26.04
+            cc: gcc-15
+            cxx: g++-15
+            packages: gcc-15 g++-15
+
+          # Clang versions
+          - name: Ubuntu26.04_x64 clang20
+            os: ubuntu-26.04
+            cc: clang-20
+            cxx: clang++-20
+            packages: clang-20
+
+          - name: Ubuntu26.04_x64 clang21
+            os: ubuntu-26.04
+            cc: clang-21
+            cxx: clang++-21
+            packages: clang-21
+
+          - name: Ubuntu26.04_x64 clang22
+            os: ubuntu-26.04
+            cc: clang-22
+            cxx: clang++-22
+            packages: clang-22
 
     name: ${{ matrix.config.name }}
     runs-on: ${{ matrix.config.os }}

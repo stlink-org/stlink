@@ -2,7 +2,7 @@
 
 # v1.9.1
 
-Release date: 2026-12-xx
+Release date: 2026-12-31
 
 Updated system requirements:
 - C-Standard: C17 (ISO/IEC 9899:2018)
@@ -17,6 +17,8 @@ Features:
 - [stlink-lib] `stlink_md5_calculate()` and `stlink_checksum_calculate()` return the MD5 digest and checksum of a mapped file instead of printing them ([#1474](https://github.com/stlink-org/stlink/issues/1474))
 - [stlink-lib] The `STLINK_F_*` feature flags are set according to the hardware generation and firmware version of the ST-LINK; new flags `STLINK_F_HAS_TARGET_VOLTAGE` and `STLINK_F_HAS_NRST` ([#1474](https://github.com/stlink-org/stlink/issues/1474))
 - [doc] API documentation of stlink-lib, generated with Doxygen (`-DSTLINK_GENERATE_API_DOCS=ON`) ([#1474](https://github.com/stlink-org/stlink/issues/1474), commits [#b7a27bd](https://github.com/stlink-org/stlink/commit/b7a27bda980d7ace513d6fcef70c6060bb82f9cb), [#6d4d4b3](https://github.com/stlink-org/stlink/commit/6d4d4b3cad7375ee52f01d427993128e618c1289))
+- [st-flash] Access to the option control registers FLASH_OPTCR1 of STM32F42x/F43x/F469/F479 (`--area=optcr1`) and FLASH_OPTCR2 of STM32F72x/F73x (`--area=optcr2`) ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a), [#898bc10](https://github.com/stlink-org/stlink/commit/898bc10e78eaa0b529329b8e072bc29be015fd4c))
+- [stlink-lib] STM32H5/C5: option bytes can be read and written (FLASH_OPTSR_PRG with OPTSTRT); a value that changes PRODUCT_STATE (H5) or RDP_LEVEL (C5) is refused ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#898bc10](https://github.com/stlink-org/stlink/commit/898bc10e78eaa0b529329b8e072bc29be015fd4c), [#9bedf36](https://github.com/stlink-org/stlink/commit/9bedf3621ea687f1f9a333447223483842561333))
 - [stlink-lib] New header `stlink_api.h` with the macros `STLINK_API`, `STLINK_LOCAL` and `STLINK_DEPRECATED()`; the functions of the public API are marked with `STLINK_API`, the shared library exports the same symbols as before (MinGW: linked with `--export-all-symbols`) ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Accessor functions for the target description of a device handle (`stlink_get_flash_size()`, `stlink_get_chip_ID()`, `stlink_get_version()`, ...) and the setters `stlink_set_verbose()`, `stlink_set_skip_erased_tail()`, `stlink_set_flash_size()`; applications no longer need to access the fields of `stlink_t` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] New `stlink_read_mem()` reads target memory of any length from any address into a buffer of the application ([#1519](https://github.com/stlink-org/stlink/issues/1519))
@@ -27,9 +29,13 @@ Features:
 - [stlink-lib] New `stlink_lib_version()` returns the version of the library at run time ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] New header `stlink_error.h`: `stlink_last_error()`, `stlink_clear_error()` and `stlink_error_string()` report the category of the last error of a handle (USB/st-server, target access, timeout, flash, not supported, parameter, file); the return values of the functions are unchanged ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] pkg-config file `stlink.pc` and CMake package (`find_package(stlink)`, targets `stlink::stlink-shared`/`stlink::stlink-static`) are installed ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [stlink-lib] New `stlink_register_chipid()` adds devices to the chip database without chip description files ([#1523](https://github.com/stlink-org/stlink/issues/1523), commit [#9041b69](https://github.com/stlink-org/stlink/commit/9041b691a903fccbd6fc29ab33347b2c66ad90d7))
+- Added support for STM32H5E4/H5E5/H5F4/H5F5 (DEV_ID 0x47A) with 8 KB sectors and up to 256 sectors per bank ([#1529](https://github.com/stlink-org/stlink/pull/1529))
+- Added support for STM32U3 series and SRAM flash loaders for STM32L5, STM32U3 and STM32U5 (burst programming on U3/U5) ([#1532](https://github.com/stlink-org/stlink/pull/1532))
 
 Updates & changes:
 
+- [general] CI: Linux builds and tests also on Ubuntu 26.04 with GCC 15 and Clang 20, 21 and 22
 - [stlink-gui] Migrated from GTK3 to GTK4 (>= 4.6)
 - [stlink-lib] Logging: no direct output of the library to stdout/stderr, the open functions no longer override the log level, lines of parallel probes no longer mix, spdlog wrapper removed; the tools set their log level right after parsing the options ([#1474](https://github.com/stlink-org/stlink/issues/1474))
 - [stlink-lib] `md5_calculate()` and `stlink_checksum()` are deprecated ([#1474](https://github.com/stlink-org/stlink/issues/1474))
@@ -37,6 +43,8 @@ Updates & changes:
   - Firmware dependent functions are only used where supported: 512 byte 8 bit writes from STLINK-V3 J6, target voltage from ST-LINK/V2 J13, access port initialisation from ST-LINK/V2 J28
 - [st-server] Remote protocol version 1.9.1: st-server and the tools must be of the same release ([#1474](https://github.com/stlink-org/stlink/issues/1474))
 - [general] Coding conventions applied to the whole code base ([#1474](https://github.com/stlink-org/stlink/issues/1474))
+- [general] The MSVC build script also creates the binary package ([#1516](https://github.com/stlink-org/stlink/pull/1516))
+- [debian] Packaging updated to the Debian package 1.9.0-1: debhelper compat 14, Standards-Version 4.7.4, install path of the configs, symbols file (commit [#ab07acf](https://github.com/stlink-org/stlink/commit/ab07acf8ab4d738b3749be9db59545cdd92eed8b))
 - [stlink-lib] Binary compatibility with v1.9.0 (`libstlink.so.1`) restored: layout of `flash_loader_t`, signatures of `calculate_F4_sectornum()`/`calculate_F7_sectornum()` (now documented as deprecated) and the export of `_parse_version()`; `STM32_FLASH_TYPE_L5_U5` is a deprecated alias of `STM32_FLASH_TYPE_L5`, STM32U5 devices report `STM32_FLASH_TYPE_U5` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Deprecated with a compiler warning: `md5_calculate()`, `stlink_checksum()`, `ugly_init()`, `stlink_v1_open()` (use `stlink_open_usb()`), `ugly_log()`, `init_chipids()`, `map_file()`, `unmap_file()`, `arg_parse_freq()`, `read_uint16()`, `write_uint16()`, `read_uint32()` and `write_uint32()` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Internal functions added since v1.9.0 (`stlink_hw_*`, `stlink_progress_*` except `stlink_set_progress_handler()`, `stlink_log_open_level()`, `stlink_log_unfiltered()`, `calculate_L4_dualbank()`, `get_stm32l5_u3_u5_flash_*()`, `is_flash_waiting_for_data_write()`) are not exported from the shared library ([#1519](https://github.com/stlink-org/stlink/issues/1519))
@@ -48,9 +56,21 @@ Updates & changes:
 - [general] Hardware-free tests `test-aliases`, `test-target_info`, `test-read_mem`, `test-usb-list` and `test-error` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] `.git-blame-ignore-revs` for whitespace-only commits; CONTRIBUTING: hint for `git blame`, lines of at most 120 characters ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] getopt: SPDX license identifier; debian/copyright: clause 3 of the license named "Intel Corporation" ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [doc] Contribution guidelines: forks are created from and kept up to date with the `testing` branch ([#1522](https://github.com/stlink-org/stlink/pull/1522))
+- [stlink-lib] The ST-LINK status codes 0x08, 0x09 and 0x42 are named in the log; a failed SWD entry without an answering target is reported with hints (power, VCC sense, wiring) ([#1528](https://github.com/stlink-org/stlink/pull/1528))
+- [stlink-lib] STM32L5 and STM32U5 are separate flash types; DMA stop and restore fixed for STM32U5, voltage scaling only on STM32L5; watchdog stop in debug mode and access to the option control registers for L5/U3/U5 ([#1532](https://github.com/stlink-org/stlink/pull/1532))
 
 Fixes:
 
+- [stlink-lib] Watchdogs are frozen during debug through the correct DBGMCU freeze registers on STM32F0/C0, F3/G4, C5/H5, L5/U5, H7 (WWDG1) and WL3x ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#d2db168](https://github.com/stlink-org/stlink/commit/d2db168b72e3c3f460a4abf99b7703bcb4b4162f), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d))
+- [st-trace] Trace port configuration per family: SWO and SWTF funnel on STM32H7 (no TPIU at 0xE0040000), correct DBGMCU_CR addresses for H7, C5/H5 and L5/U5, DBG_SLEEP no longer set on H5/L5/U5, prescaler read from SWO_CODR on H7 ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#d2db168](https://github.com/stlink-org/stlink/commit/d2db168b72e3c3f460a4abf99b7703bcb4b4162f), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
+- [stlink-lib] Corrected register constants (L1 DMAEN mask, L4 CR_OPBITS and OPTR DBANK, H5 OPTKEYR, L5 NSSR OPTWERR, WB/WL DMAEN masks) and chip data (dev_type, ref_manual_id, option_base, dualbank and swo flags) ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#d2db168](https://github.com/stlink-org/stlink/commit/d2db168b72e3c3f460a4abf99b7703bcb4b4162f), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
+- [stlink-lib] DMA clocks are gated through the correct RCC registers on STM32H5/U5, the L5 DMA mask includes DMAMUX1EN ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
+- [stlink-lib] Flash error masks per chip with one helper for clearing and checking; on STM32H7 only programming and erase errors fail the check, CRCRDERR is cleared on chip id 0x450 ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#898bc10](https://github.com/stlink-org/stlink/commit/898bc10e78eaa0b529329b8e072bc29be015fd4c), [#9bedf36](https://github.com/stlink-org/stlink/commit/9bedf3621ea687f1f9a333447223483842561333))
+- [stlink-lib] Flash erase: STM32H7A3/H7B0/H7B3 with the SSN field and 8 KB sectors; mass erase covers bank 2 of dual-bank F4 and F76x/F77x; dual-bank sector layout of F76x/F77x when nDBANK is cleared; L4/L4+ bank mode by device and flash size with 8 KB pages in single-bank mode; NSBKER stays cleared on L5 in single-bank mode ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#c5685d2](https://github.com/stlink-org/stlink/commit/c5685d2d71c0952489916724b9f4133cfde6f8e1))
+- [stlink-lib] STM32L1: OPTVERRUSR is checked on Cat.3 to Cat.6 devices only; `lock_flash_option()` and `is_flash_option_locked()` check their register reads ([#1513](https://github.com/stlink-org/stlink/issues/1513), commits [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a), [#898bc10](https://github.com/stlink-org/stlink/commit/898bc10e78eaa0b529329b8e072bc29be015fd4c))
+- [st-util] Flash regions of STM32F7 and F42x/F43x are built from the sector layout ([#1513](https://github.com/stlink-org/stlink/issues/1513), commit [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
+- [st-trace] Wrong DBGMCU register address used for STM32L5/U5/H5 ([#1518](https://github.com/stlink-org/stlink/pull/1518))
 - [st-server] Requests for backend functions the local backend does not implement (e.g. JTAG mode with the libusb backend) are answered with an error instead of crashing st-server ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] `stlink_set_swdclk()` and the special register functions return -1 instead of calling a NULL pointer if the backend does not implement them (legacy ST-LINK/V1 backend); the same applies to the trace functions ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] `stlink_parse_ihex()`: files with a single data byte are accepted, data records of length 0 no longer cause an out-of-bounds write, records beyond 4 GiB are rejected ([#1519](https://github.com/stlink-org/stlink/issues/1519))
@@ -67,6 +87,13 @@ Fixes:
 - [stlink-gui] Failed memory reads are detected ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-flash] `--flash` is rejected if the flash would end beyond the 32 bit address space ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-util] Semihosting reads above 6 KiB are split into 6 KiB blocks ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [stlink-lib] F4 sector number calculation for F413 and F423 ([#1521](https://github.com/stlink-org/stlink/pull/1521))
+- [stlink-lib] F2/F4: sector erase above 512 KB of single-bank devices and in bank 2 of dual-bank devices ([#1521](https://github.com/stlink-org/stlink/pull/1521), commit [#2f609b8](https://github.com/stlink-org/stlink/commit/2f609b81fb78106fa7f660594925950844818294))
+- [general] The RPM package no longer claims the /lib directories; the installation failed where /lib is a symlink (e.g. AlmaLinux 10) ([#1524](https://github.com/stlink-org/stlink/issues/1524), commit [#82ad892](https://github.com/stlink-org/stlink/commit/82ad892d71e909f74a579cb7f980fa902dd0e0ce))
+- [st-flash] [st-util] The flash loader faulted on firmware that forbids execution from SRAM: the target is reset and the core halted at the reset vector before writing (st-flash: unless `--hot-plug` or `--connect-under-reset` is given); man pages updated ([#1530](https://github.com/stlink-org/stlink/issues/1530), commits [#465e0ae](https://github.com/stlink-org/stlink/commit/465e0aea31d65f62c903c3e92eb2acb115db4e0c), [#2cd8129](https://github.com/stlink-org/stlink/commit/2cd81297be79a19a9303a0bb60e26361692e5864))
+- [st-util] GDB unwinds exception frames from the process stack (msp/psp described in the m-system feature) ([#1530](https://github.com/stlink-org/stlink/issues/1530), commit [#2cd8129](https://github.com/stlink-org/stlink/commit/2cd81297be79a19a9303a0bb60e26361692e5864))
+- [stlink-lib] Only ST-LINK devices are opened, other ST USB devices are skipped ([#1531](https://github.com/stlink-org/stlink/issues/1531), commit [#17289dd](https://github.com/stlink-org/stlink/commit/17289ddd293301ea473e054a5db4df388b31a579))
+- [stlink-lib] Undefined behaviour in the definition of `STM32_REG_DHCSR_DBGKEY` (shift into the sign bit of `int`) ([#1533](https://github.com/stlink-org/stlink/pull/1533))
 
 
 # v1.9.0
