@@ -47,8 +47,8 @@ on one probe cannot block another probe behind the same server process.
 
 ## Protocol
 
-All integer fields are little-endian and encoded with `read_uint32()` and
-`write_uint32()`.
+All integer fields are little-endian and encoded with `stlink_read_uint32()` and
+`stlink_write_uint32()`.
 
 Handshake, server to client:
 
@@ -155,7 +155,9 @@ target on each server start. This still relies on `NRST` being wired, as local
 SWO/SWV trace works over the remote backend. `trace_enable`/`trace_disable` are
 plain RPCs; `trace_read` is a variable-length read where the reply's `ret` is
 the captured byte count and the payload carries the bytes (0 = none available).
-`st-trace --remote HOST:PORT` then behaves like the local tool.
+`st-trace --remote HOST:PORT` then behaves like the local tool. Applications
+call them through `stlink_trace_enable()`, `stlink_trace_disable()` and
+`stlink_trace_read()` (`swo_trace.h`), locally and remotely alike.
 
 Unlike flash and debug, trace is **best-effort**. It is a continuous stream and
 the ST-LINK has a finite trace FIFO, so every `trace_read` poll is a network

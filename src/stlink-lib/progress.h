@@ -18,7 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <stlink.h>
+#include "stlink.h"
 
 #include "map_file.h"
 
@@ -40,6 +40,7 @@ extern "C" {
  * @param event        the event
  * @param verbose_only print to stdout only if sl->verbose >= 1 (as before for these call sites)
  */
+STLINK_LOCAL
 void stlink_progress_event(stlink_t *sl, enum stlink_progress_event event, bool verbose_only);
 
 /**
@@ -50,6 +51,7 @@ void stlink_progress_event(stlink_t *sl, enum stlink_progress_event event, bool 
  * @param total        amount to write
  * @param verbose_only print to stdout only if sl->verbose >= 1
  */
+STLINK_LOCAL
 void stlink_progress_write(stlink_t *sl, enum stlink_progress_unit unit, uint32_t done, uint32_t total,
                            bool verbose_only);
 
@@ -59,14 +61,17 @@ void stlink_progress_write(stlink_t *sl, enum stlink_progress_unit unit, uint32_
  * @param addr start address of the page
  * @param size size of the page in bytes
  */
+STLINK_LOCAL
 void stlink_progress_page_erased(stlink_t *sl, uint32_t addr, uint32_t size);
 
 /**
- * Report a file to be written, with its size, MD5 digest and checksum (STLINK_PROGRESS_FILE).
- * @param sl   device handle
- * @param path path of the file
- * @param mf   the mapped file
+ * @brief  Report a file to be written, with its size, MD5 digest and checksum (STLINK_PROGRESS_FILE).
+ * @param  sl   device handle
+ * @param  path path of the file
+ * @param  mf   the mapped file
+ * @retval None
  */
+STLINK_LOCAL
 void stlink_progress_file(stlink_t *sl, const char *path, const mapped_file_t *mf);
 
 /** @} */

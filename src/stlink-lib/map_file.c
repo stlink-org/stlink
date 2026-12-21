@@ -13,6 +13,13 @@
 
 
 #include "map_file.h"
+
+#ifdef STLINK_HAVE_SYS_MMAN_H
+    #include <sys/mman.h> // use system-header
+#else
+    #include <sys_mmap.h> // implemented fallback
+#endif
+
 #include "logging.h"
 #include "read_write.h"
 
@@ -29,6 +36,18 @@
 /* Limit the block size to compare to 0x1800 as anything larger will stall the
  * STLINK2 Maybe STLINK V1 needs smaller value!
  */
+
+/**
+  * @brief  Compare a mapped file with the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  mf   The mapped file
+  * @param  addr Address of the first byte to compare
+  * @retval 0 if the memory matches, -1 at the first difference or if the target
+  *         memory could not be read
+  * @note   The result of stlink_read_mem32() was ignored. After a failed read
+  *         the buffer still held earlier data, e.g. the last block written to
+  *         the target, so the comparison could report a match.
+  */
 int32_t check_file(stlink_t *sl, mapped_file_t *mf, stm32_addr_t addr) {
     uint32_t off;
     uint32_t n_cmp = sl->flash_pgsz;
@@ -52,7 +71,10 @@ int32_t check_file(stlink_t *sl, mapped_file_t *mf, stm32_addr_t addr) {
             aligned_size = (cmp_size + 4) & ~(4 - 1);
         }
 
-        stlink_read_mem32(sl, addr + off, (uint16_t) aligned_size);
+        if(stlink_read_mem32(sl, addr + off, (uint16_t) aligned_size)) {
+            ELOG("Failed to read target memory at %#010x for verification\n", addr + off);
+            return (-1);
+        }
 
         if(memcmp(sl->q_buf, mf->base + off, cmp_size)) {
             return (-1);
@@ -62,7 +84,13 @@ int32_t check_file(stlink_t *sl, mapped_file_t *mf, stm32_addr_t addr) {
     return (0);
 }
 
-int32_t map_file(mapped_file_t *mf, const char *path) {
+/**
+ * @brief  Map a file into memory for reading.
+ * @param  mf   receives the mapping; release it with stlink_unmap_file()
+ * @param  path the file, at most 1 GiB on 32 bit systems
+ * @retval 0 on success, -1 on error (logged)
+ */
+int32_t stlink_map_file(mapped_file_t *mf, const char *path) {
     int32_t error = -1;
     struct stat st;
 
@@ -103,8 +131,34 @@ on_error:
     return (error);
 }
 
-void unmap_file(mapped_file_t *mf) {
+/**
+ * @brief  Release a mapping created by stlink_map_file().
+ * @param  mf the mapping, invalid afterwards
+ * @retval None
+ */
+void stlink_unmap_file(mapped_file_t *mf) {
     munmap((void *)mf->base, mf->len);
     mf->base = (unsigned char *)MAP_FAILED;
     mf->len = 0;
+}
+
+/**
+ * @brief  Map a file into memory for reading (deprecated name).
+ * @param  mf   receives the mapping
+ * @param  path the file
+ * @retval 0 on success, -1 on error (logged)
+ * @note   Kept for binary and source compatibility with v1.9.0, see stlink_map_file().
+ */
+int32_t map_file(mapped_file_t *mf, const char *path) {
+    return (stlink_map_file(mf, path));
+}
+
+/**
+ * @brief  Release a mapping created by stlink_map_file() (deprecated name).
+ * @param  mf the mapping, invalid afterwards
+ * @retval None
+ * @note   Kept for binary and source compatibility with v1.9.0, see stlink_unmap_file().
+ */
+void unmap_file(mapped_file_t *mf) {
+    stlink_unmap_file(mf);
 }

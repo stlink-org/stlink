@@ -20,6 +20,7 @@
 #include "progress.h"
 #include "read_write.h"
 #include "stlink.h"
+#include "stlink_error_internal.h"
 #include "stm32.h"
 
 
@@ -551,31 +552,93 @@ int32_t stlink_flash_loader_write_to_sram(stlink_t *sl, stm32_addr_t* addr, uint
     return (0); // success
 }
 
-int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t target, const uint8_t* buf, uint32_t size) {
-    struct stlink_reg rr;
-    uint32_t timeout;
-    uint32_t flash_base = 0;
-    uint32_t dhcsr, dfsr, cfsr, hfsr;
-    uint16_t padded_size = size;
-    uint8_t pad_modulo;
-
+/**
+  * @brief  Private Helper Function
+  *         Get the number of bytes the SRAM flash loader of the device
+  *         programs in one step.
+  * @param  sl Pointer to the stlink context
+  * @retval Block size in bytes, 1 for devices without a flash loader
+  * @note   Taken from the copy loops of the loader sources in flashloaders/:
+  *         half-words in stm32f0.s (STM32F0/F1/F3), words in stm32f4.s,
+  *         stm32f7.s and stm32lx.s (STM32L0/L1), double-words in stm32l4.s,
+  *         stm32l5.s and stm32u3.s (regular programming), quad-words in
+  *         stm32h5.s, stm32u5.s and stm32wb0.s. The burst programming of
+  *         stm32u3.s/stm32u5.s only takes whole 128 byte blocks. The low
+  *         voltage loaders stm32f4lv.s and stm32f7lv.s program single bytes
+  *         and stop at the end of the data.
+  */
+static uint8_t get_flash_loader_block_size(stlink_t *sl) {
     switch (sl->flash_type) {
     case STM32_FLASH_TYPE_WB0:
     case STM32_FLASH_TYPE_H5:
     case STM32_FLASH_TYPE_U5:
-        pad_modulo = 16; // H5/U5 programs a 128-bit quad-word at a time
-        break;
+        return (16);
+    case STM32_FLASH_TYPE_L4:
     case STM32_FLASH_TYPE_L5:
     case STM32_FLASH_TYPE_U3:
-        pad_modulo = 8;
+        return (8);
+    case STM32_FLASH_TYPE_F2_F4:
+    case STM32_FLASH_TYPE_F7:
+    case STM32_FLASH_TYPE_L0_L1:
+        return (4);
+    case STM32_FLASH_TYPE_F0_F1_F3:
+    case STM32_FLASH_TYPE_F1_XL:
+        return (2);
+    default:
+        return (1);
+    }
+}
+
+/**
+  * @brief  Program one block with the flash loader and wait for it to finish.
+  * @param  sl     Pointer to the stlink context
+  * @param  fl     Flash loader, see stlink_flash_loader_init()
+  * @param  target Destination address in flash
+  * @param  buf    Data, @p size bytes
+  * @param  size   Number of bytes, at most the size of the loader buffer
+  * @retval 0 on success, -1 on error or timeout
+  * @note   The loaders program whole blocks (get_flash_loader_block_size()),
+  *         so for a @p size that is not a multiple of the block they also
+  *         program the bytes behind the data up to the end of the last block.
+  *         The buffer in SRAM is therefore completed to a whole block with the
+  *         erased value, so no stale SRAM content is programmed there. The H5,
+  *         L5, U3, U5 and WB0 loaders expect a whole number of blocks, the
+  *         others get @p size and stop after the block that contains the last
+  *         byte.
+  *         The 500 ms wait for the loader is measured as elapsed time: a
+  *         precomputed deadline failed when time_ms() wrapped around in
+  *         between, and the run was reported as an error.
+  * @note   A loader that does not stop within 500 ms is recorded as
+  *         STLINK_ERR_TIMEOUT, a loader that did not program all bytes as
+  *         STLINK_ERR_FLASH (see stlink_last_error()). The register reads for
+  *         the diagnostic output that follow may overwrite the category if
+  *         they fail as well.
+  */
+int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t target, const uint8_t* buf, uint32_t size) {
+    struct stlink_reg rr;
+    uint32_t start;
+    bool halted = false;
+    uint32_t flash_base = 0;
+    uint32_t dhcsr, dfsr, cfsr, hfsr;
+    uint16_t padded_size = size; // bytes in the loader buffer
+    uint16_t count = size;       // bytes to program, passed in r2
+    uint8_t block_size = get_flash_loader_block_size(sl);
+
+    uint16_t unaligned_cnt = size % block_size;
+    if (unaligned_cnt) {
+        padded_size = size + (block_size - unaligned_cnt);
+    }
+
+    switch (sl->flash_type) {
+    case STM32_FLASH_TYPE_WB0:
+    case STM32_FLASH_TYPE_H5:
+    case STM32_FLASH_TYPE_L5:
+    case STM32_FLASH_TYPE_U3:
+    case STM32_FLASH_TYPE_U5:
+        count = padded_size; // these loaders expect whole blocks
         break;
     default:
-        pad_modulo = 1;
         break;
-    }
-    uint16_t unaligned_cnt = size % pad_modulo;
-    if (unaligned_cnt) {
-        padded_size = size + (pad_modulo - unaligned_cnt);
     }
 
     DLOG("Running flash loader, write address:%#x, size: %u, padded_size: %u\n", target, size, padded_size);
@@ -595,7 +658,7 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
     /* Setup core */
     stlink_write_reg(sl, fl->buf_addr, 0);     // source
     stlink_write_reg(sl, target, 1);           // target
-    stlink_write_reg(sl, padded_size, 2);      // count
+    stlink_write_reg(sl, count, 2);            // count
     stlink_write_reg(sl, flash_base, 3);       // flash register base
                                                // only used on VL/F1_XL and L5/U3/U5, but harmless for others
     stlink_write_reg(sl, fl->loader_addr, 15); // pc register
@@ -620,18 +683,19 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
  */
 
     // wait until done (reaches breakpoint)
-    timeout = time_ms() + 500;
-    while (time_ms() < timeout) {
+    start = time_ms();
+    while ((uint32_t)(time_ms() - start) < 500) {
         usleep(10000);
 
         if(stlink_is_core_halted(sl)) {
-            timeout = 0;
+            halted = true;
             break;
         }
     }
 
-    if(timeout) {
+    if(!halted) {
         ELOG("Flash loader run error\n");
+        stlink_set_error(sl, STLINK_ERR_TIMEOUT);
         goto error;
     }
 
@@ -639,14 +703,15 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
     stlink_read_reg(sl, 2, &rr);
 
     /*
-    * The chunk size for loading is not rounded. The flash loader
-    * subtracts the size of the written block (1-8 bytes) from
-    * the remaining size each time. A negative value may mean that
-    * several bytes garbage have been written due to the unaligned
-    * firmware size.
+    * The flash loader subtracts the size of the written block (1-16 bytes)
+    * from the remaining count each time. A count that is not a multiple of
+    * the block ends negative (down to -7 with the L4 loader); the bytes
+    * written behind the data come from the padding of the buffer, which
+    * holds the erased value.
     */
     if((int32_t) rr.r[2] > 0 || (int32_t) rr.r[2] < -7) {
-        ELOG("Flash loader write error at 0x%08X\n", target + padded_size - rr.r[2]);
+        ELOG("Flash loader write error at 0x%08X\n", target + count - rr.r[2]);
+        stlink_set_error(sl, STLINK_ERR_FLASH);
         goto error;
     }
 
@@ -783,6 +848,18 @@ static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
     stlink_write_debug32(sl, cr_reg, x);
 }
 
+/**
+  * @brief  Disable the DMAs of the target and back up their enable bits, or
+  *         restore the enable bits from the backup.
+  * @param  sl       Pointer to the stlink context
+  * @param  fl       Pointer to the flash loader state
+  * @param  bckpRstr 0: back up and disable, otherwise: restore the backup
+  * @retval None
+  * @note   flash_loader_t keeps the layout of v1.9.0 because the application
+  *         allocates it, so it holds the backup of the first RCC register only.
+  *         The backup of the further registers (STM32U5: AHB3ENR) is kept in
+  *         stlink_t::rcc_dma_bkp_ext, which the library allocates.
+  */
 static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
     uint32_t rcc[RCC_DMA_BKP_COUNT_MAX] = {0};
     uint32_t rcc_dma_mask[RCC_DMA_BKP_COUNT_MAX] = {0};
@@ -862,11 +939,13 @@ static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
     }
 
     for (uint8_t i = 0; i < rcc_count && i < RCC_DMA_BKP_COUNT_MAX; i++) {
+        uint32_t *bkp = (i == 0) ? &fl->rcc_dma_bkp : &sl->rcc_dma_bkp_ext[i - 1];
+
         if(!stlink_read_debug32(sl, rcc[i], &value)) {
             if(bckpRstr) {
-                value = (value & (~rcc_dma_mask[i])) | fl->rcc_dma_bkp[i];
+                value = (value & (~rcc_dma_mask[i])) | *bkp;
             } else {
-                fl->rcc_dma_bkp[i] = value & rcc_dma_mask[i];
+                *bkp = value & rcc_dma_mask[i];
                 value &= ~rcc_dma_mask[i];
             }
             stlink_write_debug32(sl, rcc[i], value);
@@ -1037,6 +1116,19 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
     return (0);
 }
 
+/**
+  * @brief  Program data into erased flash or OTP memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  fl   State from stlink_flashloader_start()
+  * @param  addr Destination address, aligned to the programming unit of the device
+  * @param  base Data, @p len bytes
+  * @param  len  Number of bytes
+  * @retval 0 on success, -1 on error
+  * @note   No byte behind @p base + @p len is read. A partial last programming
+  *         unit (word on STM32L0/L1, 64 byte block on STM32H7, loader block on
+  *         the devices with a flash loader) is completed with the erased value
+  *         (stlink_get_erased_pattern()).
+  */
 int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     uint32_t off;
     bool is_exclusively_otp = addr >= sl->otp_base && addr < sl->otp_base + sl->otp_size;
@@ -1125,6 +1217,7 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
         uint32_t val;
         uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
         uint32_t pagesize = (flash_regs_base == STM32_FLASH_L0_REGS_ADDR)? L0_WRITE_BLOCK_SIZE : L1_WRITE_BLOCK_SIZE;
+        uint8_t erased_pattern = stlink_get_erased_pattern(sl);
 
         DLOG("Starting %3u page write\n", len / sl->flash_pgsz);
 
@@ -1140,14 +1233,17 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
 
         // write remaining word in program memory
         for(; off < len; off += sizeof(uint32_t)) {
-            uint32_t data;
+            uint8_t word[sizeof(uint32_t)];
+            uint32_t chunk = (len - off < sizeof(word)) ? len - off : sizeof(word);
 
             if((off % sl->flash_pgsz) > (sl->flash_pgsz - 5)) {
                 stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1), (len / sl->flash_pgsz), false);
             }
 
-            write_uint32((unsigned char *)&data, *(uint32_t *)(base + off));
-            stlink_write_debug32(sl, addr + off, data);
+            // complete a partial last word with the erased value, no read behind base + len
+            memset(word, erased_pattern, sizeof(word));
+            memcpy(word, base + off, chunk);
+            stlink_write_debug32(sl, addr + off, stlink_read_uint32(word, 0));
 
             // wait for sr.busy to be cleared
             do {
@@ -1183,10 +1279,14 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
         }
         stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, true);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
+        uint8_t erased_pattern = stlink_get_erased_pattern(sl);
+
         for(off = 0; off < len;) {
             // Program STM32H7x with 64-byte Flash words
             uint32_t chunk = (len - off > 64) ? 64 : len - off;
             memcpy(sl->q_buf, base + off, chunk);
+            // complete a partial last block with the erased value, not with stale q_buf data
+            memset(sl->q_buf + chunk, erased_pattern, 64 - chunk);
             stlink_write_mem32(sl, addr + off, 64);
             wait_flash_busy(sl);
 

@@ -85,12 +85,27 @@ static int32_t enable_secure_flash_if(stlink_t *sl, const struct flash_opts *o, 
     return (stlink_flash_secure_enable(sl));
 }
 
+/**
+  * @brief  Entry point of st-flash: read, write or erase the target memory, or reset it.
+  * @param  ac Number of command line arguments
+  * @param  av Command line arguments
+  * @retval 0 on success, -1 on error
+  * @note   Writing the OTP area or a file into the option bytes does not start the core
+  *         (no image), so the target is reset afterwards, as after an erase. --reset then
+  *         adds no second reset.
+  * @note   The target description is read with the accessor functions of the library
+  *         (stlink_get_flash_base() etc.). --flash is set with stlink_set_flash_size(),
+  *         which rejects a size that makes the flash end beyond the 32 bit address
+  *         space; st-flash then ends with an error instead of working with range checks
+  *         that wrap around.
+  */
 int32_t main(int32_t ac, char** av) {
     stlink_t* sl = NULL;
     struct flash_opts o;
     int32_t err = -1;
     uint8_t * mem = NULL;
     int32_t getopt_ret;
+    bool reset_done = false; // set when a write has reset the target already
 
     o.size = 0;
 
@@ -107,7 +122,7 @@ int32_t main(int32_t ac, char** av) {
     stlink_log_set_level(o.log_level);
 
     printf("st-flash %s\n", STLINK_VERSION);
-    init_chipids(NULL);
+    stlink_init_chipids(NULL);
 
     if(o.remote) {
         sl = stlink_open_remote_str(o.log_level, o.remote, o.connect, o.freq);
@@ -117,19 +132,27 @@ int32_t main(int32_t ac, char** av) {
 
     if(sl == NULL) { return (-1); }
 
-    if(sl->flash_type == STM32_FLASH_TYPE_UNKNOWN) {
+    if(stlink_get_flash_type(sl) == STM32_FLASH_TYPE_UNKNOWN) {
         printf("Failed to connect to target\n");
         fprintf(stderr, "Failed to parse flash type or unrecognized flash type\n");
         goto on_error;
     }
 
-    if( o.flash_size != 0u && o.flash_size != sl->flash_size ) {
-        sl->flash_size = o.flash_size;
-        printf("Forcing flash size: --flash=0x%08X\n", sl->flash_size);
+    if( o.flash_size != 0u && o.flash_size != stlink_get_flash_size(sl) ) {
+        // rejected if the flash would end beyond the 32 bit address space
+        if(stlink_set_flash_size(sl, o.flash_size)) {
+            printf("Failed to force flash size: --flash=0x%08X exceeds the address space\n", o.flash_size);
+            goto on_error;
+        }
+
+        printf("Forcing flash size: --flash=0x%08X\n", stlink_get_flash_size(sl));
     }
 
-    sl->verbose = o.log_level;
-    sl->opt = o.opt;
+    if(stlink_set_verbose(sl, o.log_level) || stlink_set_skip_erased_tail(sl, o.opt != 0)) {
+        printf("Failed to set the options of the device\n");
+        goto on_error;
+    }
+
     const enum erase_type_t erase_type = o.mass_erase ? MASS_ERASE : SECTION_ERASE;
 
     connected_stlink = sl;
@@ -184,7 +207,15 @@ int32_t main(int32_t ac, char** av) {
             goto on_error;
         }
 
-        if((o.addr >= sl->flash_base) && (o.addr < sl->flash_base + sl->flash_size)) {
+        // after enable_secure_flash_if(): the secure alias changes the flash base
+        const stm32_addr_t flash_base = stlink_get_flash_base(sl);
+        const uint32_t flash_size = stlink_get_flash_size(sl);
+        const stm32_addr_t sram_base = stlink_get_SRAM_base(sl);
+        const uint32_t sram_size = stlink_get_SRAM_size(sl);
+        const stm32_addr_t option_base = stlink_get_option_base(sl);
+        const uint32_t option_size = stlink_get_option_size(sl);
+
+        if((o.addr >= flash_base) && (o.addr < flash_base + flash_size)) {
             if(o.format == FLASH_FORMAT_IHEX) {
                 err = stlink_mwrite_flash(sl, mem, size, o.addr, erase_type);
             } else {
@@ -195,7 +226,7 @@ int32_t main(int32_t ac, char** av) {
                 printf("stlink_fwrite_flash() == -1\n");
                 goto on_error;
             }
-        } else if((o.addr >= sl->sram_base) && (o.addr < sl->sram_base + sl->sram_size)) {
+        } else if((o.addr >= sram_base) && (o.addr < sram_base + sram_size)) {
             if(o.format == FLASH_FORMAT_IHEX) {
                 err = stlink_mwrite_sram(sl, mem, size, o.addr);
             } else {
@@ -206,13 +237,27 @@ int32_t main(int32_t ac, char** av) {
                 printf("stlink_fwrite_sram() == -1\n");
                 goto on_error;
             }
-        } else if((o.addr >= sl->option_base) && (o.addr < sl->option_base + sl->option_size)) {
-            err = stlink_fwrite_option_bytes(sl, o.filename, o.addr);
+        } else if((o.addr >= option_base) && (o.addr < option_base + option_size)) {
+            if(o.format == FLASH_FORMAT_IHEX) {
+                err = stlink_write_option_bytes(sl, o.addr, mem, size);
+            } else {
+                err = stlink_fwrite_option_bytes(sl, o.filename, o.addr);
+            }
 
             if(err == -1) {
                 printf("stlink_fwrite_option_bytes() == -1\n");
                 goto on_error;
             }
+
+            /* The option bytes hold no image to start. Reset as after an erase: this starts
+             * the firmware and loads the new option bytes on devices that load them at reset
+             * only. The reset of --reset below is skipped. */
+            if(stlink_reset(sl, RESET_AUTO)) {
+                err = -1;
+                printf("Failed to reset device\n");
+                goto on_error;
+            }
+            reset_done = true;
         } else if(o.area == FLASH_OPTION_BYTES) {
             if(o.val == 0) {
                 printf("attempting to set option byte to 0, abort.\n");
@@ -242,17 +287,31 @@ int32_t main(int32_t ac, char** av) {
 
             err = stlink_write_option_bytes_boot_add32(sl, o.val);
         } else if(o.area == FLASH_OTP) {
-            if(sl->otp_base == 0) {
+            if(stlink_get_OTP_base(sl) == 0) {
                 err = -1;
                 printf("OTP Write NOT implemented\n");
                 goto on_error;
             }
-            err = stlink_fwrite_flash(sl, o.filename,  o.addr, NO_ERASE);
+            if(o.format == FLASH_FORMAT_IHEX) {
+                err = stlink_write_otp(sl, o.addr, mem, size);
+            } else {
+                err = stlink_fwrite_flash(sl, o.filename,  o.addr, NO_ERASE);
+            }
 
             if(err == -1) {
                 printf("stlink_fwrite_flash() == -1\n");
                 goto on_error;
             }
+
+            /* OTP data holds no image to start, the core stays halted (in the flash loader on
+             * devices that use one). Reset as after an erase to start the firmware. The reset
+             * of --reset below is skipped. */
+            if(stlink_reset(sl, RESET_AUTO)) {
+                err = -1;
+                printf("Failed to reset device\n");
+                goto on_error;
+            }
+            reset_done = true;
         } else {
             err = -1;
             printf("Unknown memory region\n");
@@ -308,10 +367,16 @@ int32_t main(int32_t ac, char** av) {
                 goto on_error;
             }
 
-            if((o.size == 0) && (o.addr >= sl->flash_base) && (o.addr < sl->flash_base + sl->flash_size)) {
-                o.size = sl->flash_size;
-            } else if((o.size == 0) && (o.addr >= sl->sram_base) && (o.addr < sl->sram_base + sl->sram_size)) {
-                o.size = sl->sram_size;
+            // after enable_secure_flash_if(): the secure alias changes the flash base
+            const stm32_addr_t flash_base = stlink_get_flash_base(sl);
+            const uint32_t flash_size = stlink_get_flash_size(sl);
+            const stm32_addr_t sram_base = stlink_get_SRAM_base(sl);
+            const uint32_t sram_size = stlink_get_SRAM_size(sl);
+
+            if((o.size == 0) && (o.addr >= flash_base) && (o.addr < flash_base + flash_size)) {
+                o.size = flash_size;
+            } else if((o.size == 0) && (o.addr >= sram_base) && (o.addr < sram_base + sram_size)) {
+                o.size = sram_size;
             }
             err = stlink_fread(sl, o.filename, o.format == FLASH_FORMAT_IHEX, o.addr, o.size);
 
@@ -320,11 +385,11 @@ int32_t main(int32_t ac, char** av) {
                 goto on_error;
             }
         } else if(o.area == FLASH_OPTION_BYTES) {
-            uint32_t remaining_option_length = sl->option_size / 4;
+            uint32_t remaining_option_length = stlink_get_option_size(sl) / 4;
             DLOG("@@@@ Read %u (%#x) option bytes from %#10x\n",
                 remaining_option_length,
                 remaining_option_length,
-                sl->option_base);
+                stlink_get_option_base(sl));
 
             uint32_t option_byte = 0;
             err = stlink_read_option_bytes32(sl, &option_byte);
@@ -383,12 +448,12 @@ int32_t main(int32_t ac, char** av) {
                 printf("%08x\n",option_byte);
             }
         } else if(o.area == FLASH_OTP) {
-            if(sl->otp_base == 0) {
+            if(stlink_get_OTP_base(sl) == 0) {
                 err = -1;
                 printf("OTP Read NOT implemented\n");
                 goto on_error;
             }
-            err = stlink_fread(sl, o.filename, 0, sl->otp_base, sl->otp_size);
+            err = stlink_fread(sl, o.filename, 0, stlink_get_OTP_base(sl), stlink_get_OTP_size(sl));
             if(err == -1) {
                 printf("could not read OTP area (%d)\n", err);
                 goto on_error;
@@ -396,7 +461,8 @@ int32_t main(int32_t ac, char** av) {
         }
     }
 
-    if(o.reset) { stlink_reset(sl, RESET_AUTO); }
+    // the target is reset once: a write that reset it already is not reset again for --reset
+    if(o.reset && !reset_done) { stlink_reset(sl, RESET_AUTO); }
 
     stlink_run(sl, RUN_NORMAL);
 

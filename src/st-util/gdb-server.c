@@ -27,7 +27,7 @@
 #define REMOTE_OPTION 126
 
 // always update the FLASH_PAGE before each use, by calling stlink_calculate_pagesize
-#define FLASH_PAGE (sl->flash_pgsz)
+#define FLASH_PAGE (stlink_get_flash_pagesize(sl))
 
 static stlink_t *connected_stlink = NULL;
 
@@ -184,7 +184,7 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
             st->connect_mode = CONNECT_UNDER_RESET;
             break;
         case 'F':
-            st->freq = arg_parse_freq(optarg);
+            st->freq = stlink_arg_parse_freq(optarg);
             if(st->freq < 0) {
                 fprintf(stderr, "Can't parse a frequency: %s\n", optarg);
                 exit(EXIT_FAILURE);
@@ -218,6 +218,15 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
     return (0);
 }
 
+/**
+  * @brief  Entry point of st-util: open the ST-LINK and serve GDB connections.
+  * @param  argc Number of command line arguments
+  * @param  argv Command line arguments
+  * @retval 0 after the last GDB connection, 1 if no ST-LINK can be opened, the
+  *         target is not supported or the debug output cannot be configured
+  * @note   The target description is read with the accessor functions of the
+  *         library (stlink_get_chip_ID(), stlink_get_core_ID()).
+  */
 int32_t main(int32_t argc, char** argv) {
     stlink_t *sl = NULL;
     st_state_t state;
@@ -232,7 +241,7 @@ int32_t main(int32_t argc, char** argv) {
 
     printf("st-util %s\n", STLINK_VERSION);
 
-    init_chipids(NULL);
+    stlink_init_chipids(NULL);
 
     if(state.remote) {
         sl = stlink_open_remote_str(state.logging_level, state.remote, state.connect_mode, state.freq);
@@ -241,12 +250,17 @@ int32_t main(int32_t argc, char** argv) {
     }
     if(sl == NULL) { return (1); }
 
-    if(sl->chip_id == STM32_CHIPID_UNKNOWN) {
-        ELOG("Unsupported Target (Chip ID is %#010x, Core ID is %#010x).\n", sl->chip_id, sl->core_id);
+    if(stlink_get_chip_ID(sl) == STM32_CHIPID_UNKNOWN) {
+        ELOG("Unsupported Target (Chip ID is %#010x, Core ID is %#010x).\n",
+             stlink_get_chip_ID(sl), stlink_get_core_ID(sl));
         return (1);
     }
 
-    sl->verbose = 0;
+    if(stlink_set_verbose(sl, 0)) {
+        ELOG("Failed to set the debug output of the device\n");
+        return (1);
+    }
+
     connected_stlink = sl;
 
 #if defined(_WIN32)
@@ -257,7 +271,7 @@ int32_t main(int32_t argc, char** argv) {
     signal(SIGSEGV, &cleanup);
 #endif
 
-    DLOG("Chip ID is %#010x, Core ID is %#08x.\n", sl->chip_id, sl->core_id);
+    DLOG("Chip ID is %#010x, Core ID is %#08x.\n", stlink_get_chip_ID(sl), stlink_get_core_ID(sl));
 
 #if defined(_WIN32)
     WSADATA wsadata;
@@ -364,11 +378,14 @@ static const char* const target_description =
   * @note   The block sizes come from stlink_calculate_pagesize(), so the regions
   *         follow the flash size and the bank mode of the connected chip instead
   *         of a fixed layout. Neighbouring blocks of equal size form one region.
+  * @note   stlink_calculate_pagesize() stores the size of the last block in
+  *         stlink_t::flash_pgsz; the previous value is written back directly,
+  *         as the library has no setter for it.
   */
 static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
-    uint32_t pgsz = sl->flash_pgsz; // stlink_calculate_pagesize() overwrites it
-    uint32_t end = sl->flash_base + sl->flash_size;
-    uint32_t addr = sl->flash_base;
+    uint32_t pgsz = stlink_get_flash_pagesize(sl); // stlink_calculate_pagesize() overwrites it
+    uint32_t end = stlink_get_flash_base(sl) + stlink_get_flash_size(sl);
+    uint32_t addr = stlink_get_flash_base(sl);
     uint32_t used = 0;
 
     buf[0] = '\0';
@@ -399,7 +416,7 @@ static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
         used += (uint32_t) len;
     }
 
-    sl->flash_pgsz = pgsz;
+    sl->flash_pgsz = pgsz; // restore, the library has no setter for the page size
 }
 
 /**
@@ -409,65 +426,68 @@ static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
   * @note   F7 and F42x/F43x take their flash regions from make_flash_regions(),
   *         because the sector layout of these chips depends on the flash size
   *         and on the bank mode.
+  * @note   The target description is read with the accessor functions of the
+  *         library (stlink_get_chip_ID(), stlink_get_flash_size(), ...).
   */
 char* make_memory_map(stlink_t *sl) {
     // this will be freed in serve()
     const uint32_t sz = 4096;
     char* map = malloc(sz);
     char flash_regions[1024];
+    const uint32_t chip_id = stlink_get_chip_ID(sl);
     map[0] = '\0';
 
-    if(sl->chip_id == STM32_CHIPID_F4 ||
-        sl->chip_id == STM32_CHIPID_F446 ||
-        sl->chip_id == STM32_CHIPID_F411xx) {
+    if(chip_id == STM32_CHIPID_F4 ||
+        chip_id == STM32_CHIPID_F446 ||
+        chip_id == STM32_CHIPID_F411xx) {
         snprintf(map, sz, memory_map_template_F4,
-                 sl->sram_size);
-    } else if(sl->chip_id == STM32_CHIPID_F4_DE) {
+                 stlink_get_SRAM_size(sl));
+    } else if(chip_id == STM32_CHIPID_F4_DE) {
         snprintf(map, sz, "%s", memory_map_template_F4_DE);
-    } else if(sl->core_id == STM32_CORE_ID_M7F_SWD) {
+    } else if(stlink_get_core_ID(sl) == STM32_CORE_ID_M7F_SWD) {
         make_flash_regions(sl, flash_regions, sizeof(flash_regions));
         snprintf(map, sz, memory_map_template_F7,
-                 sl->flash_size,
-                 sl->sram_size,
+                 stlink_get_flash_size(sl),
+                 stlink_get_SRAM_size(sl),
                  flash_regions);
-    } else if(sl->chip_id == STM32_CHIPID_H74xxx) {
+    } else if(chip_id == STM32_CHIPID_H74xxx) {
         snprintf(map, sz, memory_map_template_H7,
-                 sl->flash_size,
-                 sl->flash_pgsz);
-    } else if(sl->chip_id == STM32_CHIPID_F4_HD) {
+                 stlink_get_flash_size(sl),
+                 stlink_get_flash_pagesize(sl));
+    } else if(chip_id == STM32_CHIPID_F4_HD) {
         make_flash_regions(sl, flash_regions, sizeof(flash_regions));
         snprintf(map, sz, memory_map_template_F4_HD,
-                 sl->flash_size,
+                 stlink_get_flash_size(sl),
                  flash_regions);
-    } else if(sl->chip_id == STM32_CHIPID_F2) {
+    } else if(chip_id == STM32_CHIPID_F2) {
         snprintf(map, sz, memory_map_template_F2,
-                 sl->flash_size,
-                 sl->sram_size,
-                 sl->flash_size - 0x20000,
-                 sl->sys_base,
-                 sl->sys_size);
-    } else if((sl->chip_id == STM32_CHIPID_L4) ||
-               (sl->chip_id == STM32_CHIPID_L43x_L44x) ||
-               (sl->chip_id == STM32_CHIPID_L45x_L46x)) {
+                 stlink_get_flash_size(sl),
+                 stlink_get_SRAM_size(sl),
+                 stlink_get_flash_size(sl) - 0x20000,
+                 stlink_get_system_memory_base(sl),
+                 stlink_get_system_memory_size(sl));
+    } else if((chip_id == STM32_CHIPID_L4) ||
+               (chip_id == STM32_CHIPID_L43x_L44x) ||
+               (chip_id == STM32_CHIPID_L45x_L46x)) {
         snprintf(map, sz, memory_map_template_L4,
-                 sl->flash_size,
-                 sl->flash_size);
-    } else if(sl->chip_id == STM32_CHIPID_L496x_L4A6x) {
+                 stlink_get_flash_size(sl),
+                 stlink_get_flash_size(sl));
+    } else if(chip_id == STM32_CHIPID_L496x_L4A6x) {
         snprintf(map, sz, memory_map_template_L496,
-                 sl->flash_size,
-                 sl->flash_size);
-    } else if(sl->chip_id == STM32_CHIPID_H72x) {
+                 stlink_get_flash_size(sl),
+                 stlink_get_flash_size(sl));
+    } else if(chip_id == STM32_CHIPID_H72x) {
         snprintf(map, sz, memory_map_template_H72x3x,
-                 sl->flash_size,
-                 sl->flash_pgsz);
+                 stlink_get_flash_size(sl),
+                 stlink_get_flash_pagesize(sl));
     } else {
         snprintf(map, sz, memory_map_template,
-                 sl->flash_size,
-                 sl->sram_size,
-                 sl->flash_size,
-                 sl->flash_pgsz,
-                 sl->sys_base,
-                 sl->sys_size);
+                 stlink_get_flash_size(sl),
+                 stlink_get_SRAM_size(sl),
+                 stlink_get_flash_size(sl),
+                 stlink_get_flash_pagesize(sl),
+                 stlink_get_system_memory_base(sl),
+                 stlink_get_system_memory_size(sl));
     }
 
     return (map);
@@ -583,9 +603,17 @@ struct code_hw_breakpoint {
 
 static struct code_hw_breakpoint code_breaks[CODE_BREAK_NUM_MAX];
 
+/**
+  * @brief  Enable the flash patch and breakpoint unit and clear all hardware breakpoints.
+  * @param  sl Pointer to the stlink context
+  * @retval None
+  * @note   The number of comparators and the revision of the unit are taken
+  *         from FP_CTRL. The values are passed as parameters of
+  *         stlink_write_debug32() and stlink_read_debug32(); stlink_t::q_buf is
+  *         not used.
+  */
 static void init_code_breakpoints(stlink_t *sl) {
     uint32_t val;
-    memset(sl->q_buf, 0, 4);
     stlink_write_debug32(sl, STM32_REG_CM3_FP_CTRL, 0x03 /* KEY | ENABLE */);
     stlink_read_debug32(sl, STM32_REG_CM3_FP_CTRL, &val);
     code_break_num = ((val >> 4) & 0xf);
@@ -683,9 +711,18 @@ struct flash_block {
 
 static struct flash_block* flash_root;
 
+/**
+  * @brief  Add an erased block of the flash to the list of blocks to program (vFlashErase).
+  * @param  addr   Start address of the block, must be page aligned
+  * @param  length Length of the block, a multiple of the page size
+  * @param  sl     Pointer to the stlink context
+  * @retval 0 on success, -1 if the block is outside the flash or not page aligned
+  * @note   The flash size is read with stlink_get_flash_size(), the page size
+  *         at @p addr with stlink_calculate_pagesize() (FLASH_PAGE).
+  */
 static int32_t flash_add_block(stm32_addr_t addr, uint32_t length, stlink_t *sl) {
 
-    if(addr < FLASH_BASE || addr + length > FLASH_BASE + sl->flash_size) {
+    if(addr < FLASH_BASE || addr + length > FLASH_BASE + stlink_get_flash_size(sl)) {
         ELOG("flash_add_block: incorrect bounds\n");
         return (-1);
     }
@@ -971,6 +1008,18 @@ static uint32_t unhexify(const char *in, char *out, uint32_t out_count) {
     return (i);
 }
 
+/**
+  * @brief  Wait for a GDB connection and process its packets until the connection ends.
+  * @param  sl Pointer to the stlink context
+  * @param  st State of st-util (command line settings, memory map)
+  * @retval 1 when the connection ends: a socket error, GDB closed the
+  *         connection, a reply cannot be sent or a critical error of the
+  *         target; the packet loop has no other exit
+  * @note   The target description is read with the accessor functions of the
+  *         library. The semihosting check reads the instruction at PC with
+  *         stlink_read_mem(); the 'm' packet still reads through
+  *         stlink_t::q_buf, see there.
+  */
 int32_t serve(stlink_t *sl, st_state_t *st) {
     SOCKET sock = socket(AF_INET, SOCK_STREAM, 0);
 
@@ -1013,12 +1062,12 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
     close_socket(sock);
 
-    uint32_t chip_id = sl->chip_id;
+    uint32_t chip_id = stlink_get_chip_ID(sl);
 
     stlink_target_connect(sl, st->connect_mode);
     stlink_force_debug(sl);
 
-    if(sl->chip_id != chip_id) {
+    if(stlink_get_chip_ID(sl) != chip_id) {
         WLOG("Target has changed!\n");
     }
 
@@ -1339,7 +1388,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
                 if(ret) { DLOG("Semihost: status failed\n"); }
 
-                if(sl->core_stat == TARGET_HALTED) {
+                if(stlink_get_core_state(sl) == TARGET_HALTED) {
                     struct stlink_reg reg;
                     stm32_addr_t pc;
                     stm32_addr_t addr;
@@ -1359,15 +1408,14 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                     offset = pc % 4;
                     addr = pc - offset;
 
-                    // read instructions (address and length must be aligned).
-                    ret = stlink_read_mem32(sl, addr, (offset > 2 ? 8 : 4));
+                    // read the instruction at PC; stlink_read_mem() reads the aligned
+                    // words around it, from addr (4 bytes, or 8 if offset is 3)
+                    ret = stlink_read_mem(sl, pc, (uint8_t *) &insn, sizeof(insn));
 
                     if(ret != 0) {
                         DLOG("Semihost: cannot read instructions at: 0x%08x\n", addr);
                         break;
                     }
-
-                    memcpy(&insn, &sl->q_buf[offset], sizeof(insn));
 
                     if(insn == 0xBEAB && !has_breakpoint(addr)) {
 
@@ -1553,12 +1601,15 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             uint32_t adj_start = start % 4;
             uint32_t count_rnd = (count + adj_start + 4 - 1) / 4 * 4;
 
-            if(count_rnd > sl->flash_pgsz) { count_rnd = sl->flash_pgsz; }
+            if(count_rnd > stlink_get_flash_pagesize(sl)) { count_rnd = stlink_get_flash_pagesize(sl); }
 
             if(count_rnd > 0x1800) { count_rnd = 0x1800; }
 
             if(count_rnd < count) { count = count_rnd; }
 
+            /* Read through stlink_t::q_buf, not with stlink_read_mem(): GDB reads
+             * unreadable addresses in normal use (e.g. above the initial stack
+             * pointer), and stlink_read_mem() logs every failed read as an error. */
             if(stlink_read_mem32(sl, start - adj_start, count_rnd) != 0) { count = 0; }
 
             // read failed somehow, don't return stale buffer
@@ -1740,7 +1791,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             } else {
                 sl = stlink_open_usb(st->logging_level, st->connect_mode, st->serialnumber, st->freq);
             }
-            if(sl == NULL || sl->chip_id == STM32_CHIPID_UNKNOWN) { cleanup(0); }
+            if(sl == NULL || stlink_get_chip_ID(sl) == STM32_CHIPID_UNKNOWN) { cleanup(0); }
 
             connected_stlink = sl;
 

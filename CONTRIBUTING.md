@@ -35,9 +35,13 @@ To read code written by other contributors can turn out to be quite demanding - 
 
 ### Coding Style
 * Use 4 spaces for indentation rather than tabs (the latter results in inconsistent appearance on different platforms)
+* Limit the line length to a maximum of 120 characters.
 * Use `/* your comment */` formatting for multi-line comments or section titles and `// your comment` for inline comments.
 * Please try to avoid special characters where possible, as they are interpreted differently on particular platforms and systems. Otherwise these may result in mojibake within the sourcecode or cause translation errors when compiling.
 * Use state-of-the-art UTF-8 encoding whereever possible.
+
+Commits which only reformat whitespace are listed in `.git-blame-ignore-revs`.
+To skip them in `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once in your local clone.
 
 
 ## Github Flow

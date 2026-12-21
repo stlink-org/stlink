@@ -15,6 +15,10 @@
 #ifndef STLINK_CMD_H
 #define STLINK_CMD_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 enum stlink_commands {
     STLINK_GET_VERSION                   = 0xF1,
     STLINK_DEBUG_COMMAND                 = 0xF2,
@@ -78,5 +82,9 @@ enum stlink_debug_commands {
 enum stlink_dfu_commands {
     STLINK_DFU_EXIT                      = 0x07
 };
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STLINK_CMD_H

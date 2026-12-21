@@ -17,14 +17,33 @@
 
 #include <stdint.h>
 
-#include <stlink.h>
+#include "stlink.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /** @cond STLINK_INTERNAL */
 /**
  * @addtogroup api_internal
  * @{
  */
+
+/**
+ * @brief  Sector number of a flash address on STM32F2/F4 with the layout of the
+ *         2 MiB dual-bank devices.
+ * @deprecated Use calculate_F4_device_sectornum(), which takes the flash layout
+ *         of the connected device into account. Kept with the signature and the
+ *         behaviour of v1.9.0 for binary compatibility.
+ * @note   Sectors of 16, 64 and 128 KiB; an address from 1 MiB on is taken as
+ *         bank 2, starting with sector 12. The result is wrong for devices with
+ *         another layout, e.g. the single-bank STM32F413/F423 and devices with
+ *         1 MiB in dual-bank mode.
+ * @param  flashaddr address inside the flash
+ * @retval sector number
+ */
+uint32_t calculate_F4_sectornum(uint32_t flashaddr);
 
 /**
  * @brief  Sector number of a flash address on STM32F2/F4 (sectors of 16, 64 and 128 KiB).
@@ -35,7 +54,18 @@
  * @param  flashaddr address inside the flash
  * @retval sector number
  */
-uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr);
+uint32_t calculate_F4_device_sectornum(stlink_t *sl, uint32_t flashaddr);
+
+/**
+ * @brief  Sector number of a flash address on STM32F7 with the single-bank layout.
+ * @deprecated Use calculate_F7_device_sectornum(), which also handles the
+ *         dual-bank mode of F76x/F77x. Kept with the signature and the
+ *         behaviour of v1.9.0 for binary compatibility.
+ * @note   Sectors of 32, 128 and 256 KiB, numbered 0 to 11.
+ * @param  flashaddr address inside the flash
+ * @retval sector number
+ */
+uint32_t calculate_F7_sectornum(uint32_t flashaddr);
 
 /**
  * @brief  Sector number of a flash address on STM32F7 devices.
@@ -47,7 +77,7 @@ uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr);
  * @param  flashaddr address inside the flash
  * @retval sector number
  */
-uint32_t calculate_F7_sectornum(stlink_t *sl, uint32_t flashaddr);
+uint32_t calculate_F7_device_sectornum(stlink_t *sl, uint32_t flashaddr);
 
 /**
  * Sector number of a flash address within its bank on STM32H7.
@@ -68,6 +98,7 @@ uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank)
  * @retval true  the flash is split into two banks of half the flash size
  * @retval false single-bank mode, or a device without a second bank
  */
+STLINK_LOCAL
 bool calculate_L4_dualbank(stlink_t *sl);
 
 /**
@@ -81,5 +112,9 @@ uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr);
 
 /** @} */
 /** @endcond */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // CALCULATE_H

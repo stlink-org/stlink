@@ -17,6 +17,10 @@
 #pragma once
 
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /* TYPES */
 
 /* Md5Context
@@ -72,5 +76,9 @@ void Md5Finalise(Md5Context* Context /* [in out] */, MD5_HASH* Digest /* [in] */
  * Calculates the MD5 hash of the buffer.
  */
 void Md5Calculate(void const* Buffer /* [in] */, uint32_t BufferSize /* [in] */, MD5_HASH* Digest /* [in] */);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // LIB_MD5_H

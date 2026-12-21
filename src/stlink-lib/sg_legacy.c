@@ -150,9 +150,9 @@ static int32_t get_usb_mass_storage_status(libusb_device_handle *handle, uint8_t
         return (-1);
     }
 
-    uint32_t rsig = read_uint32(csw, 0);
-    uint32_t rtag = read_uint32(csw, 4);
-    /* uint32_t residue = read_uint32(csw, 8); */
+    uint32_t rsig = stlink_read_uint32(csw, 0);
+    uint32_t rtag = stlink_read_uint32(csw, 4);
+    /* uint32_t residue = stlink_read_uint32(csw, 8); */
 
 #define USB_CSW_SIGNATURE 0x53425355 // 'U' 'S' 'B' 'S' (reversed)
 
@@ -211,9 +211,9 @@ int32_t send_usb_mass_storage_command(libusb_device_handle *handle, uint8_t endp
     c_buf[i++] = 'S';
     c_buf[i++] = 'B';
     c_buf[i++] = 'C';
-    write_uint32(&c_buf[i], tag);
+    stlink_write_uint32(&c_buf[i], tag);
     uint32_t this_tag = tag++;
-    write_uint32(&c_buf[i + 4], expected_rx_size);
+    stlink_write_uint32(&c_buf[i + 4], expected_rx_size);
     i += 8;
     c_buf[i++] = flags;
     c_buf[i++] = lun;
@@ -555,7 +555,7 @@ int32_t _stlink_sg_core_id(stlink_t *sl) {
 
     if(ret) { return (ret); }
 
-    sl->core_id = read_uint32(sl->q_buf, 0);
+    sl->core_id = stlink_read_uint32(sl->q_buf, 0);
     return (0);
 }
 
@@ -638,16 +638,16 @@ int32_t _stlink_sg_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
     // 0-3 | 4-7 | ... | 60-63 | 64-67 | 68-71   | 72-75      | 76-79 | 80-83
     // r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
     for(int32_t i = 0; i < 16; i++) {
-        regp->r[i] = read_uint32(sl->q_buf, 4 * i);
+        regp->r[i] = stlink_read_uint32(sl->q_buf, 4 * i);
 
         if(sl->verbose > 1) { DLOG("r%2d = 0x%08x\n", i, regp->r[i]); }
     }
 
-    regp->xpsr = read_uint32(sl->q_buf, 64);
-    regp->main_sp = read_uint32(sl->q_buf, 68);
-    regp->process_sp = read_uint32(sl->q_buf, 72);
-    regp->rw = read_uint32(sl->q_buf, 76);
-    regp->rw2 = read_uint32(sl->q_buf, 80);
+    regp->xpsr = stlink_read_uint32(sl->q_buf, 64);
+    regp->main_sp = stlink_read_uint32(sl->q_buf, 68);
+    regp->process_sp = stlink_read_uint32(sl->q_buf, 72);
+    regp->rw = stlink_read_uint32(sl->q_buf, 76);
+    regp->rw2 = stlink_read_uint32(sl->q_buf, 80);
 
     if(sl->verbose < 2) { return (0); }
 
@@ -679,7 +679,7 @@ int32_t _stlink_sg_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp
     // r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
     stlink_print_data(sl);
 
-    uint32_t r = read_uint32(sl->q_buf, 0);
+    uint32_t r = stlink_read_uint32(sl->q_buf, 0);
     DLOG("r_idx (%2d) = 0x%08x\n", r_idx, r);
 
     switch (r_idx) {
@@ -716,7 +716,7 @@ int32_t _stlink_sg_write_reg(stlink_t *sl, uint32_t reg, int32_t idx) {
     //   2: reg index
     // 3-6: reg content
     sg->cdb_cmd_blk[2] = idx;
-    write_uint32(sg->cdb_cmd_blk + 3, reg);
+    stlink_write_uint32(sg->cdb_cmd_blk + 3, reg);
     sl->q_len = 2;
     sg->q_addr = 0;
 
@@ -736,8 +736,8 @@ void stlink_write_dreg(stlink_t *sl, uint32_t reg, uint32_t addr) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV1_WRITEDEBUGREG;
     // 2-5: address of reg of the debug module
     // 6-9: reg content
-    write_uint32(sg->cdb_cmd_blk + 2, addr);
-    write_uint32(sg->cdb_cmd_blk + 6, reg);
+    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_write_uint32(sg->cdb_cmd_blk + 6, reg);
     sl->q_len = 2;
     sg->q_addr = addr;
     stlink_q(sl);
@@ -785,7 +785,7 @@ void stlink_set_hw_bp(stlink_t *sl, int32_t fp_nr, uint32_t addr, int32_t fp) {
     // 3-6: Address of the breakpoint (LSB)
     // 7: FP_ALL (0x02) / FP_UPPER (0x01) / FP_LOWER (0x00)
     sl->q_buf[2] = fp_nr;
-    write_uint32(sl->q_buf, addr);
+    stlink_write_uint32(sl->q_buf, addr);
     sl->q_buf[7] = fp;
 
     sl->q_len = 2;
@@ -813,8 +813,8 @@ int32_t _stlink_sg_read_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_READMEM_32BIT;
     // 2-5: addr
     // 6-7: len
-    write_uint32(sg->cdb_cmd_blk + 2, addr);
-    write_uint16(sg->cdb_cmd_blk + 6, len);
+    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_write_uint16(sg->cdb_cmd_blk + 6, len);
 
     // data_in 0-0x40-len
     // !!! len _and_ q_len must be max 6k,
@@ -839,8 +839,8 @@ int32_t _stlink_sg_write_mem8(stlink_t *sl, uint32_t addr, uint16_t len) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_WRITEMEM_8BIT;
     // 2-5: addr
     // 6-7: len (>0x40 (64) -> aboard)
-    write_uint32(sg->cdb_cmd_blk + 2, addr);
-    write_uint16(sg->cdb_cmd_blk + 6, len);
+    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_write_uint16(sg->cdb_cmd_blk + 6, len);
 
     // this sends the command...
     ret = send_usb_mass_storage_command(sg->usb_handle,
@@ -867,8 +867,8 @@ int32_t _stlink_sg_write_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_WRITEMEM_32BIT;
     // 2-5: addr
     // 6-7: len "unlimited"
-    write_uint32(sg->cdb_cmd_blk + 2, addr);
-    write_uint16(sg->cdb_cmd_blk + 6, len);
+    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_write_uint16(sg->cdb_cmd_blk + 6, len);
 
     // this sends the command...
     ret = send_usb_mass_storage_command(sg->usb_handle,
@@ -892,8 +892,8 @@ int32_t _stlink_sg_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
     clear_cdb(sg);
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV2_WRITEDEBUGREG;
     // 2-5: addr
-    write_uint32(sg->cdb_cmd_blk + 2, addr);
-    write_uint32(sg->cdb_cmd_blk + 6, data);
+    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_write_uint32(sg->cdb_cmd_blk + 6, data);
     sl->q_len = 2;
     return (stlink_q(sl));
 }
@@ -904,12 +904,12 @@ int32_t _stlink_sg_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data) {
     clear_cdb(sg);
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV2_READDEBUGREG;
     // 2-5: addr
-    write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
     sl->q_len = 8;
 
     if(stlink_q(sl)) { return (-1); }
 
-    *data = read_uint32(sl->q_buf, 4);
+    *data = stlink_read_uint32(sl->q_buf, 4);
     return (0);
 }
 

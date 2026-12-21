@@ -25,7 +25,9 @@ set(DOXYGEN_EXTRACT_ALL NO)
 set(DOXYGEN_EXTRACT_STATIC NO)
 set(DOXYGEN_MACRO_EXPANSION YES)
 set(DOXYGEN_EXPAND_ONLY_PREDEF YES)
-set(DOXYGEN_PREDEFINED "PRINTF_ARRT=")
+# STLINK_DOXYGEN selects the documented definitions of the macros in stlink_api.h;
+# the macros themselves are removed in front of the declarations
+set(DOXYGEN_PREDEFINED "PRINTF_ARRT=" "VPRINTF_ARRT=" "STLINK_DOXYGEN" "STLINK_API=" "STLINK_LOCAL=" "STLINK_DEPRECATED(msg)=")
 
 set(DOXYGEN_GENERATE_HTML YES)
 set(DOXYGEN_GENERATE_LATEX NO)
@@ -40,7 +42,9 @@ set(STLINK_API_DOC_INPUTS
     ${CMAKE_CURRENT_SOURCE_DIR}/mainpage.md
     ${CMAKE_CURRENT_SOURCE_DIR}/groups.dox
     ${CMAKE_SOURCE_DIR}/inc/stlink.h
+    ${CMAKE_SOURCE_DIR}/inc/stlink_api.h
     ${CMAKE_SOURCE_DIR}/inc/stlink_backend.h
+    ${CMAKE_SOURCE_DIR}/inc/stlink_error.h
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/chipid.h
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash.h
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/flash_loader.h
@@ -52,6 +56,7 @@ set(STLINK_API_DOC_INPUTS
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/read_write.h
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/remote.h
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/sg_legacy.h
+    ${CMAKE_SOURCE_DIR}/src/stlink-lib/swo_trace.h
     ${CMAKE_SOURCE_DIR}/src/stlink-lib/usb.h
     )
 
@@ -64,7 +69,9 @@ if (STLINK_API_DOCS_INTERNAL)
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/calculate.h
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/lib_md5.h
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h
+        ${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_error_internal.h
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_hw.h
+        ${CMAKE_SOURCE_DIR}/src/stlink-lib/target_internal.h
         ${CMAKE_SOURCE_DIR}/src/stlink-env/fs/stlink_fs.h
         ${CMAKE_SOURCE_DIR}/src/stlink-env/pthreads/stlink_threads.h
         )

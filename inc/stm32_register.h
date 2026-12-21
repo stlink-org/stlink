@@ -15,6 +15,10 @@
 #ifndef STM32_REGISTER_H
 #define STM32_REGISTER_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 #define STM32_REG_CM3_CPUID                   ((uint32_t) 0xe000ed00)
 
 #define STM32_REG_CMx_CPUID_PARTNO_CM0        0xc20
@@ -175,5 +179,9 @@
 #define STM32_REG_CM7_DCCSW                   ((uint32_t) 0xe000ef6c)
 #define STM32_REG_CM7_ICIALLU                 ((uint32_t) 0xe000ef50)
 #define STM32_REG_CM7_CCSIDR                  ((uint32_t) 0xe000ed80)
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STM32_REGISTER_H

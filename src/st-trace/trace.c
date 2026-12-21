@@ -18,122 +18,6 @@
 
 
 /**
-  * @brief  Enable the trace pins in the family-specific DBGMCU_CR.
-  * @param  stlink Pointer to the connected stlink context
-  * @retval true  The DBGMCU_CR write succeeded
-  * @retval false The DBGMCU_CR write failed
-  * @note   The register moved and its layout changed across families:
-  *           F/G4/L4/WB: DBGMCU at 0xE0042000, TRACE_IOEN at bit 5
-  *           C5/H5:      DBGMCU at 0x44024000, TRACE_IOEN at bit 4, TRACE_EN at 5
-  *           L5/U3/U5:   DBGMCU at 0xE0044000, same layout as C5/H5
-  *           H7:         DBGMCU at 0x5C001000, no TRACE_IOEN at all; needs
-  *                       TRACECLKEN, D1DBGCKEN and D3DBGCKEN (verified on H753)
-  *         DBG_SLEEP (bit 0) is reserved on H5, L5 and U5 and is not set there;
-  *         U3 is handled like L5 and U5.
-  */
-static bool stlink_trace_configure_dbgmcu(stlink_t *stlink) {
-    uint32_t common = STM32_REG_DBGMCU_CR_DBG_STOP | STM32_REG_DBGMCU_CR_DBG_STANDBY;
-
-    if(stlink->flash_type != STM32_FLASH_TYPE_H5 && stlink->flash_type != STM32_FLASH_TYPE_L5 &&
-       stlink->flash_type != STM32_FLASH_TYPE_U3 && stlink->flash_type != STM32_FLASH_TYPE_U5) {
-        common |= STM32_REG_DBGMCU_CR_DBG_SLEEP;
-    }
-
-    switch (stlink->flash_type) {
-    case STM32_FLASH_TYPE_H7:
-        return (stlink_write_debug32(stlink, STM32_REG_H7_DBGMCU_CR,
-                                     common | STM32_REG_H7_DBGMCU_CR_TRACECLKEN |
-                                         STM32_REG_H7_DBGMCU_CR_D1DBGCKEN |
-                                         STM32_REG_H7_DBGMCU_CR_D3DBGCKEN) == 0);
-    case STM32_FLASH_TYPE_C5:
-    case STM32_FLASH_TYPE_H5:
-        return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR_H5,
-                                     common | STM32_REG_DBGMCU_CR_TRACE_IOEN_H5 |
-                                         STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5) == 0);
-    case STM32_FLASH_TYPE_L5:
-    case STM32_FLASH_TYPE_U3:
-    case STM32_FLASH_TYPE_U5:
-        return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR_L5_U3_U5,
-                                     common | STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5 |
-                                         STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5) == 0);
-    default:
-        return (stlink_write_debug32(stlink, STM32_REG_DBGMCU_CR,
-                                     common | STM32_REG_DBGMCU_CR_TRACE_IOEN |
-                                         STM32_REG_DBGMCU_CR_TRACE_MODE_ASYNC) == 0);
-    }
-}
-
-/**
-  * @brief  Configure the trace port (TPIU, or SWO and SWTF on H7) for
-  *         asynchronous NRZ output.
-  * @param  stlink          Pointer to the connected stlink context
-  * @param  force           Continue even if the prescaler is out of range
-  * @param  core_frequency  Core clock in Hz; 0 leaves the prescaler untouched
-  * @param  trace_frequency Requested SWO frequency in Hz
-  * @retval true  The trace port was configured
-  * @retval false The prescaler is out of range and force is not set
-  * @note   On most families this is the Cortex-M TPIU at 0xE0040000. There is
-  *         no TPIU there on an H7: the CoreSight component ID registers read 0
-  *         and every TPI_* write lands in nothing. The H7 keeps SWO at
-  *         0x5C003000 and the SWTF funnel at 0x5C004000; both are
-  *         lock-protected. Sequence verified on STM32H753.
-  *         H7A3/7B0/7B3 and H72x/H73x have no SWO funnel, the two SWTF writes
-  *         have no effect there.
-  */
-static bool stlink_trace_configure_trace_port(stlink_t *stlink, bool force,
-                                              uint32_t core_frequency,
-                                              uint32_t trace_frequency) {
-    if(stlink->flash_type == STM32_FLASH_TYPE_H7) {
-        stlink_write_debug32(stlink, STM32_REG_H7_SWO_LAR, STM32_REG_TPI_LAR_KEY);
-        if(core_frequency) {
-            uint32_t prescaler = core_frequency / trace_frequency - 1;
-            if(prescaler > STM32_REG_TPI_ACPR_MAX) {
-                ELOG("Trace frequency prescaler %d out of range. Try setting a faster "
-                     "trace frequency.\n", prescaler);
-                if(!force) { return false; }
-            }
-            stlink_write_debug32(stlink, STM32_REG_H7_SWO_CODR, prescaler);
-        }
-        stlink_write_debug32(stlink, STM32_REG_H7_SWO_SPPR,
-                             STM32_REG_TPI_SPPR_SWO_NRZ);
-        stlink_write_debug32(stlink, STM32_REG_H7_SWTF_LAR, STM32_REG_TPI_LAR_KEY);
-        stlink_write_debug32(stlink, STM32_REG_H7_SWTF_CTRL, 1); // enable slave port 0
-        return true;
-    }
-
-    stlink_write_debug32(stlink, STM32_REG_TPI_CSPSR, STM32_REG_TPI_CSPSR_PORT_SIZE_1);
-    if(core_frequency) {
-        uint32_t prescaler = core_frequency / trace_frequency - 1;
-        if(prescaler > STM32_REG_TPI_ACPR_MAX) {
-            ELOG("Trace frequency prescaler %d out of range. Try setting a faster "
-                 "trace frequency.\n", prescaler);
-            if(!force) { return false; }
-        }
-        stlink_write_debug32(stlink, STM32_REG_TPI_ACPR, prescaler);
-    }
-    stlink_write_debug32(stlink, STM32_REG_TPI_FFCR, STM32_REG_TPI_FFCR_TRIG_IN);
-    stlink_write_debug32(stlink, STM32_REG_TPI_SPPR, STM32_REG_TPI_SPPR_SWO_NRZ);
-    return true;
-}
-
-/**
-  * @brief  Private Helper Function
-  *         Read the clock prescaler of the trace port.
-  * @param  stlink Pointer to the connected stlink context
-  * @retval Prescaler value, 0 if the trace port is not configured or the read failed
-  * @note   The H7 has no TPIU at 0xE0040000; its prescaler is SWO_CODR. TPI_ACPR
-  *         reads 0 there, which raised the missing clock warning on every H7.
-  */
-static uint32_t stlink_trace_read_prescaler(stlink_t *stlink) {
-    uint32_t prescaler = 0;
-    uint32_t prescaler_reg = (stlink->flash_type == STM32_FLASH_TYPE_H7) ?
-                             STM32_REG_H7_SWO_CODR : STM32_REG_TPI_ACPR;
-
-    stlink_read_debug32(stlink, prescaler_reg, &prescaler);
-    return (prescaler);
-}
-
-/**
   * @brief  Private Helper Function
   *         Log how the firmware can set the clock prescaler of the trace port.
   * @param  stlink          Pointer to the connected stlink context
@@ -143,7 +27,7 @@ static uint32_t stlink_trace_read_prescaler(stlink_t *stlink) {
   *         TPI->ACPR line would name a register that does not exist there.
   */
 static void stlink_trace_log_prescaler_hint(stlink_t *stlink, uint32_t trace_frequency) {
-    if(stlink->flash_type == STM32_FLASH_TYPE_H7) {
+    if(stlink_get_flash_type(stlink) == STM32_FLASH_TYPE_H7) {
         WLOG("  SWO_CODR (0x%08x) = <system clock in Hz> / %u - 1;\n",
              STM32_REG_H7_SWO_CODR, trace_frequency);
     } else {
@@ -165,20 +49,6 @@ BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
     return TRUE;
 }
 #endif
-
-int32_t stlink_trace_enable(stlink_t *sl, uint32_t frequency) {
-    DLOG("*** stlink_trace_enable ***\n");
-    return (sl->backend->trace_enable(sl, frequency));
-}
-
-int32_t stlink_trace_disable(stlink_t *sl) {
-    DLOG("*** stlink_trace_disable ***\n");
-    return (sl->backend->trace_disable(sl));
-}
-
-int32_t stlink_trace_read(stlink_t *sl, uint8_t *buf, uint32_t size) {
-    return (sl->backend->trace_read(sl, buf, size));
-}
 
 static void usage(void) {
     puts("st-trace - usage:");
@@ -324,6 +194,17 @@ static stlink_t *stlink_connect(const st_settings_t *settings) {
     return stlink_open_usb(settings->logging_level, false, settings->serial_number, 0);
 }
 
+/**
+  * @brief  Halt (and optionally reset) the target, configure ITM, DWT, DBGMCU and
+  *         the trace port for SWO output and start the capture in the ST-LINK.
+  * @param  stlink          Pointer to the connected stlink context
+  * @param  settings        Command line settings (force, reset_board, core_frequency)
+  * @param  trace_frequency SWO frequency in Hz
+  * @retval true  Tracing is set up, or a step failed and --force is set
+  * @retval false A step failed and --force is not set
+  * @note   The family-specific steps (DBGMCU, trace port, prescaler) are done by
+  *         the library (swo_trace.h); ITM and DWT are configured here.
+  */
 static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32_t trace_frequency) {
 
     if(stlink_force_debug(stlink)) {
@@ -347,7 +228,7 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
     stlink_write_debug32(stlink, STM32_REG_DWT_FUNCTION3, 0);
     stlink_write_debug32(stlink, STM32_REG_DWT_CTRL, 0);
 
-    if(!stlink_trace_configure_dbgmcu(stlink)) {
+    if(stlink_trace_configure_DBGMCU(stlink)) {
         ELOG("Unable to enable trace pins in DBGMCU\n");
         if(!settings->force) { return false; }
     }
@@ -357,9 +238,8 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
         if(!settings->force) { return false; }
     }
 
-    if(!stlink_trace_configure_trace_port(stlink, settings->force,
-                                          settings->core_frequency,
-                                          trace_frequency)) {
+    if(stlink_trace_configure_port(stlink, settings->core_frequency, trace_frequency,
+                                   settings->force)) {
         ELOG("Unable to configure trace port\n");
         if(!settings->force) { return false; }
     }
@@ -381,8 +261,8 @@ static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32
                              STM32_REG_DWT_CTRL_CYCCNT_ENA);
     stlink_write_debug32(stlink, STM32_REG_DEMCR, STM32_REG_DEMCR_TRCENA);
 
-    uint32_t prescaler = stlink_trace_read_prescaler(stlink);
-    if(prescaler) {
+    uint32_t prescaler = 0;
+    if(stlink_trace_read_prescaler(stlink, &prescaler) == 0 && prescaler) {
         uint32_t system_clock_speed = (prescaler + 1) * trace_frequency;
         ILOG("Trace Port Interface configured to expect a %d Hz system clock.\n",
              system_clock_speed);
@@ -512,6 +392,14 @@ static bool read_trace(stlink_t *stlink, st_trace_t *trace) {
     return true;
 }
 
+/**
+  * @brief  Log hints and diagnostic information once, 10 seconds after the start,
+  *         if the received trace data suggests a wrong configuration.
+  * @param  stlink          Pointer to the connected stlink context
+  * @param  trace           Trace parser state with the statistics
+  * @param  trace_frequency SWO frequency in Hz
+  * @retval None
+  */
 static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, uint32_t trace_frequency) {
     // Only check configuration one time after the first 10 seconds of running.
     time_t elapsed_time_s = time(NULL) - trace->start_time;
@@ -541,8 +429,8 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
     }
 
     if(error_no_data || error_low_data || error_bad_data) {
-        uint32_t prescaler = stlink_trace_read_prescaler(stlink);
-        if(prescaler) {
+        uint32_t prescaler = 0;
+        if(stlink_trace_read_prescaler(stlink, &prescaler) == 0 && prescaler) {
             uint32_t system_clock_speed = (prescaler + 1) * trace_frequency;
             WLOG("Verify the system clock is running at %d Hz.\n", system_clock_speed);
         }
@@ -584,10 +472,20 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
     }
     WLOG("Unknown Sources: %s\n", buffer);
 
-    WLOG("Chip ID: 0x%04x\n", stlink->chip_id);
+    WLOG("Chip ID: 0x%04x\n", stlink_get_chip_ID(stlink));
     WLOG("****\n");
 }
 
+/**
+  * @brief  Entry point of st-trace: configure SWO tracing and print the trace data.
+  * @param  argc Number of command line arguments
+  * @param  argv Command line arguments
+  * @retval APP_RESULT_SUCCESS when the trace ends (signal or read error), or one
+  *         of the APP_RESULT_* error codes if the trace cannot be started
+  *         (most errors are ignored with --force)
+  * @note   The target and ST-LINK description is read with the accessor
+  *         functions of the library (stlink_get_chip_ID(), stlink_get_version(), ...).
+  */
 int32_t main(int32_t argc, char **argv) {
 #if defined(_WIN32)
     SetConsoleCtrlHandler((PHANDLER_ROUTINE)CtrlHandler, TRUE);
@@ -603,7 +501,7 @@ int32_t main(int32_t argc, char **argv) {
         usage();
         return APP_RESULT_INVALID_PARAMS;
     }
-    init_chipids(NULL);
+    stlink_init_chipids(NULL);
 
     DLOG("show_help = %s\n", settings.show_help ? "true" : "false");
     DLOG("show_version = %s\n", settings.show_version ? "true" : "false");
@@ -631,27 +529,32 @@ int32_t main(int32_t argc, char **argv) {
         return APP_RESULT_STLINK_NOT_FOUND;
     }
 
-    stlink->verbose = settings.logging_level;
+    if(stlink_set_verbose(stlink, settings.logging_level)) {
+        ELOG("Unable to set the debug output of the stlink\n");
+        return APP_RESULT_STLINK_STATE_ERROR;
+    }
 
-    if(stlink->chip_id == STM32_CHIPID_UNKNOWN) {
+    if(stlink_get_chip_ID(stlink) == STM32_CHIPID_UNKNOWN) {
         ELOG("Your stlink is not connected to a device\n");
         if(!settings.force) { return APP_RESULT_STLINK_MISSING_DEVICE; }
     }
 
-    if(!(stlink->version.flags & STLINK_F_HAS_TRACE)) {
+    stlink_version_t version;
+    stlink_get_version(stlink, &version); // all fields 0 on failure: no trace support
+    if(!(version.flags & STLINK_F_HAS_TRACE)) {
         ELOG("Your stlink does not support tracing\n");
         if(!settings.force) { return APP_RESULT_STLINK_UNSUPPORTED_LINK; }
     }
 
-    if(!(stlink->chip_flags & CHIP_F_HAS_SWO_TRACING)) {
-        const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink->chip_id);
+    if(!(stlink_get_chip_flags(stlink) & CHIP_F_HAS_SWO_TRACING)) {
+        const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink_get_chip_ID(stlink));
         ELOG("We do not support SWO output for device '%s'\n", params ? params->dev_type : "");
         if(!settings.force) { return APP_RESULT_STLINK_UNSUPPORTED_DEVICE; }
     }
 
     uint32_t trace_frequency = settings.trace_frequency;
     if(!trace_frequency) { trace_frequency = STLINK_DEFAULT_TRACE_FREQUENCY; }
-    uint32_t max_trace_freq = stlink->max_trace_freq;
+    uint32_t max_trace_freq = stlink_get_max_trace_frequency(stlink);
     uint32_t min_trace_freq = 0;
 
     if(settings.core_frequency != 0) {

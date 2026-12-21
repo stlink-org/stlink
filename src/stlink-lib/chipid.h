@@ -20,9 +20,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <stm32.h>
-#include <stlink.h>
+#include "stm32.h"
+#include "stlink.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /**
  * @addtogroup api_chipid
@@ -58,6 +62,7 @@ struct stlink_chipid_params {
  *               database. Entries read from chip description files are owned by
  *               the library, see stlink_register_chipid() for the others.
  */
+STLINK_API
 struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chipid);
 
 /**
@@ -67,13 +72,15 @@ struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chipid);
  *         strings it points to must stay valid. The library never frees it.
  *         Adding an entry that is already in the database is ignored.
  * @note   The entry is put in front of the database and takes precedence over
- *         an entry with the same chip_id. init_chipids() replaces the database
- *         including the entries added here: add them after init_chipids(), or
- *         do not call init_chipids() at all. Not thread safe.
+ *         an entry with the same chip_id. stlink_init_chipids() replaces the
+ *         database including the entries added here: add them after
+ *         stlink_init_chipids(), or do not call stlink_init_chipids() at all.
+ *         Not thread safe.
  * @param  params parameters of the device, the member next is set by this
  *                function; NULL is ignored
  * @retval None
  */
+STLINK_API
 void stlink_register_chipid(struct stlink_chipid_params *params);
 
 /** @} */
@@ -101,7 +108,7 @@ void process_chipfile(char *fname);
 /** @endcond */
 
 /**
- * Load the chip database from the chip description files (*.chip).
+ * @brief  Load the chip database from the chip description files (*.chip).
  *
  * Call it once before opening a device: without it no target can be
  * identified. Replaces a previously loaded database. Not thread safe.
@@ -113,8 +120,23 @@ void process_chipfile(char *fname);
  * relative to the directory of the executable.
  *
  * @ingroup api_chipid
- * @param dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
  */
+STLINK_API
+void stlink_init_chipids(char *dir_to_scan);
+
+/**
+ * @brief  Load the chip database from the chip description files (*.chip).
+ * @deprecated Use stlink_init_chipids().
+ * @ingroup api_legacy
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ */
+STLINK_DEPRECATED("use stlink_init_chipids()")
+STLINK_API
 void init_chipids(char *dir_to_scan);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // CHIPID_H

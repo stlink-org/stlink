@@ -12,6 +12,7 @@
   */
 
 
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +65,26 @@ static void reset_entries(void) {
     entry_count = 0;
 }
 
+/**
+ * @brief  Log function of an application, passing its arguments on as va_list.
+ *         Private Helper Function
+ * @param  level  log level of the message
+ * @param  format printf() style format, followed by its arguments
+ * @retval the result of stlink_log_vmessage()
+ */
+static int32_t app_log(int32_t level, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int32_t ret = stlink_log_vmessage(level, "app", format, args);
+    va_end(args);
+    return (ret);
+}
+
+
+/**
+ * @brief  Run all checks.
+ * @retval 0 if all checks passed, 1 otherwise
+ */
 int32_t main(void) {
     stlink_log_set_handler(handler, &entries);
 
@@ -100,11 +121,56 @@ int32_t main(void) {
     CHECK(entries[0].message != NULL && strcmp(entries[0].message, long_text) == 0);
     reset_entries();
 
+    // stlink_log_message() and its va_list variant filter by level like the macros
+    stlink_log_level_t info = UINFO;
+    CHECK(info == STLINK_LOG_INFO);
+    CHECK(stlink_log_message(STLINK_LOG_INFO, "app", "message %d\n", 6) == 1);
+    CHECK(stlink_log_message(STLINK_LOG_DEBUG, "app", "dropped\n") == 0);
+    CHECK(app_log(STLINK_LOG_WARN, "va_list %s\n", "variant") == 1);
+    CHECK(app_log(STLINK_LOG_DEBUG, "dropped %s\n", "too") == 0);
+    // the legacy ugly_log() behaves the same
+    // (deprecated, called on purpose: silence only its deprecation warning)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    CHECK(ugly_log(UERROR, "legacy", "ugly %d\n", 7) == 1);
+    CHECK(ugly_log(UDEBUG, "legacy", "dropped\n") == 0);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+    CHECK(entry_count == 3);
+    CHECK(entries[0].level == STLINK_LOG_INFO && strcmp(entries[0].tag, "app") == 0);
+    CHECK(entries[0].message != NULL && strcmp(entries[0].message, "message 6") == 0);
+    CHECK(entries[1].level == STLINK_LOG_WARN && strcmp(entries[1].tag, "app") == 0);
+    CHECK(entries[1].message != NULL && strcmp(entries[1].message, "va_list variant") == 0);
+    CHECK(entries[2].level == STLINK_LOG_ERROR && strcmp(entries[2].tag, "legacy") == 0);
+    CHECK(entries[2].message != NULL && strcmp(entries[2].message, "ugly 7") == 0);
+    reset_entries();
+
     // the open functions don't override a level set by the application ...
     stlink_log_open_level(STLINK_LOG_DEBUG);
     CHECK(stlink_log_get_level() == STLINK_LOG_INFO);
     // ... but the legacy ugly_init() still sets it
+    // (deprecated, called on purpose: silence only its deprecation warning)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
     ugly_init(STLINK_LOG_WARN);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     CHECK(stlink_log_get_level() == STLINK_LOG_WARN);
     stlink_log_open_level(STLINK_LOG_DEBUG);
     CHECK(stlink_log_get_level() == STLINK_LOG_WARN);

@@ -18,7 +18,31 @@
 #include "read_write.h"
 
 
-uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr) {
+uint32_t calculate_F4_sectornum(uint32_t flashaddr) {
+    uint32_t offset = 0;
+    flashaddr &= ~STM32_FLASH_BASE; // page now holding the actual flash address
+
+    if(flashaddr >= 0x100000) {
+        offset = 12;
+        flashaddr -= 0x100000;
+    }
+
+    if(flashaddr < 0x4000) {
+        return (offset + 0);
+    } else if(flashaddr < 0x8000) {
+        return (offset + 1);
+    } else if(flashaddr < 0xc000) {
+        return (offset + 2);
+    } else if(flashaddr < 0x10000) {
+        return (offset + 3);
+    } else if(flashaddr < 0x20000) {
+        return (offset + 4);
+    } else {
+        return (offset + (flashaddr / 0x20000) + 4);
+    }
+}
+
+uint32_t calculate_F4_device_sectornum(stlink_t *sl, uint32_t flashaddr) {
     uint32_t offset = 0;
     flashaddr &= ~STM32_FLASH_BASE; // page now holding the actual flash address
 
@@ -47,7 +71,19 @@ uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr) {
     }
 }
 
-uint32_t calculate_F7_sectornum(stlink_t *sl, uint32_t flashaddr) {
+uint32_t calculate_F7_sectornum(uint32_t flashaddr) {
+    flashaddr &= ~STM32_FLASH_BASE; // Page now holding the actual flash address
+
+    if(flashaddr < 0x20000) {
+        return (flashaddr / 0x8000);
+    } else if(flashaddr < 0x40000) {
+        return (4);
+    } else {
+        return ((flashaddr / 0x40000) + 4);
+    }
+}
+
+uint32_t calculate_F7_device_sectornum(stlink_t *sl, uint32_t flashaddr) {
     flashaddr &= ~STM32_FLASH_BASE; // Page now holding the actual flash address
 
     if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {

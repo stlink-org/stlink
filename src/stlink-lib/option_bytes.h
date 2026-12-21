@@ -19,8 +19,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <stlink.h>
+#include "stlink.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /** @cond STLINK_INTERNAL */
 /**
@@ -113,6 +117,7 @@ int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte);
  * @param len  number of bytes
  * @return     0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 
 /**
@@ -121,15 +126,16 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
  * As stlink_write_option_bytes(), for a file. Reports the file to the progress
  * handler (STLINK_PROGRESS_FILE).
  *
- * @bug Like the other fwrite functions it finally calls stlink_fwrite_finalize()
- *      with @p addr, i.e. sets the program counter to the option byte word at
- *      @p addr + 4 and runs the core.
+ * The core is not started: the option byte area holds no vector table. Some
+ * families load the new option bytes only at the next reset (STM32F2/F4, F7,
+ * H5, C5), so reset the device afterwards (st-flash does).
  *
  * @param sl   device handle
  * @param path binary file
  * @param addr address of the first option byte to write
  * @return     0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_fwrite_option_bytes(stlink_t *sl, const char *path, stm32_addr_t addr);
 
 /**
@@ -139,6 +145,7 @@ int32_t stlink_fwrite_option_bytes(stlink_t *sl, const char *path, stm32_addr_t 
  * @param option_byte receives the register value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_control_register32(stlink_t *sl, uint32_t *option_byte);
 
 /**
@@ -148,6 +155,7 @@ int32_t stlink_read_option_control_register32(stlink_t *sl, uint32_t *option_byt
  * @param option_cr new register value
  * @return          0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_control_register32(stlink_t *sl, uint32_t option_cr);
 
 /**
@@ -156,6 +164,7 @@ int32_t stlink_write_option_control_register32(stlink_t *sl, uint32_t option_cr)
  * @param option_byte receives the register value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_control_register1_32(stlink_t *sl, uint32_t *option_byte);
 
 /**
@@ -167,6 +176,7 @@ int32_t stlink_read_option_control_register1_32(stlink_t *sl, uint32_t *option_b
  * @param option_cr1 new register value
  * @return           0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_control_register1_32(stlink_t *sl, uint32_t option_cr1);
 
 /**
@@ -176,6 +186,7 @@ int32_t stlink_write_option_control_register1_32(stlink_t *sl, uint32_t option_c
  * @param option_byte receives the register value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_control_register2_32(stlink_t *sl, uint32_t *option_byte);
 
 /**
@@ -190,6 +201,7 @@ int32_t stlink_read_option_control_register2_32(stlink_t *sl, uint32_t *option_b
  * @param option_cr2 new register value
  * @return           0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_control_register2_32(stlink_t *sl, uint32_t option_cr2);
 
 /**
@@ -203,6 +215,7 @@ int32_t stlink_write_option_control_register2_32(stlink_t *sl, uint32_t option_c
  * @param option_byte receives the value
  * @return            0 on success, -1 on error or if the device has no option bytes
  */
+STLINK_API
 int32_t stlink_read_option_bytes32(stlink_t *sl, uint32_t* option_byte);
 
 /**
@@ -213,6 +226,7 @@ int32_t stlink_read_option_bytes32(stlink_t *sl, uint32_t* option_byte);
  * @param option_byte new value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_bytes32(stlink_t *sl, uint32_t option_byte);
 
 /**
@@ -221,6 +235,7 @@ int32_t stlink_write_option_bytes32(stlink_t *sl, uint32_t option_byte);
  * @param option_byte receives the value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_bytes_boot_add32(stlink_t *sl, uint32_t* option_byte);
 
 /**
@@ -230,8 +245,13 @@ int32_t stlink_read_option_bytes_boot_add32(stlink_t *sl, uint32_t* option_byte)
  * @param option_bytes_boot_add new value
  * @return                      0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_bytes_boot_add32(stlink_t *sl, uint32_t option_bytes_boot_add);
 
 /** @} */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // OPTION_BYTES_H

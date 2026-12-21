@@ -18,6 +18,10 @@
 #include <libusb.h>
 
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /*
  *  libusb ver | LIBUSB_API_VERSION
  *  -----------+--------------------
@@ -35,5 +39,9 @@
 #if(LIBUSB_API_VERSION < MINIMAL_API_VERSION)
     #error unsupported libusb version
 #endif
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // LIBUSB_SETTINGS_H

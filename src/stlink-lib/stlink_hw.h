@@ -63,6 +63,7 @@ struct stlink_hw_desc {
  * @param pid USB product id (vendor id 0x0483)
  * @return    the descriptor, or NULL if the product id is not a supported ST-LINK
  */
+STLINK_LOCAL
 const struct stlink_hw_desc *stlink_hw_lookup(uint16_t pid);
 
 /**
@@ -74,6 +75,7 @@ const struct stlink_hw_desc *stlink_hw_lookup(uint16_t pid);
  * @param version version of the ST-LINK, see stlink_version()
  * @return        the descriptor, or NULL if neither the product id nor the generation is known
  */
+STLINK_LOCAL
 const struct stlink_hw_desc *stlink_hw_of(const stlink_version_t *version);
 
 /**
@@ -81,6 +83,7 @@ const struct stlink_hw_desc *stlink_hw_of(const stlink_version_t *version);
  * @param count receives the number of entries
  * @return      the table, sorted by generation
  */
+STLINK_LOCAL
 const struct stlink_hw_desc *stlink_hw_table(uint32_t *count);
 
 /**
@@ -88,6 +91,7 @@ const struct stlink_hw_desc *stlink_hw_table(uint32_t *count);
  * @param hw descriptor
  * @return   1, 2 (ST-LINK/V2 and V2-1) or 3
  */
+STLINK_LOCAL
 uint32_t stlink_hw_major(const struct stlink_hw_desc *hw);
 
 /**
@@ -102,6 +106,7 @@ uint32_t stlink_hw_major(const struct stlink_hw_desc *hw);
  * @param version   receives the decoded version
  * @return          0 on success, -1 if the reply is too short
  */
+STLINK_LOCAL
 int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_format,
                                  stlink_version_t *version);
 
@@ -115,6 +120,7 @@ int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_for
  * @param jtag_v firmware version of the JTAG/SWD part (stlink_version_t::jtag_v)
  * @return       the STLINK_F_* flags
  */
+STLINK_LOCAL
 uint32_t stlink_hw_capabilities(const struct stlink_hw_desc *hw, uint32_t jtag_v);
 
 /**
@@ -127,7 +133,22 @@ uint32_t stlink_hw_capabilities(const struct stlink_hw_desc *hw, uint32_t jtag_v
  * @param sl device handle, the reply of the version command in stlink_t::q_buf
  * @return   0 on success, -1 if the reply cannot be decoded
  */
+STLINK_LOCAL
 int32_t stlink_hw_parse_version(stlink_t *sl);
+
+/**
+ * @brief  Decode the version reply in stlink_t::q_buf into @p slv and derive the
+ *         capabilities of the ST-LINK (compatibility symbol).
+ * @param  sl  device handle, the reply of the version command in stlink_t::q_buf;
+ *             receives the STLINK_F_* flags in stlink_t::version and
+ *             stlink_t::max_trace_freq
+ * @param  slv receives the decoded version (usually &sl->version)
+ * @retval None
+ * @note   libstlink.so.1 exported this function up to v1.9.0 (without a
+ *         declaration in the installed headers); it is kept for binary
+ *         compatibility only. The library itself uses stlink_hw_parse_version().
+ */
+void _parse_version(stlink_t *sl, stlink_version_t *slv);
 
 /** @} */
 /** @endcond */

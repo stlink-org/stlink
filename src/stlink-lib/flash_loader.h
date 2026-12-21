@@ -20,10 +20,14 @@
 #include <string.h>
 #include <unistd.h>
 
-#include <stm32.h>
-#include <stm32_register.h>
-#include <stlink.h>
+#include "stm32.h"
+#include "stm32_register.h"
+#include "stlink.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /** @cond STLINK_INTERNAL */
 /**
@@ -58,8 +62,10 @@ int32_t stlink_flash_loader_write_to_sram(stlink_t *sl, stm32_addr_t* addr, uint
  * @param sl     device handle
  * @param fl     flash loader, see stlink_flash_loader_init()
  * @param target destination address in flash
- * @param buf    data
- * @param size   number of bytes, at most the size of the loader buffer
+ * @param buf    data, @p size bytes; no byte behind it is read
+ * @param size   number of bytes, at most the size of the loader buffer; the
+ *               buffer in SRAM is completed to a whole block of the loader
+ *               with the erased value (stlink_get_erased_pattern())
  * @return       0 on success, -1 on error or timeout
  */
 int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t target, const uint8_t* buf, uint32_t size);
@@ -109,6 +115,7 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
  * @param fl storage for the state of the flash loader, used by the next calls
  * @return   0 on success, -1 on error (e.g. target voltage too low, unknown device)
  */
+STLINK_API
 int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
 
 /**
@@ -120,15 +127,12 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
  * @param sl   device handle
  * @param fl   state from stlink_flashloader_start()
  * @param addr destination address, aligned to the programming unit of the device
- * @param base data
- * @param len  number of bytes
+ * @param base data, @p len bytes; no byte behind it is read
+ * @param len  number of bytes; a partial last programming unit of the device
+ *             is completed with the erased value (stlink_get_erased_pattern())
  * @return     0 on success, -1 on error
- *
- * @bug Reads past the end of @p base: up to 3 bytes on STM32L0/L1 (word reads).
- *      On STM32H7 the last partial 64 byte block is completed with stale data
- *      from stlink_t::q_buf, which is programmed behind the data (not caught by
- *      the verification, which only compares @p len bytes).
  */
+STLINK_API
 int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 
 /**
@@ -142,8 +146,13 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
  * @param fl state from stlink_flashloader_start()
  * @return   0
  */
+STLINK_API
 int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl);
 
 /** @} */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // FLASH_LOADER_H

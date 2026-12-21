@@ -18,6 +18,10 @@
 #include <stdint.h>
 
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /* STM32Fx FPEC flash controller interface, PM0063 manual */
 // STM32F05x is identical, based on RM0091 (DM00031936, Doc ID 018940 Rev.2, Aug 2012)
 #define FLASH_REGS_ADDR 0x40022000
@@ -678,5 +682,9 @@
 #define STM32_FLASH_WB_SR_PGAERR (5)  /* Programming error */
 #define STM32_FLASH_WB_SR_BSY (16)    /* Busy */
 #define STM32_FLASH_WB_SR_PESD (19)   /* Program/erase operation suspended */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STM32_FLASH_H

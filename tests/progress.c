@@ -72,13 +72,13 @@ int32_t main(void) {
     fclose(f);
 
     mapped_file_t mf = MAPPED_FILE_INITIALIZER;
-    if(map_file(&mf, data_file) == -1) { fprintf(stderr, "cannot map %s\n", data_file); return (1); }
+    if(stlink_map_file(&mf, data_file) == -1) { fprintf(stderr, "cannot map %s\n", data_file); return (1); }
 
     // md5 digest and checksum of "abc"
     static const uint8_t abc_md5[16] = {0x90, 0x01, 0x50, 0x98, 0x3c, 0xd2, 0x4f, 0xb0,
                                         0xd6, 0x96, 0x3f, 0x7d, 0x28, 0xe1, 0x7f, 0x72};
     uint8_t digest[16];
-    md5_calculate_digest(&mf, digest);
+    stlink_md5_calculate(&mf, digest);
     CHECK(memcmp(digest, abc_md5, sizeof(digest)) == 0);
     CHECK(stlink_checksum_calculate(&mf) == 0x126);
 
@@ -106,8 +106,21 @@ int32_t main(void) {
 
     // reference: what stlink_fwrite_flash() printed before
     printf("file %s ", data_file);
+    // deprecated functions, called on purpose: silence only their deprecation warning
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
     md5_calculate(&mf);
     stlink_checksum(&mf);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     printf("--\n");
 
     sl->verbose = 1;
@@ -157,7 +170,7 @@ int32_t main(void) {
     }
 
     free(output);
-    unmap_file(&mf);
+    stlink_unmap_file(&mf);
     remove(stdout_file);
     remove(data_file);
     free(sl);

@@ -18,6 +18,10 @@
 #include <stdint.h>
 
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /* STM32 Cortex-M core ids (CPUTAPID) */
 enum stm32_core_id {
     STM32_CORE_ID_M0_SWD        = ((uint32_t) 0x0bb11477), // (RM0091 Section 32.5.3) F0 SW-DP
@@ -74,6 +78,12 @@ enum stm32_flash_type {
     STM32_FLASH_TYPE_L0_L1     =  9,
     STM32_FLASH_TYPE_L4        = 10,
     STM32_FLASH_TYPE_L5        = 11,
+    /**
+     * @deprecated Alias of STM32_FLASH_TYPE_L5 (same value), kept for source
+     * compatibility with v1.9.0, where STM32L5 and STM32U5 shared this flash
+     * type. Since v1.9.1 STM32U5 devices report STM32_FLASH_TYPE_U5.
+     */
+    STM32_FLASH_TYPE_L5_U5     = STM32_FLASH_TYPE_L5,
     STM32_FLASH_TYPE_WB_WL     = 12,
     STM32_FLASH_TYPE_WB0       = 13,
     STM32_FLASH_TYPE_H5        = 14,
@@ -198,7 +208,7 @@ enum stm32_chipids {
 #define STM32_OPTION_BYTES_BASE_G4  ((uint32_t) 0x1ffff800)
 
 /* ============ */
-/* Old defines from common_legacy.c are below */
+/* Old defines, formerly in common.c (later common_legacy.c), are below */
 /* ============ */
 
 /* Constant STM32 memory address */
@@ -332,5 +342,9 @@ enum stm32_chipids {
 
 // U5 keeps PWR at 0x46020800 (RM0456)
 #define STM32U5_PWR_CR1             ((uint32_t) 0x46020800) // RM0456
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STM32_H

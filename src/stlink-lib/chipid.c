@@ -245,7 +245,12 @@ static const char *const chips_rel_dirs[] = {
     "chips",
 };
 
-void init_chipids(char *dir_to_scan) {
+/**
+ * @brief  Load the chip database from the chip description files (*.chip).
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @retval None
+ */
+void stlink_init_chipids(char *dir_to_scan) {
     char exe[1024];
     const char *from_env;
 
@@ -281,4 +286,14 @@ void init_chipids(char *dir_to_scan) {
 
     ELOG("Can't find any chip description file. Set STLINK_CHIPS_DIR, or run "
          "with -v to see every path that was tried.\n");
+}
+
+/**
+ * @brief  Load the chip database from the chip description files (deprecated name).
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @retval None
+ * @note   Kept for binary and source compatibility with v1.9.0, see stlink_init_chipids().
+ */
+void init_chipids(char *dir_to_scan) {
+    stlink_init_chipids(dir_to_scan);
 }

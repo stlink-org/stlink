@@ -17,61 +17,66 @@
 #include "semihosting.h"
 
 
+/**
+  * @brief  Read one byte from the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Target address of the byte, no alignment needed
+  * @param  data Receives the byte
+  * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
+  * @note   stlink_read_mem() reads the aligned word that holds the byte.
+  */
 static int32_t mem_read_u8(stlink_t *sl, uint32_t addr, uint8_t *data) {
-    int32_t offset = addr % 4;
-    int32_t len = 4;
-
     if(sl == NULL || data == NULL) { return (-1); }
 
-    // read address and length must be aligned
-    if(stlink_read_mem32(sl, addr - offset, len) != 0) { return (-1); }
-
-    *data = sl->q_buf[offset];
-    return (0);
+    return (stlink_read_mem(sl, addr, data, sizeof(*data)) != 0 ? -1 : 0);
 }
 
 #ifdef UNUSED
+/**
+  * @brief  Read a 16 bit value in host byte order from the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Target address of the value, no alignment needed
+  * @param  data Receives the value
+  * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
+  * @note   stlink_read_mem() reads the aligned words that hold the value
+  *         (4 bytes, 8 if it crosses a word boundary).
+  */
 static int32_t mem_read_u16(stlink_t *sl, uint32_t addr, uint16_t *data) {
-    int32_t offset = addr % 4;
-    int32_t len = (offset > 2 ? 8 : 4);
-
     if(sl == NULL || data == NULL) { return (-1); }
 
-    // read address and length must be aligned
-    if(stlink_read_mem32(sl, addr - offset, len) != 0) { return (-1); }
-
-    memcpy(data, &sl->q_buf[offset], sizeof(*data));
-    return (0);
+    return (stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0 ? -1 : 0);
 }
 
+/**
+  * @brief  Read a 32 bit value in host byte order from the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Target address of the value, no alignment needed
+  * @param  data Receives the value
+  * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
+  * @note   stlink_read_mem() reads the aligned words that hold the value
+  *         (4 bytes, 8 if @p addr is not word aligned).
+  */
 static int32_t mem_read_u32(stlink_t *sl, uint32_t addr, uint32_t *data) {
-    int32_t offset = addr % 4;
-    int32_t len = (offset > 0 ? 8 : 4);
-
     if(sl == NULL || data == NULL) { return (-1); }
 
-    // read address and length must be aligned
-    if(stlink_read_mem32(sl, addr - offset, len) != 0) { return (-1); }
-
-    memcpy(data, &sl->q_buf[offset], sizeof(*data));
-    return (0);
+    return (stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0 ? -1 : 0);
 }
 #endif
 
+/**
+  * @brief  Read a buffer from the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Target address of the first byte, no alignment needed
+  * @param  data Receives @p len bytes
+  * @param  len  Number of bytes
+  * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
+  * @note   stlink_read_mem() reads the aligned words that hold the buffer, in
+  *         blocks of at most 6 KiB; @p len 0 does not access the target.
+  */
 static int32_t mem_read(stlink_t *sl, uint32_t addr, void *data, uint16_t len) {
-    int32_t offset = addr % 4;
-    int32_t read_len = len + offset;
-
     if(sl == NULL || data == NULL) { return (-1); }
 
-    // align read size
-    if((read_len % 4) != 0) { read_len += 4 - (read_len % 4); }
-
-    // address and length must be aligned
-    if(stlink_read_mem32(sl, addr - offset, read_len) != 0) { return (-1); }
-
-    memcpy(data, &sl->q_buf[offset], len);
-    return (0);
+    return (stlink_read_mem(sl, addr, (uint8_t *) data, len) != 0 ? -1 : 0);
 }
 
 static int32_t mem_write(stlink_t *sl, uint32_t addr, void *data, uint16_t len) {

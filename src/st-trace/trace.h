@@ -30,13 +30,13 @@
 #include <unistd.h>
 
 #include <stlink.h>
-#include <stlink_backend.h>
 #include <stm32_register.h>
 
 #include <chipid.h>
 #include <logging.h>
 #include <read_write.h>
 #include <remote.h>
+#include <swo_trace.h>
 #include <usb.h>
 
 
@@ -107,10 +107,6 @@ typedef struct {
     uint32_t unknown_sources;
 } st_trace_t;
 
-
-int32_t stlink_trace_enable(stlink_t* sl, uint32_t frequency);
-int32_t stlink_trace_disable(stlink_t* sl);
-int32_t stlink_trace_read(stlink_t* sl, uint8_t* buf, uint32_t size);
 
 static void usage(void);
 static bool parse_frequency(char* text, uint32_t* result);
