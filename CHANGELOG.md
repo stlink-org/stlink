@@ -160,6 +160,7 @@ Fixes:
 - [st-util] Breakpoints: a semihosting call at the address of a removed breakpoint is run again, a breakpoint of GDB at a semihosting call in the upper halfword of a word is recognized on Cortex-M7/M33, no breakpoint stays set in the target if two in one word are removed ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-util] A core register that cannot be written is reported to GDB instead of `OK`; st-util ends with exit code 1 if the TCP port is in use (`--multi`: endless error messages before) ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-util] Hardware breakpoints and watchpoints the core cannot cover are answered with an error: breakpoint unit version 1 outside of the code region, watchpoints with a length other than a power of two or a misaligned address ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [general] Correct byte order on big endian hosts (e.g. s390x): registers of the GDB packets and semihosting of st-util, `stlink_write_option_bytes32()`, option bytes of STM32C0/U0 and F0/F1/F3, OTP area of STM32WB0, `st-flash --area=option read` to a file, memory view of stlink-gui ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-gui] A binary file that is shorter than reported is no longer filled up with old data ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] `tests/write_mem.c` builds with 32 bit MinGW and `-Werror` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 

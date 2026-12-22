@@ -1328,11 +1328,11 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             uint32_t max_bytes = 4 - unused_front;
             uint32_t bytes_to_copy = remaining < max_bytes ? remaining : max_bytes;
 
-            uint32_t data_word = 0xFFFFFFFF;
-            memcpy(((uint8_t*)&data_word) + unused_front, base + off, bytes_to_copy);
+            uint8_t data[4] = {0xff, 0xff, 0xff, 0xff};
+            memcpy(data + unused_front, base + off, bytes_to_copy);
 
             stlink_write_debug32(sl, STM32_FLASH_WB0_IRQRAW, STM32_FLASH_WB0_IRQ_ALL);
-            stlink_write_debug32(sl, STM32_FLASH_WB0_DATA0, data_word);
+            stlink_write_debug32(sl, STM32_FLASH_WB0_DATA0, stlink_buf_read_u32(data, 0));
             stlink_write_debug32(sl, STM32_FLASH_WB0_ADDRESS, (current_addr) >> 2);
             stlink_write_debug32(sl, STM32_FLASH_WB0_COMMAND, STM32_FLASH_WB0_CMD_OTPWRITE);
 

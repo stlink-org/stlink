@@ -170,6 +170,7 @@ static int32_t stlink_write_option_bytes_f0(stlink_t *sl, stm32_addr_t addr, uin
 static int32_t stlink_write_option_control_register_f0(stlink_t *sl, uint32_t option_cr) {
     int32_t ret = 0;
     uint16_t opt_val[8];
+    uint8_t data[sizeof(opt_val)]; // opt_val as in the option byte area: little endian half words
     uint32_t protection, optiondata;
     uint16_t user_options, user_data, rdp;
     uint32_t option_offset, user_data_offset;
@@ -218,7 +219,7 @@ static int32_t stlink_write_option_control_register_f0(stlink_t *sl, uint32_t op
     user_options = (option_cr >> option_offset >> 2) & 0xFFFF;
     user_data = (option_cr >> user_data_offset) & 0xFFFF;
 
-#define VAL_WITH_COMPLEMENT(v) (uint16_t) (((v)&0xFF) | (((~(v))<<8)&0xFF00))
+#define VAL_WITH_COMPLEMENT(v) (uint16_t) (((v)&0xFF) | ((~(v)&0xFF)<<8))
 
     opt_val[0] = (option_cr & (1 << 1/*OPT_READOUT*/)) ? 0xFFFF : rdp;
     opt_val[1] = VAL_WITH_COMPLEMENT(user_options);
@@ -231,8 +232,10 @@ static int32_t stlink_write_option_control_register_f0(stlink_t *sl, uint32_t op
 
 #undef VAL_WITH_COMPLEMENT
 
+    for(uint32_t i = 0; i < STLINK_ARRAY_SIZE(opt_val); i++) { stlink_buf_write_u16(&data[2 * i], opt_val[i]); }
+
     /* Write bytes and check errors */
-    ret = stlink_write_option_bytes_f0(sl, STM32_OPTION_BYTES_BASE_F0, (uint8_t*)opt_val, sizeof(opt_val));
+    ret = stlink_write_option_bytes_f0(sl, STM32_OPTION_BYTES_BASE_F0, data, sizeof(data));
     if(ret) {
         return ret;
     }
@@ -413,14 +416,13 @@ int32_t stlink_read_option_bytes_f7(stlink_t *sl, uint32_t *option_byte) {
   *         Another address is written as given, without the start bit.
   */
 static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
-    uint32_t option_byte;
+    const uint32_t option_byte = stlink_buf_read_u32(base, 0);
     int32_t ret = 0;
 
     // Clear errors
     clear_flash_error(sl);
 
-    ILOG("Asked to write option byte %#10x to %#010x.\n", *(uint32_t *)(base), addr);
-    stlink_buf_write_u32((unsigned char *)&option_byte, *(uint32_t *)(base));
+    ILOG("Asked to write option byte %#10x to %#010x.\n", option_byte, addr);
     ILOG("Write %d option bytes %#010x to %#010x!\n", len, option_byte, addr);
 
     if(addr == STM32_FLASH_F7_OPTCR || addr == STM32_FLASH_F7_OPTCR1) {
@@ -432,7 +434,7 @@ static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uin
     }
 
     if(!ret) {
-        ILOG("Wrote %d option bytes %#010x to %#010x!\n", len, *(uint32_t *)base, addr);
+        ILOG("Wrote %d option bytes %#010x to %#010x!\n", len, option_byte, addr);
     }
 
     return ret;
@@ -1043,7 +1045,7 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
 
     switch (sl->flash_type) {
     case STM32_FLASH_TYPE_C0:
-        ret = stlink_write_option_control_register_c0(sl, *(uint32_t*)base); // FLASH_OPTR, the first word
+        ret = stlink_write_option_control_register_c0(sl, stlink_buf_read_u32(base, 0)); // FLASH_OPTR, the first word
         break;
     case STM32_FLASH_TYPE_F0_F1_F3:
     case STM32_FLASH_TYPE_F1_XL:
@@ -1380,9 +1382,12 @@ int32_t stlink_read_option_bytes32(stlink_t *sl, uint32_t *option_byte) {
  * @return 0 on success, -ve on failure.
  */
 int32_t stlink_write_option_bytes32(stlink_t *sl, uint32_t option_byte) {
+    uint32_t data; // option_byte as in the option byte area: little endian
+
     WLOG("About to write option byte %#10x to %#10x.\n", option_byte,
          sl->option_base);
-    return stlink_write_option_bytes(sl, sl->option_base, (uint8_t *)&option_byte, 4);
+    stlink_buf_write_u32((unsigned char *)&data, option_byte);
+    return stlink_write_option_bytes(sl, sl->option_base, (uint8_t *)&data, 4);
 }
 
 /**

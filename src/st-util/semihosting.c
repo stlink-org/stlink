@@ -89,6 +89,25 @@ static int32_t mem_write(stlink_t *sl, uint32_t addr, const void *data, uint32_t
     return (0);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Read the arguments of a semihosting call from the target memory.
+  * @param  sl    Pointer to the stlink context
+  * @param  addr  Target address of the first argument (R1 of the call)
+  * @param  args  Receives the arguments
+  * @param  count Number of arguments
+  * @retval 0 on success, -1 if the read fails (see mem_read())
+  * @note   The arguments are little endian 32 bit words in the target memory, whatever the byte
+  *         order of the host is.
+  */
+static int32_t read_args(stlink_t *sl, uint32_t addr, uint32_t *args, uint32_t count) {
+    if(mem_read(sl, addr, args, count * sizeof(*args)) != 0) { return (-1); }
+
+    for(uint32_t i = 0; i < count; i++) { args[i] = stlink_buf_read_u32((uint8_t *) &args[i], 0); }
+
+    return (0);
+}
+
 /* For the SYS_WRITE0 call, we don't know the size of the null-terminated buffer
  * in the target memory. Instead of reading one byte at a time, we read by
  * chunks of WRITE0_BUFFER_SIZE bytes.
@@ -180,7 +199,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         uint32_t name_len;
         char     *name;
 
-        if(mem_read(sl, r1, args, sizeof(args)) != 0) {
+        if(read_args(sl, r1, args, STLINK_ARRAY_SIZE(args)) != 0) {
             DLOG("Semihosting SYS_OPEN error: cannot read args from target memory\n");
             *ret = -1;
             return (-1);
@@ -231,7 +250,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         uint32_t args[1];
         int32_t fd;
 
-        if(mem_read(sl, r1, args, sizeof(args)) != 0) {
+        if(read_args(sl, r1, args, STLINK_ARRAY_SIZE(args)) != 0) {
             DLOG("Semihosting SYS_CLOSE error: cannot read args from target memory\n");
             *ret = -1;
             return (-1);
@@ -254,7 +273,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         uint32_t buffer_len;
         void    *buffer;
 
-        if(mem_read(sl, r1, args, sizeof(args)) != 0) {
+        if(read_args(sl, r1, args, STLINK_ARRAY_SIZE(args)) != 0) {
             DLOG("Semihosting SYS_WRITE error: cannot read args from target memory\n");
             *ret = -1;
             return (-1);
@@ -309,7 +328,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         void    *buffer;
         ssize_t read_result;
 
-        if(mem_read(sl, r1, args, sizeof(args)) != 0) {
+        if(read_args(sl, r1, args, STLINK_ARRAY_SIZE(args)) != 0) {
             DLOG("Semihosting SYS_READ error: cannot read args from target memory\n");
             *ret = -1;
             return (-1);
@@ -365,7 +384,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         uint32_t args[2];
         char     *name;
 
-        if(mem_read(sl, r1, args, sizeof(args)) != 0) {
+        if(read_args(sl, r1, args, STLINK_ARRAY_SIZE(args)) != 0) {
             DLOG("Semihosting SYS_REMOVE error: cannot read args from target memory\n");
             *ret = -1;
             return (-1);
@@ -390,7 +409,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         int32_t fd;
         off_t offset;
 
-        if(mem_read(sl, r1, args, sizeof(args)) != 0) {
+        if(read_args(sl, r1, args, STLINK_ARRAY_SIZE(args)) != 0) {
             DLOG("Semihosting SYS_SEEK error: cannot read args from target memory\n");
             *ret = -1;
             return (-1);

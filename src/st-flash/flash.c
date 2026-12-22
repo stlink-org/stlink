@@ -460,7 +460,9 @@ int32_t main(int32_t ac, char** av) {
                     err = -1; // 0 from the read above
                     goto on_error;
                 }
-                err = (write(fd, &value, 4) == 4) ? 0 : -1; // fewer bytes: the file is incomplete
+                uint8_t data[4]; // little endian, as the file for a write of the option bytes
+                stlink_buf_write_u32(data, value);
+                err = (write(fd, data, 4) == 4) ? 0 : -1; // fewer bytes: the file is incomplete
                 close(fd);
                 if(err == -1) {
                     printf("could not write buffer to file (%d)\n", err);

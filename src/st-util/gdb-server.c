@@ -1455,7 +1455,7 @@ static const char *handle_v(stlink_t *sl, st_state_t *st, char *packet, uint32_t
   */
 static bool semihosting_call(stlink_t *sl) {
     struct stlink_reg reg;
-    uint16_t insn;
+    uint8_t insn[2];
 
     if(stlink_read_all_regs(sl, &reg)) {
         DLOG("Semihost: read_all_regs failed\n");
@@ -1464,13 +1464,13 @@ static bool semihosting_call(stlink_t *sl) {
 
     const stm32_addr_t pc = reg.r[15];
 
-    if(stlink_read_mem(sl, pc, (uint8_t *) &insn, sizeof(insn)) != 0) {
+    if(stlink_read_mem(sl, pc, insn, sizeof(insn)) != 0) {
         ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(insn), pc);
         DLOG("Semihost: cannot read instructions at: 0x%08x\n", pc);
         return (false);
     }
 
-    if(insn != 0xBEAB || has_breakpoint(pc)) { return (false); }
+    if(insn[0] != 0xAB || insn[1] != 0xBE || has_breakpoint(pc)) { return (false); } // BKPT 0xAB, little endian
 
     if(do_semihosting(sl, reg.r[0], reg.r[1], &reg.r[0])) { DLOG("Semihost: do_semihosting failed\n"); }
 
@@ -1526,6 +1526,17 @@ static const char *handle_continue(stlink_t *sl, st_state_t *st, SOCKET client) 
     return ("S05");
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Reverse the bytes of a register value: the packets hold a register as the hex digits
+  *         of its bytes in the order of the target (little endian).
+  * @param  value Value
+  * @retval Value with the bytes in reverse order
+  */
+static uint32_t swap_bytes(uint32_t value) {
+    return ((value << 24) | ((value & 0xff00) << 8) | ((value >> 8) & 0xff00) | (value >> 24));
+}
+
 #define REGS_REPLY_SIZE (16 * 8 + 1) // reply to 'g': r0 to r15 with 8 hex digits each
 
 /**
@@ -1544,7 +1555,7 @@ static const char *handle_read_registers(stlink_t *sl, char *reply) {
     if(stlink_read_all_regs(sl, &regp)) { DLOG("g packet: read_all_regs failed\n"); }
 
     for(int32_t i = 0; i < 16; i++) {
-        snprintf(&reply[i * 8], 9, "%08x", (uint32_t) htonl(regp.r[i]));
+        snprintf(&reply[i * 8], 9, "%08x", swap_bytes(regp.r[i]));
     }
 
     return (reply);
@@ -1576,16 +1587,16 @@ static const char *handle_read_register(stlink_t *sl, char *packet, char *reply)
         known = false; // malformed: register number missing or invalid
     } else if(id < 16) {
         ret = stlink_read_reg(sl, id, &regp);
-        value = htonl(regp.r[id]);
+        value = swap_bytes(regp.r[id]);
     } else if(id == 0x19) {
         ret = stlink_read_reg(sl, 16, &regp);
-        value = htonl(regp.xpsr);
+        value = swap_bytes(regp.xpsr);
     } else if(id == 0x1A) {
         ret = stlink_read_reg(sl, 17, &regp);
-        value = htonl(regp.main_sp);
+        value = swap_bytes(regp.main_sp);
     } else if(id == 0x1B) {
         ret = stlink_read_reg(sl, 18, &regp);
-        value = htonl(regp.process_sp);
+        value = swap_bytes(regp.process_sp);
     } else if(id >= 0x1C && id <= 0x1F) {
         ret = stlink_read_unsupported_reg(sl, id, &regp);
         const uint8_t special[] = { regp.control, regp.faultmask, regp.basepri, regp.primask };
@@ -1593,10 +1604,10 @@ static const char *handle_read_register(stlink_t *sl, char *packet, char *reply)
         reg_8bit = true;
     } else if(id >= 0x20 && id < 0x40) {
         ret = stlink_read_unsupported_reg(sl, id, &regp);
-        value = htonl(regp.s[id - 0x20]);
+        value = swap_bytes(regp.s[id - 0x20]);
     } else if(id == 0x40) {
         ret = stlink_read_unsupported_reg(sl, id, &regp);
-        value = htonl(regp.fpscr);
+        value = swap_bytes(regp.fpscr);
     } else {
         known = false;
     }
@@ -1634,11 +1645,11 @@ static const char *handle_write_register(stlink_t *sl, char *packet) {
     if(end == NULL || *end != '\0') { return ("E00"); } // malformed: register number or value missing or invalid
 
     if(reg < 16) {
-        ret = stlink_write_reg(sl, ntohl(value), reg);
+        ret = stlink_write_reg(sl, swap_bytes(value), reg);
     } else if(reg >= 0x19 && reg <= 0x1B) { // xpsr, msp, psp: registers 16 to 18 of the ST-LINK
-        ret = stlink_write_reg(sl, ntohl(value), reg - 0x19 + 16);
+        ret = stlink_write_reg(sl, swap_bytes(value), reg - 0x19 + 16);
     } else if(reg >= 0x1C && reg <= 0x40) { // control, faultmask, basepri, primask, s0 to s31, fpscr
-        if(stlink_write_unsupported_reg(sl, ntohl(value), reg, &regp)) {
+        if(stlink_write_unsupported_reg(sl, swap_bytes(value), reg, &regp)) {
             DLOG("P packet: stlink_write_unsupported_reg failed with reg %u\n", reg);
         }
 
@@ -1665,7 +1676,7 @@ static const char *handle_write_registers(stlink_t *sl, const char *packet) {
         memcpy(str, &packet[1 + i * 8], 8);
         uint32_t reg = (uint32_t) strtoul(str, NULL, 16);
 
-        if(stlink_write_reg(sl, ntohl(reg), i)) {
+        if(stlink_write_reg(sl, swap_bytes(reg), i)) {
             DLOG("G packet: could not write register with id %d\n", i);
             return ("E00");
         }

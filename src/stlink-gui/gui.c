@@ -145,30 +145,31 @@ static void mem_view_add_as_hex(GtkListStore *store,
   * @param  buffer  The bytes
   * @param  len     Number of bytes in @p buffer
   * @retval None
-  * @note   If @p len is no multiple of 4, the last word is shown with the missing
-  *         bytes as 0; it was read up to 3 bytes behind the buffer.
+  * @note   The words are little endian, as in the target. If @p len is no multiple
+  *         of 4, the last word is shown with the missing bytes as 0; it was read up
+  *         to 3 bytes behind the buffer.
   */
 static void mem_view_add_buffer(GtkListStore *store,
                                 GtkTreeIter *iter,
                                 guint32 address,
                                 guchar *buffer,
                                 gint len) {
-    guint32 word;
+    guchar word[4];
     gint i, step;
     gint column = 0;
 
     step = sizeof(word);
 
     for(i = 0; i < len; i += step) {
-        word = 0;
-        memcpy(&word, &buffer[i], MIN(step, len - i));
+        memset(word, 0, sizeof(word));
+        memcpy(word, &buffer[i], MIN(step, len - i));
 
         if(column == 0) {
             gtk_list_store_append(store, iter); // new row
             mem_view_add_as_hex(store, iter, column, (address + i)); // add address
         }
 
-        mem_view_add_as_hex(store, iter, (column + 1), word);
+        mem_view_add_as_hex(store, iter, (column + 1), stlink_buf_read_u32(word, 0));
         column = (column + 1) % step;
     }
 }
