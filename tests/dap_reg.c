@@ -12,8 +12,8 @@
   */
 
 /*
- * Replaces the libusb functions called by the library with a mock of one
- * STLINK-V3 (linker option --wrap, see tests/CMakeLists.txt). stlink_open_usb()
+ * Puts one STLINK-V3 on the USB bus of the mock in mock_libusb.c and replaces
+ * libusb_bulk_transfer() with a mock of its commands. stlink_open_usb()
  * returns a handle of the USB backend although every ST-LINK command fails
  * while it runs. The test then sets the feature flags of the firmware versions
  * to check and lets the mock answer the commands. Checked are
@@ -46,16 +46,14 @@
 #include <logging.h>
 #include <usb.h>
 
+#include "mock_libusb.h"
+#include "test_util.h"
+
 
 /* === Private Defines === */
 
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
-
-#define MOCK_SERIAL       "00112233445566778899AABB" // serial of the mock ST-LINK
-#define MOCK_SERIAL_INDEX 3                          // index of the serial string descriptor
-#define MOCK_MAX_CMDS     16                         // commands recorded per check
-#define MOCK_CMD_LEN      16                         // length of an ST-LINK command (STLINK_CMD_SIZE)
+#define MOCK_MAX_CMDS     16 // commands recorded per check
+#define MOCK_CMD_LEN      16 // length of an ST-LINK command (STLINK_CMD_SIZE)
 
 #define DP                STLINK_DAP_PORT_DP
 
@@ -68,8 +66,6 @@
 
 /* === Variables === */
 
-static int32_t failures = 0;
-
 static bool emulate = false;                                // false: every bulk transfer fails
 static unsigned char cmds[MOCK_MAX_CMDS][MOCK_CMD_LEN];     // commands received since mock_clear()
 static uint32_t n_cmds = 0;                                 // number of commands received
@@ -79,8 +75,6 @@ static int32_t transfer_error_at = -1;                      // command whose tra
 static uint32_t read_value = 0;                             // value of the READ_DAP_REG replies
 static unsigned char reply[MOCK_CMD_LEN];                   // reply to the last command
 static int32_t reply_len = 0;                               // its length
-static uint32_t n_open = 0, n_close = 0, n_init = 0, n_exit = 0;
-static char dev_tag, handle_tag, ctx_tag;                   // their addresses are the libusb objects
 
 
 /* === Functions === */
@@ -134,292 +128,6 @@ static bool cmd_is(uint32_t n, const unsigned char *expected, uint32_t len) {
 
     return (true);
 }
-
-/**
-  * @brief  Private Helper Function
-  *         Discard the log messages of the library.
-  * @param  user    Unused
-  * @param  level   Unused
-  * @param  tag     Unused
-  * @param  message Unused
-  * @retval None
-  * @note   The open with failing transfers logs errors on purpose; the checks
-  *         use the return values and error categories instead.
-  */
-static void discard_log(void *user, int32_t level, const char *tag, const char *message) {
-    (void)user;
-    (void)level;
-    (void)tag;
-    (void)message;
-}
-
-int __wrap_libusb_init(libusb_context **ctx);
-
-/**
-  * @brief  Mock of libusb_init().
-  * @param  ctx Receives the context
-  * @retval 0
-  */
-int __wrap_libusb_init(libusb_context **ctx) {
-    if(ctx != NULL) { *ctx = (libusb_context *)&ctx_tag; }
-
-    n_init++;
-    return (0);
-}
-
-void __wrap_libusb_exit(libusb_context *ctx);
-
-/**
-  * @brief  Mock of libusb_exit().
-  * @param  ctx The context
-  * @retval None
-  */
-void __wrap_libusb_exit(libusb_context *ctx) {
-    (void)ctx;
-    n_exit++;
-}
-
-int __wrap_libusb_set_option(libusb_context *ctx, enum libusb_option option, ...);
-
-/**
-  * @brief  Mock of libusb_set_option().
-  * @param  ctx    The context
-  * @param  option The option
-  * @retval 0
-  */
-int __wrap_libusb_set_option(libusb_context *ctx, enum libusb_option option, ...) {
-    (void)ctx;
-    (void)option;
-    return (0);
-}
-
-ssize_t __wrap_libusb_get_device_list(libusb_context *ctx, libusb_device ***list);
-
-/**
-  * @brief  Mock of libusb_get_device_list(): one ST-LINK.
-  * @param  ctx  The context
-  * @param  list Receives the NULL terminated list
-  * @retval 1, LIBUSB_ERROR_NO_MEM if out of memory
-  */
-ssize_t __wrap_libusb_get_device_list(libusb_context *ctx, libusb_device ***list) {
-    (void)ctx;
-
-    libusb_device **devs = calloc(2, sizeof(libusb_device *));
-
-    if(devs == NULL) { return (LIBUSB_ERROR_NO_MEM); }
-
-    devs[0] = (libusb_device *)&dev_tag;
-    *list = devs;
-    return (1);
-}
-
-void __wrap_libusb_free_device_list(libusb_device **list, int unref_devices);
-
-/**
-  * @brief  Mock of libusb_free_device_list().
-  * @param  list          The list
-  * @param  unref_devices Unused
-  * @retval None
-  */
-void __wrap_libusb_free_device_list(libusb_device **list, int unref_devices) {
-    (void)unref_devices;
-    free(list);
-}
-
-int __wrap_libusb_get_device_descriptor(libusb_device *dev, struct libusb_device_descriptor *desc);
-
-/**
-  * @brief  Mock of libusb_get_device_descriptor(): an STLINK-V3 without bridge functions.
-  * @param  dev  The device
-  * @param  desc Receives the descriptor
-  * @retval 0
-  */
-int __wrap_libusb_get_device_descriptor(libusb_device *dev, struct libusb_device_descriptor *desc) {
-    (void)dev;
-    memset(desc, 0, sizeof(*desc));
-    desc->bLength = LIBUSB_DT_DEVICE_SIZE;
-    desc->bDescriptorType = LIBUSB_DT_DEVICE;
-    desc->idVendor = STLINK_USB_VID_ST;
-    desc->idProduct = STLINK_USB_PID_STLINK_V3E_PID;
-    desc->iSerialNumber = MOCK_SERIAL_INDEX;
-    desc->bNumConfigurations = 1;
-    return (0);
-}
-
-uint8_t __wrap_libusb_get_bus_number(libusb_device *dev);
-
-/**
-  * @brief  Mock of libusb_get_bus_number().
-  * @param  dev The device
-  * @retval 1
-  */
-uint8_t __wrap_libusb_get_bus_number(libusb_device *dev) {
-    (void)dev;
-    return (1);
-}
-
-uint8_t __wrap_libusb_get_device_address(libusb_device *dev);
-
-/**
-  * @brief  Mock of libusb_get_device_address().
-  * @param  dev The device
-  * @retval 10
-  */
-uint8_t __wrap_libusb_get_device_address(libusb_device *dev) {
-    (void)dev;
-    return (10);
-}
-
-int __wrap_libusb_open(libusb_device *dev, libusb_device_handle **handle);
-
-/**
-  * @brief  Mock of libusb_open().
-  * @param  dev    The device
-  * @param  handle Receives the handle
-  * @retval 0
-  */
-int __wrap_libusb_open(libusb_device *dev, libusb_device_handle **handle) {
-    (void)dev;
-    *handle = (libusb_device_handle *)&handle_tag;
-    n_open++;
-    return (0);
-}
-
-void __wrap_libusb_close(libusb_device_handle *handle);
-
-/**
-  * @brief  Mock of libusb_close().
-  * @param  handle The handle
-  * @retval None
-  */
-void __wrap_libusb_close(libusb_device_handle *handle) {
-    (void)handle;
-    n_close++;
-}
-
-int __wrap_libusb_control_transfer(libusb_device_handle *handle, uint8_t request_type, uint8_t request,
-                                   uint16_t value, uint16_t w_index, unsigned char *data, uint16_t length,
-                                   unsigned int timeout);
-
-/**
-  * @brief  Mock of libusb_control_transfer(), called by libusb_get_string_descriptor().
-  * @param  handle       The handle
-  * @param  request_type bmRequestType
-  * @param  request      bRequest
-  * @param  value        wValue: descriptor type and index
-  * @param  w_index      wIndex: language id
-  * @param  data         Buffer of the data stage
-  * @param  length       wLength
-  * @param  timeout      Timeout in ms
-  * @retval Number of bytes returned, LIBUSB_ERROR_PIPE for any other request
-  * @note   Answers the string descriptor zero (US English) and the serial
-  *         number (24 characters, descriptor length 50).
-  */
-int __wrap_libusb_control_transfer(libusb_device_handle *handle, uint8_t request_type, uint8_t request,
-                                   uint16_t value, uint16_t w_index, unsigned char *data, uint16_t length,
-                                   unsigned int timeout) {
-    unsigned char desc[2 + 2 * sizeof(MOCK_SERIAL)];
-    uint32_t len;
-
-    (void)handle;
-    (void)w_index;
-    (void)timeout;
-
-    if(request_type != LIBUSB_ENDPOINT_IN || request != LIBUSB_REQUEST_GET_DESCRIPTOR ||
-       (value >> 8) != LIBUSB_DT_STRING) {
-        return (LIBUSB_ERROR_PIPE);
-    }
-
-    if((value & 0xff) == 0) {
-        desc[0] = 4;
-        desc[1] = LIBUSB_DT_STRING;
-        desc[2] = 0x09;
-        desc[3] = 0x04;
-        len = 4;
-    } else if((value & 0xff) == MOCK_SERIAL_INDEX) {
-        len = 2 + 2 * (uint32_t)strlen(MOCK_SERIAL);
-        desc[0] = (unsigned char)len;
-        desc[1] = LIBUSB_DT_STRING;
-
-        for(uint32_t i = 0; i < strlen(MOCK_SERIAL); i++) {
-            desc[2 + 2 * i] = (unsigned char)MOCK_SERIAL[i];
-            desc[3 + 2 * i] = 0;
-        }
-    } else {
-        return (LIBUSB_ERROR_PIPE);
-    }
-
-    if(len > length) { len = length; }
-
-    memcpy(data, desc, len);
-    return ((int)len);
-}
-
-int __wrap_libusb_get_string_descriptor_ascii(libusb_device_handle *handle, uint8_t desc_index,
-                                              unsigned char *data, int length);
-
-/**
-  * @brief  Mock of libusb_get_string_descriptor_ascii(): the serial number.
-  * @param  handle     The handle
-  * @param  desc_index Index of the string descriptor
-  * @param  data       Receives the NUL terminated string
-  * @param  length     Size of @p data
-  * @retval Length of the string, LIBUSB_ERROR_PIPE for another index
-  */
-int __wrap_libusb_get_string_descriptor_ascii(libusb_device_handle *handle, uint8_t desc_index,
-                                              unsigned char *data, int length) {
-    (void)handle;
-
-    if(desc_index != MOCK_SERIAL_INDEX || length <= (int)strlen(MOCK_SERIAL)) { return (LIBUSB_ERROR_PIPE); }
-
-    memcpy(data, MOCK_SERIAL, sizeof(MOCK_SERIAL));
-    return ((int)strlen(MOCK_SERIAL));
-}
-
-int __wrap_libusb_kernel_driver_active(libusb_device_handle *handle, int interface_number);
-
-/**
-  * @brief  Mock of libusb_kernel_driver_active().
-  * @param  handle           The handle
-  * @param  interface_number The interface
-  * @retval 0, no kernel driver
-  */
-int __wrap_libusb_kernel_driver_active(libusb_device_handle *handle, int interface_number) {
-    (void)handle;
-    (void)interface_number;
-    return (0);
-}
-
-int __wrap_libusb_get_configuration(libusb_device_handle *handle, int *config);
-
-/**
-  * @brief  Mock of libusb_get_configuration().
-  * @param  handle The handle
-  * @param  config Receives the configuration, 1
-  * @retval 0
-  */
-int __wrap_libusb_get_configuration(libusb_device_handle *handle, int *config) {
-    (void)handle;
-    *config = 1;
-    return (0);
-}
-
-int __wrap_libusb_claim_interface(libusb_device_handle *handle, int interface_number);
-
-/**
-  * @brief  Mock of libusb_claim_interface().
-  * @param  handle           The handle
-  * @param  interface_number The interface
-  * @retval 0
-  */
-int __wrap_libusb_claim_interface(libusb_device_handle *handle, int interface_number) {
-    (void)handle;
-    (void)interface_number;
-    return (0);
-}
-
-int __wrap_libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, unsigned char *data,
-                                int length, int *transferred, unsigned int timeout);
 
 /**
   * @brief  Mock of libusb_bulk_transfer(): the ST-LINK commands.
@@ -743,7 +451,9 @@ static void check_errors(stlink_t *sl) {
   */
 int32_t main(void) {
     stlink_log_set_level(STLINK_LOG_ERROR);
-    stlink_log_set_handler(discard_log, NULL);
+    stlink_log_set_handler(test_discard_log, NULL);
+
+    mock_add(STLINK_USB_VID_ST, STLINK_USB_PID_STLINK_V3E_PID, MOCK_SERIAL_ASCII, "00112233445566778899AABB");
 
     // a handle of the USB backend: every command fails while the device is opened
     stlink_t *sl = stlink_open_usb(UERROR, CONNECT_HOT_PLUG, NULL, 0);
@@ -761,13 +471,7 @@ int32_t main(void) {
         stlink_close(sl);
     }
 
-    CHECK(n_open == n_close && n_init == n_exit);
+    CHECK(mock_released());
 
-    if(failures != 0) {
-        fprintf(stderr, "test-dap-reg: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-dap-reg: all checks passed\n");
-    return (0);
+    return (test_result("test-dap-reg", stdout));
 }

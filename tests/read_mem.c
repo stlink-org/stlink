@@ -37,11 +37,10 @@
 #include <read_write.h>
 #include <stlink_error_internal.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define TAR_BLOCK  0x400U            // no block of stlink_read_mem() may cross a multiple of 1 KiB
 #define OLD_BLOCK  0x1800U           // block size of stlink_read_mem() before the 1 KiB limit (6 KiB)
@@ -74,7 +73,6 @@ struct mock_stats {
 
 /* === Variables === */
 
-static int32_t failures = 0;
 static int32_t error_logs = 0;
 static int32_t failure_logs = 0;      // debug messages about a failed read
 static struct mock_stats stats;
@@ -415,11 +413,5 @@ int main(void) {
     check_ranges();
     check_errors();
 
-    if(failures != 0) {
-        fprintf(stderr, "test-read_mem: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-read_mem: all checks passed\n");
-    return (0);
+    return (test_result("test-read_mem", stdout));
 }

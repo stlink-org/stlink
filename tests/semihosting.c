@@ -35,12 +35,10 @@
 #include <read_write.h>
 
 #include "semihosting.h"
+#include "test_util.h"
 
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define RAM_BASE 0x20000000U // emulated SRAM
 #define RAM_SIZE 0x20000U
@@ -54,7 +52,6 @@
 
 /* === Variables === */
 
-static int32_t failures = 0;
 static uint8_t ram[RAM_SIZE];
 
 
@@ -212,11 +209,5 @@ int32_t main(void) {
 
     free(sl);
 
-    if(failures != 0) {
-        fprintf(stderr, "test-semihosting: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-semihosting: all checks passed\n");
-    return (0);
+    return (test_result("test-semihosting", stdout));
 }

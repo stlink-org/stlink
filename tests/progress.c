@@ -27,15 +27,14 @@
 #include <md5.h>
 #include <progress.h>
 
+#include "test_util.h"
+
 
 #define MAX_EVENTS 16
 
 static struct stlink_progress events[MAX_EVENTS];
 static char event_path[256];
 static int32_t event_count = 0;
-static int32_t failures = 0;
-
-#define CHECK(cond) do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 static void handler(stlink_t *sl, void *user, const struct stlink_progress *p) {
     CHECK(sl != NULL && user == (void *) sl);
@@ -175,6 +174,5 @@ int32_t main(void) {
     remove(data_file);
     free(sl);
 
-    fprintf(stderr, "%s\n", failures ? "test-progress FAILED" : "test-progress passed");
-    return (failures ? 1 : 0);
+    return (test_result("test-progress", stderr));
 }

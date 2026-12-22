@@ -41,16 +41,10 @@
 #include <stm32_flash.h>
 #include <stm32_register.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond)                                                         \
-    do {                                                                    \
-        if(!(cond)) {                                                       \
-            fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond);       \
-            failures++;                                                     \
-        }                                                                   \
-    } while (0)
 
 #define CHIPS_DIR "test-compat-chips"
 
@@ -78,8 +72,6 @@ struct log_count {
 
 
 /* === Variables === */
-
-static int32_t failures = 0;
 
 /* The deprecated macros of v1.9.0 with their v1.9.0 values, except where the
  * v1.9.0 value was wrong and the macro follows the corrected successor. */
@@ -328,6 +320,5 @@ int32_t main(void) {
     check_macros();
     check_chip_files();
 
-    printf("%s\n", failures ? "test-compat FAILED" : "test-compat passed");
-    return (failures ? 1 : 0);
+    return (test_result("test-compat", stdout));
 }

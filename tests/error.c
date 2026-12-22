@@ -45,11 +45,10 @@
 #include <read_write.h>
 #include <swo_trace.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define TEST_FLASH_BASE 0x08000000
 #define TEST_FLASH_SIZE 0x10000
@@ -61,8 +60,6 @@
 
 
 /* === Variables === */
-
-static int32_t failures = 0;
 
 static uint32_t mock_reg_value = 0; // value returned by every register read of the mock
 
@@ -660,11 +657,5 @@ int32_t main(void) {
 
     free(sl);
 
-    if(failures != 0) {
-        fprintf(stderr, "%d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("error category tests passed\n");
-    return (0);
+    return (test_result("test-error", stdout));
 }

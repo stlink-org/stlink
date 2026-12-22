@@ -49,11 +49,10 @@
 #include <read_write.h>
 #include <remote.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define REQ_HDR_LEN   20                           // request: op, ap, arg0, arg1, payload length
 #define REP_HDR_LEN   12                           // reply: status, result, payload length
@@ -67,26 +66,8 @@
 
 /* === Variables === */
 
-static int32_t failures = 0;
-
 
 /* === Functions === */
-
-/**
-  * @brief  Private Helper Function
-  *         Discard the log messages of the library.
-  * @param  user    Unused
-  * @param  level   Unused
-  * @param  tag     Unused
-  * @param  message Unused
-  * @retval None
-  */
-static void discard_log(void *user, int32_t level, const char *tag, const char *message) {
-    (void)user;
-    (void)level;
-    (void)tag;
-    (void)message;
-}
 
 /**
   * @brief  Private Helper Function
@@ -154,9 +135,21 @@ static int32_t read_all(int32_t fd, uint8_t *buf, uint32_t len) {
 
 /**
   * @brief  Private Helper Function
+  *         Backend function of the server for the JTAG debug mode.
+  * @param  sl Unused
+  * @retval 0
+  */
+static int32_t enter_jtag_mode(stlink_t *sl) {
+    (void)sl;
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
   *         stlink_version() on a handle from stlink_open_remote() fails and keeps
-  *         the version of the handshake.
-  * @param  server Device of the server, its backend members are all NULL
+  *         the version of the handshake; the JTAG debug mode is entered with the
+  *         backend function of the server.
+  * @param  server Device of the server, it gets a backend with enter_jtag_mode only
   * @retval None
   * @note   The remote backend returned 0 without a version reply, and
   *         stlink_version() decoded the data buffer of the handle instead: the
@@ -194,6 +187,9 @@ static void check_remote_version(stlink_t *server) {
     server->version.flags = 0x07ff;
     server->max_trace_freq = 24000000;
 
+    static stlink_backend_t jtag_backend = { .enter_jtag_mode = enter_jtag_mode };
+    server->backend = &jtag_backend;
+
     pid_t pid = fork();
 
     if(pid == 0) {
@@ -225,6 +221,7 @@ static void check_remote_version(stlink_t *server) {
         CHECK(sl->version.stlink_v == v.stlink_v && sl->version.jtag_v == v.jtag_v && sl->version.swim_v == v.swim_v);
         CHECK(sl->version.st_vid == v.st_vid && sl->version.stlink_pid == v.stlink_pid);
         CHECK(sl->version.jtag_api == v.jtag_api && sl->version.flags == v.flags && sl->max_trace_freq == 24000000);
+        CHECK(sl->backend->enter_jtag_mode != NULL && sl->backend->enter_jtag_mode(sl) == 0);
         stlink_close(sl);
     }
 
@@ -247,7 +244,7 @@ int32_t main(void) {
     int fds[2];
 
     stlink_log_set_level(STLINK_LOG_ERROR);
-    stlink_log_set_handler(discard_log, NULL);
+    stlink_log_set_handler(test_discard_log, NULL);
 
     stlink_t *sl = calloc(1, sizeof(stlink_t));
 
@@ -316,11 +313,5 @@ int32_t main(void) {
     check_remote_version(sl);
     free(sl);
 
-    if(failures != 0) {
-        fprintf(stderr, "test-remote-serve: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-remote-serve: all checks passed\n");
-    return (0);
+    return (test_result("test-remote-serve", stdout));
 }

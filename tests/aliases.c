@@ -37,10 +37,10 @@
 
 #include <cmdline.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define DATA_FILE "test-aliases-data.bin"
 
@@ -49,8 +49,6 @@
 
 
 /* === Variables === */
-
-static int32_t failures = 0;
 
 
 /* === Functions === */
@@ -175,6 +173,5 @@ int32_t main(void) {
     check_legacy_names();
     remove(DATA_FILE);
 
-    printf("%s\n", failures ? "test-aliases FAILED" : "test-aliases passed");
-    return (failures ? 1 : 0);
+    return (test_result("test-aliases", stdout));
 }

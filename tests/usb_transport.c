@@ -45,11 +45,10 @@
 #include <read_write.h>
 #include <usb.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define EP_REQ          (0x02 | LIBUSB_ENDPOINT_OUT) // endpoints of an ST-LINK/V2 (stlink_hw.c)
 #define EP_REP          (0x01 | LIBUSB_ENDPOINT_IN)
@@ -72,8 +71,6 @@ enum mock_phase {
 
 /* === Variables === */
 
-static int32_t failures = 0;
-
 static bool msc_framing = false;           // mass storage framing (ST-LINK/V1)
 static enum mock_phase phase = PHASE_IDLE;
 static int32_t reply_len = 0;              // length of the reply to the last command
@@ -94,22 +91,6 @@ static char handle_tag;                    // its address is the libusb_device_h
 
 
 /* === Functions === */
-
-/**
-  * @brief  Private Helper Function
-  *         Discard the log messages of the library.
-  * @param  user    Unused
-  * @param  level   Unused
-  * @param  tag     Unused
-  * @param  message Unused
-  * @retval None
-  */
-static void discard_log(void *user, int32_t level, const char *tag, const char *message) {
-    (void)user;
-    (void)level;
-    (void)tag;
-    (void)message;
-}
 
 int __wrap_libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, unsigned char *data,
                                 int length, int *transferred, unsigned int timeout);
@@ -425,7 +406,7 @@ int32_t main(void) {
     if(sl == NULL) { fprintf(stderr, "out of memory\n"); return (1); }
 
     stlink_log_set_level(STLINK_LOG_ERROR);
-    stlink_log_set_handler(discard_log, NULL);
+    stlink_log_set_handler(test_discard_log, NULL);
 
     slu.usb_handle = (libusb_device_handle *)&handle_tag;
     slu.ep_req = EP_REQ;
@@ -441,11 +422,5 @@ int32_t main(void) {
 
     free(sl);
 
-    if(failures != 0) {
-        fprintf(stderr, "test-usb-transport: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-usb-transport: all checks passed\n");
-    return (0);
+    return (test_result("test-usb-transport", stdout));
 }

@@ -46,11 +46,10 @@
 #include <read_write.h>
 #include <usb.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define EP_REQ        0x01U                     // endpoints of the mock handle
 #define EP_REP        0x81U
@@ -77,8 +76,6 @@ enum mem_op {
 
 
 /* === Variables === */
-
-static int32_t failures = 0;
 
 static char handle_tag;                                     // its address is the libusb device handle
 static struct stlink_libusb slu;                            // backend data of the handle
@@ -200,22 +197,6 @@ int __wrap_usleep(useconds_t usec) {
 
     n_sleeps++;
     return (0);
-}
-
-/**
-  * @brief  Private Helper Function
-  *         Discard the log messages of the library.
-  * @param  user    Unused
-  * @param  level   Unused
-  * @param  tag     Unused
-  * @param  message Unused
-  * @retval None
-  */
-static void discard_log(void *user, int32_t level, const char *tag, const char *message) {
-    (void) user;
-    (void) level;
-    (void) tag;
-    (void) message;
 }
 
 /**
@@ -370,7 +351,7 @@ int32_t main(void) {
     uint8_t word[4];
     uint32_t value = 0;
 
-    stlink_log_set_handler(discard_log, NULL);
+    stlink_log_set_handler(test_discard_log, NULL);
 
     // the backends allocate the handle zero-initialised, as done here
     stlink_t *sl = calloc(1, sizeof(stlink_t));
@@ -450,11 +431,5 @@ int32_t main(void) {
 
     free(sl);
 
-    if(failures != 0) {
-        fprintf(stderr, "test-usb-mem: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-usb-mem: all checks passed\n");
-    return (0);
+    return (test_result("test-usb-mem", stdout));
 }

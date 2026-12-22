@@ -28,19 +28,16 @@
 
 #include <stlink.h>
 
+#include "test_util.h"
+
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 
 /* === Private Structures === */
 
 
 /* === Variables === */
-
-static int32_t failures = 0;
 
 
 /* === Functions === */
@@ -261,6 +258,5 @@ int32_t main(void) {
 
     free(sl);
 
-    fprintf(stderr, "%s\n", failures ? "test-target_info FAILED" : "test-target_info passed");
-    return (failures ? 1 : 0);
+    return (test_result("test-target_info", stdout));
 }

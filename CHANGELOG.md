@@ -75,6 +75,7 @@ Updates & changes:
 - [general] CPack packages: the DEB package depends on the run-time libraries (dpkg-shlibdeps) instead of build tools, suggests no build packages and has no postinst script calling `depmod`, which failed where kmod is not installed; the RPM package carries the package description ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-util] The gdb memory map is built from the device parameters and one table of chip specific regions instead of nine templates ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] Build system simplified: man pages without the pandocology module, header lists defined once, one CI job for Linux and macOS ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [general] Tests: common helpers, one libusb mock and one CMake function for all test programs ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 
 Fixes:
 

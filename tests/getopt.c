@@ -28,20 +28,16 @@
 #include <string.h>
 
 #include "getopt.h"
+#include "test_util.h"
 
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 
 /* === Private Structures === */
 
 
 /* === Variables === */
-
-static int32_t failures = 0;
 
 /* Command line of parse_one(); static, as optarg points into it after the call */
 static char test_argv0[] = "test-getopt";
@@ -113,11 +109,5 @@ int main(void) {
     CHECK(parse_one("--errors", &longindex) == '?');
     CHECK(parse_one("--verbose=1", &longindex) == '?');
 
-    if(failures) {
-        fprintf(stderr, "test-getopt: %d check(s) failed\n", (int)failures);
-        return (1);
-    }
-
-    printf("test-getopt: all checks passed\n");
-    return (0);
+    return (test_result("test-getopt", stdout));
 }

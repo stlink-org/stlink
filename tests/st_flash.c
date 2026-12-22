@@ -109,12 +109,10 @@
 #include <usb.h>
 
 #include "stlink_error_internal.h"
+#include "test_util.h"
 
 
 /* === Private Defines === */
-
-#define CHECK(cond) \
-    do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 #define FL_BASE     0x08000000U   // emulated flash
 #define FL_SIZE     0x10000U
@@ -239,7 +237,6 @@ struct optr_family {
 
 /* === Variables === */
 
-static int32_t failures = 0;
 static struct mock_target mt;
 static stlink_backend_t mock_backend;
 static char tmp_dir[64];
@@ -733,22 +730,6 @@ static int32_t mock_ok(stlink_t *sl) {
   */
 static void mock_close(stlink_t *sl) {
     (void) sl;
-}
-
-/**
-  * @brief  Private Helper Function
-  *         Log handler: keeps the output quiet.
-  * @param  user    Not used
-  * @param  level   Not used
-  * @param  tag     Not used
-  * @param  message Not used
-  * @retval None
-  */
-static void log_handler(void *user, int32_t level, const char *tag, const char *message) {
-    (void) user;
-    (void) level;
-    (void) tag;
-    (void) message;
 }
 
 /**
@@ -3619,7 +3600,7 @@ int main(void) {
         return (1);
     }
 
-    stlink_log_set_handler(log_handler, NULL);
+    stlink_log_set_handler(test_discard_log, NULL);
 
     mock_backend.close = mock_close;
     mock_backend.exit_debug_mode = mock_ok;
@@ -3712,11 +3693,5 @@ int main(void) {
 
     rmdir(tmp_dir);
 
-    if(failures != 0) {
-        fprintf(stderr, "test-st-flash: %d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("test-st-flash: all checks passed\n");
-    return (0);
+    return (test_result("test-st-flash", stdout));
 }
