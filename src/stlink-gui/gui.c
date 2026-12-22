@@ -23,7 +23,9 @@
 
 #include <chipid.h>
 #include <common_flash.h>
+#include <logging.h>
 #include <read_write.h>
+#include <stlink_fs.h>
 #include <usb.h>
 
 #include "gui.h"
@@ -1046,13 +1048,33 @@ static void infobar_response_cb(GtkInfoBar *infobar, gint response, gpointer dat
     gtk_widget_set_visible(GTK_WIDGET(infobar), FALSE);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Find the UI file.
+  * @retval Path of the file, freed by the caller with g_free()
+  * @note   Beside the program first, as the chip description files (stlink_init_chipids()): the
+  *         packages and "cmake --install --prefix" install to another prefix than the one at
+  *         configure time (STLINK_UI_DIR). The last choice is the working directory.
+  */
+static gchar *find_ui_file(void) {
+    char exe_dir[1024];
+    gchar *ui_file;
+
+    if(stlink_exe_dir(exe_dir, sizeof(exe_dir))) {
+        ui_file = g_build_filename(exe_dir, "../share/stlink/stlink-gui.ui", NULL);
+        if(g_file_test(ui_file, G_FILE_TEST_EXISTS)) { return (ui_file); }
+        g_free(ui_file);
+    }
+
+    ui_file = STLINK_UI_DIR "/stlink-gui.ui";
+    return (g_strdup(g_file_test(ui_file, G_FILE_TEST_EXISTS) ? ui_file : "stlink-gui.ui"));
+}
+
 static void stlink_gui_build_ui(STlinkGUI *gui, GtkApplication *app) {
     GtkBuilder *builder;
     GtkListStore *devmem_store;
     GtkListStore *filemem_store;
-    gchar *ui_file = STLINK_UI_DIR "/stlink-gui.ui";
-
-    if(!g_file_test(ui_file, G_FILE_TEST_EXISTS)) { ui_file = "stlink-gui.ui"; }
+    gchar *ui_file = find_ui_file();
 
     builder = gtk_builder_new();
 
@@ -1060,6 +1082,7 @@ static void stlink_gui_build_ui(STlinkGUI *gui, GtkApplication *app) {
         g_printerr("Failed to load UI file: %s\n", ui_file);
         exit(1);
     }
+    g_free(ui_file);
 
     gui->window = GTK_WINDOW(gtk_builder_get_object(builder, "window"));
     gtk_window_set_application(gui->window, app); // the application quits when the window is closed
@@ -1199,7 +1222,10 @@ int32_t main(int32_t argc, char **argv) {
         }
     }
 
+    // stderr: messages about the chip description files, nothing about the ST-LINK
+    stlink_log_set_level(UINFO);
     stlink_init_chipids(NULL);
+    stlink_log_set_level(0);
 
     gui = g_object_new(STLINK_TYPE_GUI, NULL);
 

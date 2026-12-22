@@ -183,12 +183,13 @@ static int32_t print_data(int32_t ac, char **av) {
         return (0);
     }
 
+    // stderr: messages about the chip description files as with the other tools, nothing about the ST-LINK
+    stlink_log_set_level(UINFO);
     stlink_init_chipids(NULL);
+    stlink_log_set_level(0);
 
     // probe needs all devices unclaimed (local only; a remote serves one device)
     if(strcmp(cmd, "--probe") == 0 && remote == NULL) {
-        // stlink_probe_usb() takes no log level: set the one the other commands pass to the open functions below
-        stlink_log_set_level(0);
         stlink_probe(connect, freq);
         return (0);
     }

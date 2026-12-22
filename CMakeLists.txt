@@ -138,12 +138,12 @@ set(STLINK_INCLUDED_HEADERS
 set(STLINK_INTERNAL_HEADERS
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/calculate.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/lib_md5.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-env/fs/stlink_fs.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-env/pthreads/stlink_threads.h")
 # Internal, not installed: documented with the internal functions
 set(STLINK_LIB_PRIVATE_HEADERS
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash_internal.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_error_internal.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_hw.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/target_internal.h")

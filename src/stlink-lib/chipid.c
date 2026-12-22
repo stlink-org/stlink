@@ -283,8 +283,8 @@ void stlink_init_chipids(const char *dir_to_scan) {
         }
     }
 
-    ELOG("Can't find any chip description file. Set STLINK_CHIPS_DIR, or run "
-         "with -v to see every path that was tried.\n");
+    ELOG("Can't find any chip description file. Set STLINK_CHIPS_DIR, or log at debug level "
+         "(st-flash --debug, st-util -v) to see every path that was tried.\n");
 }
 
 /**

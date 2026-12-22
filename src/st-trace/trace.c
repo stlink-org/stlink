@@ -481,8 +481,8 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
   * @brief  Entry point of st-trace: configure SWO tracing and print the trace data.
   * @param  argc Number of command line arguments
   * @param  argv Command line arguments
-  * @retval APP_RESULT_SUCCESS when the trace ends (signal or read error), or one
-  *         of the APP_RESULT_* error codes if the trace cannot be started
+  * @retval APP_RESULT_SUCCESS when the trace is ended by a signal, or one of the
+  *         APP_RESULT_* error codes if it cannot be started or the trace data cannot be read
   *         (most errors are ignored with --force)
   * @note   The target and ST-LINK description is read with the accessor
   *         functions of the library (stlink_get_chip_id(), stlink_get_version(), ...).
@@ -609,12 +609,13 @@ int32_t main(int32_t argc, char **argv) {
         }
     }
 
-    while (!g_abort_trace && read_trace(stlink, &trace)) {
+    bool trace_ok = true;
+    while (!g_abort_trace && (trace_ok = read_trace(stlink, &trace))) {
         check_for_configuration_error(stlink, &trace, trace_frequency);
     }
 
     stlink_trace_disable(stlink);
     stlink_close(stlink);
 
-    return APP_RESULT_SUCCESS;
+    return trace_ok ? APP_RESULT_SUCCESS : APP_RESULT_STLINK_STATE_ERROR;
 }

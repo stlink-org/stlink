@@ -17,7 +17,8 @@ if (NOT WIN32)
         message(STATUS "Found GTK4 version: ${GTK4_VERSION}")
 
         # The install destinations are relative to the installation prefix and so follow
-        # `cmake --install --prefix`; STLINK_UI_DIR below is the path at configure time.
+        # `cmake --install --prefix` and the prefix of the packages. stlink-gui finds the UI file
+        # relative to itself; STLINK_UI_DIR below, the path at configure time, is the second choice.
 
         # Install desktop application entry
         install(FILES stlink-gui.desktop
