@@ -112,7 +112,8 @@ void process_chipfile(char *fname);
  * @brief  Load the chip database from the chip description files (*.chip).
  *
  * Call it once before opening a device: without it no target can be
- * identified. Replaces a previously loaded database. Not thread safe.
+ * identified. Replaces a previously loaded database; pointers to its entries
+ * (stlink_chipid_get_params()) stay valid. Not thread safe.
  *
  * If @p dir_to_scan is given, only this directory is read. Otherwise the first
  * of these directories containing chip files is used: the source tree

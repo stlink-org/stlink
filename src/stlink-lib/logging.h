@@ -201,8 +201,8 @@ void stlink_log_open_level(int32_t level);
                        strrchr(__FILE__, '/')  + 1 : strstr(__FILE__, "\\") != NULL ? \
                        strrchr(__FILE__, '\\') + 1 : __FILE__)
 
-// TODO: we need to write this in a more generic way, for now this should compile
-// on visual studio (See http://stackoverflow.com/a/8673872/1836746)
+// The *_HELPER variants take the format as a named parameter (see
+// http://stackoverflow.com/a/8673872/1836746); the library does not use them.
 #define DLOG_HELPER(format, ...)   stlink_log_message(UDEBUG, UGLY_LOG_FILE, format, __VA_ARGS__)
 #define DLOG(...) stlink_log_message(UDEBUG, UGLY_LOG_FILE, __VA_ARGS__)
 #define ILOG_HELPER(format, ...)   stlink_log_message(UINFO, UGLY_LOG_FILE, format, __VA_ARGS__)

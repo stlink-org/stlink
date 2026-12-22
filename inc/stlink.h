@@ -39,8 +39,6 @@ extern "C" {
  * Bounds the length of a single stlink_read_mem32(), stlink_write_mem32() or
  * stlink_write_mem8() transfer.
  */
-// 6 kB = max mem32_read block, 8 kB sram
-// #define Q_BUF_LEN    96
 #define Q_BUF_LEN (1024 * 100)
 
 /** State of the target core, as last read by stlink_status() (stlink_t::core_stat) */
@@ -283,7 +281,7 @@ typedef struct _stlink stlink_t;
 /**
  * Progress events of longer operations (erase, flash write) and information about files
  * written to the target. Without a handler (see stlink_set_progress_handler()) the
- * progress is printed to stdout, as in previous versions.
+ * progress is printed to stdout.
  */
 enum stlink_progress_event {
     STLINK_PROGRESS_FILE,             ///< file to be written: path, size, md5, checksum
@@ -324,7 +322,6 @@ struct stlink_progress {
  */
 typedef void (*stlink_progress_handler_t)(stlink_t *sl, void *user, const struct stlink_progress *progress);
 
-#include "stm32.h"
 #include "stlink_backend.h"
 
 /**
@@ -615,10 +612,11 @@ bool stlink_is_core_halted(stlink_t *sl);
  *
  * Also freezes the watchdogs while the core is halted (DBGMCU), so the target
  * is not reset by them during a debug session: the independent and the window
- * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, L5, U3, U5, WB
- * and WL, the independent watchdog on STM32H7. On STM32WB0, which has no such
- * freeze bit, the watchdog is disabled instead. Other families are left
- * unchanged.
+ * watchdog on STM32C0, C5, F0, F1, F2, F3, F4, F7, G0, G4, H5, H7 (IWDG1 and
+ * WWDG1), L0, L1, L4, L5, U0, U3, U5, WB and WL, the independent watchdog on
+ * STM32WL3x. On STM32WB0, which has no such freeze bit, the watchdog is
+ * disabled instead. Other families are left unchanged. A failed access while
+ * freezing the watchdogs is not reported.
  *
  * @param sl device handle
  * @return   0 on success, -1 on error
@@ -669,7 +667,8 @@ int32_t stlink_step(stlink_t *sl);
  *             if NRST could not be released (RESET_AUTO, RESET_HARD), if the
  *             core is still in reset after 500 ms (RESET_AUTO) or the software
  *             reset failed. Other failed accesses during the reset are logged
- *             as warnings.
+ *             as warnings. An unknown @p type is recorded as STLINK_ERR_PARAM,
+ *             the timeout as STLINK_ERR_TIMEOUT (see stlink_last_error()).
  */
 STLINK_API
 int32_t stlink_reset(stlink_t *sl, enum reset_type type);

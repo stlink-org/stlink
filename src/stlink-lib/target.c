@@ -32,11 +32,59 @@
 
 /* === Private Defines === */
 
+/* WWDG and IWDG stop bits: bit 11 and 12 in the APB1 freeze register of every family (stm32.h) */
+#define WDG_STOP_APB1 ((1U << STM32F4_DBGMCU_APB1FZR1_WWDG_STOP) | (1U << STM32F4_DBGMCU_APB1FZR1_IWDG_STOP))
+
 
 /* === Private Structures === */
 
+/* Watchdog freeze register of a family, see stop_wdg_in_debug() */
+struct wdg_freeze {
+    enum stm32_flash_type flash_type; // flash type of the target
+    uint32_t chip_id;                 // chip id of the target, 0: every chip id of the flash type
+    uint32_t reg;                     // DBGMCU freeze register
+    uint32_t mask;                    // watchdog stop bits in reg
+};
+
 
 /* === Variables === */
+
+/* The first row that matches the flash type and the chip id applies. Not listed: L0/L1 (told apart by
+ * the base of the flash registers), WB0 (no DBGMCU) and the second register of the H7. */
+static const struct wdg_freeze wdg_freeze[] = {
+    // F0 keeps its DBGMCU at 0x40015800, F3 freezes through DBG_APB1_FZ at 0xE0042008,
+    // F1 through DBGMCU_CR bits 8 and 9 (RM0008)
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F0,         STM32F0_C0_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F09x,       STM32F0_C0_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F0xx_SMALL, STM32F0_C0_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F04,        STM32F0_C0_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F0_CAN,     STM32F0_C0_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F3,         STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F37x,       STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F334,       STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F3xx_SMALL, STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, STM32_CHIPID_F303_HD,    STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F0_F1_F3, 0,                       STM32F0_DBGMCU_CR,
+      (1U << STM32F0_DBGMCU_CR_IWDG_STOP) | (1U << STM32F0_DBGMCU_CR_WWDG_STOP) },
+    { STM32_FLASH_TYPE_F2_F4,    0,                       STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_F7,       0,                       STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_L4,       0,                       STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_G4,       0,                       STM32F4_DBGMCU_APB1FZR1,        WDG_STOP_APB1 }, // RM0440
+    { STM32_FLASH_TYPE_G0,       0,                       STM32L0_DBGMCU_APB1_FZ,         WDG_STOP_APB1 },
+    // C0 and U0 (flash type C0) share the F0 DBGMCU at 0x40015800 (RM0490, RM0503)
+    { STM32_FLASH_TYPE_C0,       0,                       STM32F0_C0_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_L5,       0,                       STM32L5_U3_U5_DBGMCU_APB1_FZR1, WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_U3,       0,                       STM32L5_U3_U5_DBGMCU_APB1_FZR1, WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_U5,       0,                       STM32L5_U3_U5_DBGMCU_APB1_FZR1, WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_C5,       0,                       STM32C5_H5_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_H5,       0,                       STM32C5_H5_DBGMCU_APB1_FZ,      WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_WB_WL,    0,                       STM32WB_DBGMCU_APB1FZR1,        WDG_STOP_APB1 },
+    { STM32_FLASH_TYPE_H7,       0,                       STM32H7_DBGMCU_APB4FZ1,
+      1U << STM32H7_DBGMCU_APB4FZ1_IWDG_STOP },
+    // WL3x has the flash type of WB0, but a DBGMCU (RM0511)
+    { STM32_FLASH_TYPE_WB0,      STM32_CHIPID_WL3x,       STM32WL3_DBGMCU_APB0_FZ,
+      1U << STM32WL3_DBGMCU_APB0_FZ_IWDG_STOP },
+};
 
 
 /* === Functions === */
@@ -47,137 +95,51 @@
   * @param  sl Pointer to the stlink context
   * @retval None
   * @note   Sets the IWDG/WWDG stop bits in the family-specific DBGMCU freeze
-  *         register(s); a register is only written if it could be read. WB0
-  *         has no DBGMCU, there the watchdog clock is disabled instead; WL3x,
-  *         which has the same flash type, has a DBGMCU and is frozen there.
-  *         Unknown flash types are left untouched.
+  *         register(s) of wdg_freeze[]; a register is only written if it could
+  *         be read. WB0 has no DBGMCU, there the watchdog clock is disabled
+  *         instead. Unknown flash types are left untouched.
   */
 static void stop_wdg_in_debug(stlink_t *sl) {
-    uint32_t dbgmcu_cr;
-    uint32_t set;
+    // F1_XL shares the rows of F0_F1_F3
+    const enum stm32_flash_type flash_type =
+        (sl->flash_type == STM32_FLASH_TYPE_F1_XL) ? STM32_FLASH_TYPE_F0_F1_F3 : sl->flash_type;
+    uint32_t reg = 0;
+    uint32_t mask = 0;
     uint32_t value;
 
-    switch (sl->flash_type) {
-    case STM32_FLASH_TYPE_F0_F1_F3:
-    case STM32_FLASH_TYPE_F1_XL:
-        // DBGMCU layout differs inside this family: F0 keeps its
-        // DBGMCU at 0x40015800, F3 freezes through DBG_APB1FZ1 at 0xE0042008,
-        // and only F1/F1_XL use DBGMCU_CR at 0xE0042004 bits 8/9.
-        if(sl->chip_id == STM32_CHIPID_F0 || sl->chip_id == STM32_CHIPID_F09x ||
-           sl->chip_id == STM32_CHIPID_F0xx_SMALL ||
-           sl->chip_id == STM32_CHIPID_F04 || sl->chip_id == STM32_CHIPID_F0_CAN) {
-            dbgmcu_cr = STM32F0_C0_DBGMCU_APB1_FZ;
-            set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
-                  (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
-        } else if(sl->chip_id == STM32_CHIPID_F3 ||
-                  sl->chip_id == STM32_CHIPID_F37x ||
-                  sl->chip_id == STM32_CHIPID_F334 ||
-                  sl->chip_id == STM32_CHIPID_F3xx_SMALL ||
-                  sl->chip_id == STM32_CHIPID_F303_HD) {
-            dbgmcu_cr = STM32F4_DBGMCU_APB1FZR1;
-            set = (1 << STM32F4_DBGMCU_APB1FZR1_IWDG_STOP) |
-                  (1 << STM32F4_DBGMCU_APB1FZR1_WWDG_STOP);
-        } else { // F1, F1_XL (RM0008)
-            dbgmcu_cr = STM32F0_DBGMCU_CR;
-            set = (1 << STM32F0_DBGMCU_CR_IWDG_STOP) |
-                  (1 << STM32F0_DBGMCU_CR_WWDG_STOP);
+    if(flash_type == STM32_FLASH_TYPE_L0_L1) {
+        const bool l1 = (get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR);
+        reg = l1 ? STM32L1_DBGMCU_APB1_FZ : STM32L0_DBGMCU_APB1_FZ;
+        mask = WDG_STOP_APB1;
+    }
+
+    for(size_t i = 0; reg == 0 && i < STLINK_ARRAY_SIZE(wdg_freeze); i++) {
+        if(wdg_freeze[i].flash_type == flash_type &&
+           (wdg_freeze[i].chip_id == 0 || wdg_freeze[i].chip_id == sl->chip_id)) {
+            reg = wdg_freeze[i].reg;
+            mask = wdg_freeze[i].mask;
         }
-        break;
-    case STM32_FLASH_TYPE_G4:
-        // G4 freezes through DBG_APB1FZ1 at 0xE0042008, bits 11 and 12
-        // (RM0440); DBGMCU_CR bits 8/9 do not exist on G4
-        dbgmcu_cr = STM32F4_DBGMCU_APB1FZR1;
-        set = (1 << STM32F4_DBGMCU_APB1FZR1_IWDG_STOP) |
-              (1 << STM32F4_DBGMCU_APB1FZR1_WWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_F2_F4:
-    case STM32_FLASH_TYPE_F7:
-    case STM32_FLASH_TYPE_L4:
-        dbgmcu_cr = STM32F4_DBGMCU_APB1FZR1;
-        set = (1 << STM32F4_DBGMCU_APB1FZR1_IWDG_STOP) |
-              (1 << STM32F4_DBGMCU_APB1FZR1_WWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_G0:
-        // G0 keeps the register and bits the L0 branch below selected for it;
-        // set directly, as get_stm32l0_flash_base() has no G0 case and would
-        // log a warning on every force_debug
-        dbgmcu_cr = STM32L0_DBGMCU_APB1_FZ;
-        set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
-              (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_L0_L1:
-        if(get_stm32l0_flash_base(sl) == STM32_FLASH_L1_REGS_ADDR) {
-            dbgmcu_cr = STM32L1_DBGMCU_APB1_FZ;
-            set = (1 << STM32L1_DBGMCU_APB1_FZ_IWDG_STOP) |
-                  (1 << STM32L1_DBGMCU_APB1_FZ_WWDG_STOP);
-        } else {
-            dbgmcu_cr = STM32L0_DBGMCU_APB1_FZ;
-            set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
-                  (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
-        }
-        break;
-    case STM32_FLASH_TYPE_L5:
-    case STM32_FLASH_TYPE_U3:
-    case STM32_FLASH_TYPE_U5:
-        dbgmcu_cr = STM32L5_U3_U5_DBGMCU_APB1_FZR1;
-        set = (1 << STM32L5_U3_U5_DBGMCU_APB1_FZR1_WWDG_STOP) |
-              (1 << STM32L5_U3_U5_DBGMCU_APB1_FZR1_IWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_H7:
-        dbgmcu_cr = STM32H7_DBGMCU_APB4FZ1;
-        set = (1 << STM32H7_DBGMCU_APB4FZ1_IWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_C0:
-        // C0 shares the F0 DBGMCU at 0x40015800 (RM0490); previously no case
-        // existed and neither watchdog was frozen. U0 (flash type C0) has the
-        // same DBGMCU_APB1FZR at 0x40015808, bits 11/12 (RM0503)
-        dbgmcu_cr = STM32F0_C0_DBGMCU_APB1_FZ;
-        set = (1 << STM32L0_DBGMCU_APB1_FZ_IWDG_STOP) |
-              (1 << STM32L0_DBGMCU_APB1_FZ_WWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_C5:
-    case STM32_FLASH_TYPE_H5:
-        // C5/H5 keep DBGMCU at 0x44024000
-        dbgmcu_cr = STM32C5_H5_DBGMCU_APB1_FZ;
-        set = (1 << STM32C5_H5_DBGMCU_APB1_FZ_IWDG_STOP) |
-              (1 << STM32C5_H5_DBGMCU_APB1_FZ_WWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_WB_WL:
-        dbgmcu_cr = STM32WB_DBGMCU_APB1FZR1;
-        set = (1 << STM32WB_DBGMCU_APB1FZR1_IWDG_STOP) |
-              (1 << STM32WB_DBGMCU_APB1FZR1_WWDG_STOP);
-        break;
-    case STM32_FLASH_TYPE_WB0:
-        if(sl->chip_id == STM32_CHIPID_WL3x) {
-            // WL3x has a DBGMCU (RM0511); freeze instead of gating the clock
-            //
-            dbgmcu_cr = STM32WL3_DBGMCU_APB0_FZ;
-            set = (1 << STM32WL3_DBGMCU_APB0_FZ_IWDG_STOP);
-            break;
-        }
-        // WB0 has no DBGMCU, watchdog can only be turned off
-        if(!stlink_read_debug32(sl, STM32WB0_RCC_APB0ENR, &value)) {
+    }
+
+    if(reg == 0) {
+        // WB0 has no DBGMCU, the watchdog can only be turned off
+        if(flash_type == STM32_FLASH_TYPE_WB0 && !stlink_read_debug32(sl, STM32WB0_RCC_APB0ENR, &value)) {
             stlink_write_debug32(sl, STM32WB0_RCC_APB0ENR, value & (~STM32WB0_RCC_APB0_WDGEN));
         }
         return;
-    default:
-        return;
     }
 
-    if(!stlink_read_debug32(sl, dbgmcu_cr, &value)) {
-        stlink_write_debug32(sl, dbgmcu_cr, value | set);
+    if(!stlink_read_debug32(sl, reg, &value)) {
+        stlink_write_debug32(sl, reg, value | mask);
     }
 
-    if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        // WWDG1 lives in DBG_APB3FZ1 and was never frozen; without this the
-        // window watchdog can reset the chip at a breakpoint.
-        // IWDG2/WWDG2 of the dual-core H745/747/755/757 are not frozen: their
-        // Cortex-M7 freeze bits (APB4FZ1 bit 19, APB1LFZ1 bit 11, RM0399) are
-        // reserved on the single-core parts with the same DEV_ID 0x450 (RM0433)
-        if(!stlink_read_debug32(sl, STM32H7_DBGMCU_APB3FZ1, &value)) {
-            stlink_write_debug32(sl, STM32H7_DBGMCU_APB3FZ1,
-                                 value | (1 << STM32H7_DBGMCU_APB3FZ1_WWDG1_STOP));
-        }
+    // WWDG1 of the H7 is frozen in DBG_APB3FZ1; without this the window watchdog
+    // can reset the chip at a breakpoint.
+    // IWDG2/WWDG2 of the dual-core H745/747/755/757 are not frozen: their
+    // Cortex-M7 freeze bits (APB4FZ1 bit 19, APB1LFZ1 bit 11, RM0399) are
+    // reserved on the single-core parts with the same DEV_ID 0x450 (RM0433)
+    if(flash_type == STM32_FLASH_TYPE_H7 && !stlink_read_debug32(sl, STM32H7_DBGMCU_APB3FZ1, &value)) {
+        stlink_write_debug32(sl, STM32H7_DBGMCU_APB3FZ1, value | (1 << STM32H7_DBGMCU_APB3FZ1_WWDG1_STOP));
     }
 }
 
@@ -187,9 +149,6 @@ static void stop_wdg_in_debug(stlink_t *sl) {
   * @param  value STLINK_DEBUG_APIV2_DRIVE_NRST_LOW or
   *               STLINK_DEBUG_APIV2_DRIVE_NRST_HIGH
   * @retval 0 on success, -1 on error (result of stlink_backend_t::jtag_reset)
-  * @note   Not part of the public API, declared in target_internal.h. Not
-  *         static and not STLINK_LOCAL, as libstlink.so.1 of v1.9.0 exports
-  *         it; used by stlink_reset() and stlink_target_connect().
   */
 int32_t stlink_jtag_reset(stlink_t *sl, int32_t value) {
     DLOG("*** stlink_jtag_reset %d ***\n", value);
@@ -210,10 +169,6 @@ int32_t stlink_jtag_reset(stlink_t *sl, int32_t value) {
   *         stays correct when time_ms() wraps around.
   * @note   The timeout is recorded as STLINK_ERR_TIMEOUT (see
   *         stlink_last_error()).
-  * @note   Not part of the public API, declared in target_internal.h. Not
-  *         static and not STLINK_LOCAL, as libstlink.so.1 of v1.9.0 exports
-  *         it; used by stlink_reset(), stlink_load_device_params() and
-  *         stlink_target_connect().
   */
 int32_t stlink_soft_reset(stlink_t *sl, int32_t halt_on_reset) {
     int32_t ret;
@@ -312,16 +267,12 @@ int32_t stlink_soft_reset(stlink_t *sl, int32_t halt_on_reset) {
   *         released, if the core is still in reset after 500 ms (RESET_AUTO)
   *         or if the software reset failed
   * @note   A failed release of NRST is an error, as the target may stay in
-  *         reset while 0 was reported. A failed NRST low pulse, system reset
-  *         command or DHCSR read before the reset is only logged as a
-  *         warning: the reset is still checked afterwards (RESET_AUTO), and
-  *         RESET_HARD performs no check by design. An unknown @p type returns
-  *         before stlink_t::core_stat is changed. The 500 ms timeout is
-  *         measured as elapsed time, which stays correct when time_ms() wraps
-  *         around; a failed read while waiting keeps the preset value, so the
-  *         polling continues until the timeout.
-  * @note   An unknown @p type is recorded as STLINK_ERR_PARAM, the 500 ms
-  *         timeout as STLINK_ERR_TIMEOUT (see stlink_last_error()).
+  *         reset. A failed NRST low pulse, system reset command or DHCSR read
+  *         before the reset is only logged as a warning: the reset is still
+  *         checked afterwards (RESET_AUTO), and RESET_HARD performs no check by
+  *         design. The 500 ms timeout is measured as elapsed time, which stays
+  *         correct when time_ms() wraps around; a failed read while waiting
+  *         keeps the preset value, so the polling continues until the timeout.
   */
 int32_t stlink_reset(stlink_t *sl, enum reset_type type) {
     uint32_t dhcsr;
@@ -407,12 +358,9 @@ int32_t stlink_reset(stlink_t *sl, enum reset_type type) {
   * @param  type RUN_NORMAL, or RUN_FLASH_LOADER to keep interrupts masked
   * @retval 0 on success, -1 on error (result of the run command)
   * @note   The Thumb bit in xPSR is only checked if xPSR could be read: the
-  *         backends leave the register structure unchanged on a failed read,
-  *         so the old code evaluated, and possibly wrote back, an uninitialised
-  *         value. A failed read or write only skips the correction with a
-  *         warning and the run command is still sent: stlink_run() is also
-  *         called after RESET_AUTO (st-flash), when the core is already
-  *         running.
+  *         backends leave the register structure unchanged on a failed read.
+  *         The run command is sent also then: stlink_run() is also called
+  *         after RESET_AUTO (st-flash), when the core is already running.
   */
 int32_t stlink_run(stlink_t *sl, enum run_type type) {
     struct stlink_reg rr;
@@ -437,8 +385,6 @@ int32_t stlink_run(stlink_t *sl, enum run_type type) {
   * @brief  Log stlink_t::core_stat at debug level.
   * @param  sl Pointer to the stlink context
   * @retval None
-  * @note   Called by stlink_status(); do not call it directly, always use
-  *         stlink_status(). The state is not read from the target here.
   */
 void stlink_core_stat(stlink_t *sl) {
     switch (sl->core_stat) {
@@ -488,10 +434,8 @@ int32_t stlink_step(stlink_t *sl) {
   * @brief  Force the core into the debug mode, i.e. halt it.
   * @param  sl Pointer to the stlink context
   * @retval 0 on success, otherwise the result of stlink_backend_t::force_debug
-  * @note   After a successful halt the watchdogs are frozen with
-  *         stop_wdg_in_debug(), so that they do not reset the target while the
-  *         core is halted. Failed accesses while freezing them are not
-  *         reported.
+  * @note   The watchdogs are frozen with stop_wdg_in_debug() after a successful
+  *         halt only.
   */
 int32_t stlink_force_debug(stlink_t *sl) {
     DLOG("*** stlink_force_debug_mode ***\n");
@@ -522,10 +466,9 @@ bool stlink_is_core_halted(stlink_t *sl) {
   * @param  sl   Pointer to the stlink context
   * @param  addr New program counter
   * @retval None
-  * @note   Deprecated, kept for binary compatibility with v1.9.0: only used by
-  *         the hardware test of the ST-LINK/V1 backend (tests/sg_legacy.c).
-  *         The results of stlink_write_reg() and stlink_run() are not checked;
-  *         the state of the core is read every 3 s until it is no longer halted.
+  * @note   Deprecated, kept for binary compatibility with v1.9.0. The results
+  *         of stlink_write_reg() and stlink_run() are not checked; the state of
+  *         the core is read every 3 s until it is no longer halted.
   */
 void stlink_run_at(stlink_t *sl, stm32_addr_t addr) {
     stlink_write_reg(sl, addr, 15); /* pc register */

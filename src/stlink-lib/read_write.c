@@ -177,31 +177,16 @@ int32_t stlink_read_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
   * @retval 0 on success or if @p len is 0
   * @retval -1 if @p sl or @p buf is NULL, if addr + len exceeds 2^32 or if a
   *         block cannot be read; @p buf then holds undefined data
-  * @note   stlink_read_mem32() needs a word aligned address and a length that
-  *         is a multiple of 4 (see its documentation and the alignment of the
-  *         start address in stlink_verify_write_flash()).
-  *         Each block starts at the first byte still missing rounded down to a
+  * @note   Each block starts at the first byte still missing rounded down to a
   *         multiple of 4 and ends at the next multiple of
   *         STLINK_TAR_AUTOINCR_BLOCK, or earlier at the end of the range rounded
   *         up to a multiple of 4. Only the first block can start before the
   *         range, all further blocks start on a multiple of
   *         STLINK_TAR_AUTOINCR_BLOCK. Only the last block can end behind the
-  *         range. Only the bytes of the range are copied, so nothing is written
-  *         outside of buf[0..len-1].
+  *         range.
   * @note   The range is checked with 64 bit arithmetic: addr + len may be 2^32
   *         at most. As 2^32 is a multiple of 4, rounding the end up never leaves
   *         the 32 bit address space, and a block never wraps around to address 0.
-  * @note   A failed block ends the read at once with -1, a partial read is never
-  *         reported as success.
-  * @note   A range beyond 2^32 and a failed block are logged at debug level only,
-  *         the caller reports the failure: a debugger reads unreadable addresses
-  *         in normal use (e.g. GDB above the initial stack pointer). A NULL
-  *         @p sl or @p buf is a programming error and is logged as an error.
-  * @note   A NULL @p buf and a range beyond 2^32 are recorded as STLINK_ERR_PARAM
-  *         (see stlink_last_error()), as the invalid parameters of
-  *         stlink_read_mem32(); a NULL @p sl has no handle to record on. A
-  *         failed block keeps the category recorded by stlink_read_mem32() and
-  *         the backend.
   */
 int32_t stlink_read_mem(stlink_t *sl, stm32_addr_t addr, uint8_t *buf, uint32_t len) {
     uint32_t done = 0; // bytes already copied to buf
@@ -291,24 +276,13 @@ int32_t stlink_write_mem8(stlink_t *sl, uint32_t addr, uint16_t len) {
   *         up to the next multiple of 4 (at most 3) are written with one
   *         stlink_write_mem8() call. Otherwise the whole words up to the next
   *         multiple of STLINK_TAR_AUTOINCR_BLOCK are written with one
-  *         stlink_write_mem32() call. Only the bytes of the range are written.
+  *         stlink_write_mem32() call.
   * @note   Whole words are written with 32 bit accesses and only the bytes
   *         outside of them with 8 bit accesses, as by the 'M' packet of
   *         st-util (gdb-server.c) and by OpenOCD (stlink_usb_write_ap_mem() in
-  *         src/jtag/drivers/stlink_usb.c). The 8 bit transfers stay far below
-  *         the limit of stlink_write_mem8(), which the USB backend checks
-  *         (_stlink_usb_write_mem8(): 64 bytes, 512 with
-  *         STLINK_F_HAS_RW8_512BYTES; the ST-LINK/V1 accepts 64 bytes).
+  *         src/jtag/drivers/stlink_usb.c).
   * @note   The range is checked with 64 bit arithmetic as in stlink_read_mem(),
   *         so no transfer wraps around to address 0.
-  * @note   A failed transfer ends the write at once with -1. It is logged at
-  *         debug level only, as a range beyond 2^32; the caller reports the
-  *         failure, as for stlink_read_mem(). A NULL @p sl or @p buf is a
-  *         programming error and is logged as an error.
-  * @note   A NULL @p buf and a range beyond 2^32 are recorded as STLINK_ERR_PARAM
-  *         (see stlink_last_error()); a NULL @p sl has no handle to record on. A
-  *         failed transfer keeps the category recorded by stlink_write_mem32(),
-  *         stlink_write_mem8() and the backend.
   */
 int32_t stlink_write_mem(stlink_t *sl, stm32_addr_t addr, const uint8_t *buf, uint32_t len) {
     uint32_t done = 0; // bytes of buf already written
@@ -401,10 +375,8 @@ int32_t stlink_write_reg(stlink_t *sl, uint32_t reg, int32_t idx) {
   * @retval 0 on success
   * @retval -1 on error, if @p r_idx is out of range or if the backend does not
   *         implement it
-  * @note   read_unsupported_reg is optional in stlink_backend_t and NULL in the
-  *         legacy ST-LINK/V1 backend, so it is checked before the call. A
-  *         missing member is recorded as STLINK_ERR_UNSUPPORTED, an index out
-  *         of range as STLINK_ERR_PARAM (see stlink_last_error()).
+  * @note   A missing backend member is recorded as STLINK_ERR_UNSUPPORTED, an
+  *         index out of range as STLINK_ERR_PARAM (see stlink_last_error()).
   */
 int32_t stlink_read_unsupported_reg(stlink_t *sl, int32_t r_idx,
                                 struct stlink_reg *regp) {
@@ -445,10 +417,8 @@ int32_t stlink_read_unsupported_reg(stlink_t *sl, int32_t r_idx,
   * @retval 0 on success
   * @retval -1 on error, if @p r_idx is out of range or if the backend does not
   *         implement it
-  * @note   write_unsupported_reg is optional in stlink_backend_t and NULL in the
-  *         legacy ST-LINK/V1 backend, so it is checked before the call. A
-  *         missing member is recorded as STLINK_ERR_UNSUPPORTED, an index out
-  *         of range as STLINK_ERR_PARAM (see stlink_last_error()).
+  * @note   A missing backend member is recorded as STLINK_ERR_UNSUPPORTED, an
+  *         index out of range as STLINK_ERR_PARAM (see stlink_last_error()).
   */
 int32_t stlink_write_unsupported_reg(stlink_t *sl, uint32_t val, int32_t r_idx,
                                  struct stlink_reg *regp) {
@@ -492,9 +462,7 @@ int32_t stlink_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
   * @param  regp Receives the registers
   * @retval 0 on success
   * @retval -1 on error or if the backend does not implement it
-  * @note   read_all_unsupported_regs is optional in stlink_backend_t and NULL in
-  *         the legacy ST-LINK/V1 backend, so it is checked before the call. A
-  *         missing member is recorded as STLINK_ERR_UNSUPPORTED (see
+  * @note   A missing backend member is recorded as STLINK_ERR_UNSUPPORTED (see
   *         stlink_last_error()).
   */
 int32_t stlink_read_all_unsupported_regs(stlink_t *sl, struct stlink_reg *regp) {

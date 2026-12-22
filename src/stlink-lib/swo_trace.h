@@ -51,7 +51,9 @@ extern "C" {
  * @retval 0  on success
  * @retval -1 on error or if the backend does not implement it
  * @note   Needs an ST-LINK with STLINK_F_HAS_TRACE. stlink_backend_t::trace_enable
- *         is optional and NULL in the legacy ST-LINK/V1 backend.
+ *         is optional and NULL in the legacy ST-LINK/V1 backend; a missing
+ *         member is recorded as STLINK_ERR_UNSUPPORTED (see stlink_last_error()).
+ *         The same applies to stlink_trace_disable() and stlink_trace_read().
  */
 STLINK_API
 int32_t stlink_trace_enable(stlink_t *sl, uint32_t frequency);
@@ -114,7 +116,9 @@ int32_t stlink_trace_configure_dbgmcu(stlink_t *sl);
  * @retval -1 if the prescaler (core_frequency / trace_frequency - 1) exceeds
  *            STM32_REG_TPI_ACPR_MAX and @p force is not set, if
  *            @p trace_frequency is 0 while @p core_frequency is given, or if a
- *            register write failed (all registers are written nevertheless)
+ *            register write failed (all registers are written nevertheless;
+ *            @p force does not change this result, and the failed write
+ *            records its category, see stlink_last_error())
  * @note   On most families this is the Cortex-M TPIU at 0xE0040000 (CSPSR,
  *         ACPR, FFCR, SPPR). The H7 has no TPIU there; its SWO at 0x5C003000
  *         (prescaler in SWO_CODR) and the SWTF funnel at 0x5C004000 are

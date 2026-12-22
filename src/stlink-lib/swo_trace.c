@@ -45,9 +45,6 @@
   * @param  frequency Trace frequency in Hz
   * @retval 0 on success
   * @retval -1 on error or if the backend does not implement it
-  * @note   trace_enable is optional in stlink_backend_t and NULL in the legacy
-  *         ST-LINK/V1 backend, so it is checked before the call. A missing
-  *         member is recorded as STLINK_ERR_UNSUPPORTED (see stlink_last_error()).
   */
 int32_t stlink_trace_enable(stlink_t *sl, uint32_t frequency) {
     DLOG("*** stlink_trace_enable ***\n");
@@ -66,9 +63,6 @@ int32_t stlink_trace_enable(stlink_t *sl, uint32_t frequency) {
   * @param  sl Pointer to the stlink context
   * @retval 0 on success
   * @retval -1 on error or if the backend does not implement it
-  * @note   trace_disable is optional in stlink_backend_t and NULL in the legacy
-  *         ST-LINK/V1 backend, so it is checked before the call. A missing
-  *         member is recorded as STLINK_ERR_UNSUPPORTED (see stlink_last_error()).
   */
 int32_t stlink_trace_disable(stlink_t *sl) {
     DLOG("*** stlink_trace_disable ***\n");
@@ -89,9 +83,6 @@ int32_t stlink_trace_disable(stlink_t *sl) {
   * @param  size Size of @p buf in bytes
   * @retval >=0 Number of bytes read
   * @retval -1  on error or if the backend does not implement it
-  * @note   trace_read is optional in stlink_backend_t and NULL in the legacy
-  *         ST-LINK/V1 backend, so it is checked before the call. A missing
-  *         member is recorded as STLINK_ERR_UNSUPPORTED (see stlink_last_error()).
   */
 int32_t stlink_trace_read(stlink_t *sl, uint8_t *buf, uint32_t size) {
     if(sl->backend->trace_read == NULL) {
@@ -133,25 +124,11 @@ static int32_t trace_modify_dbgmcu_cr(stlink_t *sl, uint32_t addr, uint32_t clea
   * @param  sl Pointer to the connected stlink context
   * @retval 0  DBGMCU_CR was read and written
   * @retval -1 The DBGMCU_CR read or write failed
-  * @note   The register moved and its layout changed across families:
-  *           F/G4/L4/WB: DBGMCU at 0xE0042000, TRACE_IOEN at bit 5
-  *           C5/H5:      DBGMCU at 0x44024000, TRACE_IOEN at bit 4, TRACE_EN at 5
-  *           L5/U3/U5:   DBGMCU at 0xE0044000, same layout as C5/H5
-  *           H7:         DBGMCU at 0x5C001000, no TRACE_IOEN at all; needs
-  *                       TRACECLKEN, D1DBGCKEN and D3DBGCKEN (verified on H753)
-  *         DBG_SLEEP (bit 0) is reserved on H5, L5, U3 and U5 and is not set
-  *         there; C5 has DBG_SLEEP at bit 0 (RM0522) and gets it.
-  * @note   Read-modify-write: only the trace and low-power debug bits are set
-  *         and TRACE_MODE[1:0] is cleared (asynchronous mode), as the former
-  *         write of the whole register did. All other bits are kept, e.g. the
-  *         watchdog stop bits of the STM32F1, the D2 bits of the dual-core
-  *         STM32H7 and DCRT of the STM32H5.
-  * @note   Moved from st-trace into the library, so that applications can
-  *         trace without their own per-family register code.
   */
 int32_t stlink_trace_configure_dbgmcu(stlink_t *sl) {
     uint32_t common = STM32_REG_DBGMCU_CR_DBG_STOP | STM32_REG_DBGMCU_CR_DBG_STANDBY;
 
+    // bit 0 is reserved on H5, L5, U3 and U5; C5 has DBG_SLEEP there (RM0522)
     if(sl->flash_type != STM32_FLASH_TYPE_H5 && sl->flash_type != STM32_FLASH_TYPE_L5 &&
        sl->flash_type != STM32_FLASH_TYPE_U3 && sl->flash_type != STM32_FLASH_TYPE_U5) {
         common |= STM32_REG_DBGMCU_CR_DBG_SLEEP;
@@ -195,53 +172,43 @@ int32_t stlink_trace_configure_dbgmcu(stlink_t *sl) {
   * @retval -1 The prescaler is out of range and force is not set,
   *            trace_frequency is 0 while core_frequency is given, or a
   *            register write failed
-  * @note   On most families this is the Cortex-M TPIU at 0xE0040000. There is
-  *         no TPIU there on an H7: the CoreSight component ID registers read 0
-  *         and every TPI_* write lands in nothing. The H7 keeps SWO at
-  *         0x5C003000 and the SWTF funnel at 0x5C004000; both are
-  *         lock-protected. Sequence verified on STM32H753.
-  *         H7A3/7B0/7B3 and H72x/H73x have no SWO funnel, the two SWTF writes
-  *         have no effect there.
-  * @note   All registers of the sequence are written as before, also after a
-  *         failed write; a failed write makes the result -1 (force does not
-  *         change that). The failed write records its category itself (see
-  *         stlink_last_error()). trace_frequency 0 is rejected before the
-  *         division, st-trace never passes it.
+  * @note   There is no TPIU at 0xE0040000 on an H7: the CoreSight component ID
+  *         registers read 0 and every TPI_* write lands in nothing. SWO and the
+  *         SWTF funnel of the H7 are lock-protected, so each is unlocked first.
+  * @note   The first register is written before the prescaler is checked, and
+  *         all further registers also after a failed write.
   */
 int32_t stlink_trace_configure_port(stlink_t *sl, uint32_t core_frequency,
                                     uint32_t trace_frequency, bool force) {
-    bool failed = false;
+    const bool h7 = (sl->flash_type == STM32_FLASH_TYPE_H7);
+    bool failed;
 
     if(core_frequency && trace_frequency == 0) {
         ELOG("Trace frequency 0 Hz is invalid.\n");
         return (-1);
     }
 
-    if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWO_LAR, STM32_REG_TPI_LAR_KEY) != 0);
-        if(core_frequency) {
-            uint32_t prescaler = core_frequency / trace_frequency - 1;
-            if(prescaler > STM32_REG_TPI_ACPR_MAX) {
-                ELOG("Trace frequency prescaler %d out of range. Try setting a faster "
-                     "trace frequency.\n", prescaler);
-                if(!force) { return (-1); }
-            }
-            failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWO_CODR, prescaler) != 0);
+    if(h7) {
+        failed = (stlink_write_debug32(sl, STM32_REG_H7_SWO_LAR, STM32_REG_TPI_LAR_KEY) != 0);
+    } else {
+        failed = (stlink_write_debug32(sl, STM32_REG_TPI_CSPSR, STM32_REG_TPI_CSPSR_PORT_SIZE_1) != 0);
+    }
+
+    if(core_frequency) {
+        uint32_t prescaler = core_frequency / trace_frequency - 1;
+        if(prescaler > STM32_REG_TPI_ACPR_MAX) {
+            ELOG("Trace frequency prescaler %d out of range. Try setting a faster "
+                 "trace frequency.\n", prescaler);
+            if(!force) { return (-1); }
         }
+        failed |= (stlink_write_debug32(sl, h7 ? STM32_REG_H7_SWO_CODR : STM32_REG_TPI_ACPR, prescaler) != 0);
+    }
+
+    if(h7) {
         failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWO_SPPR, STM32_REG_TPI_SPPR_SWO_NRZ) != 0);
         failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWTF_LAR, STM32_REG_TPI_LAR_KEY) != 0);
         failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWTF_CTRL, 1) != 0); // enable slave port 0
     } else {
-        failed |= (stlink_write_debug32(sl, STM32_REG_TPI_CSPSR, STM32_REG_TPI_CSPSR_PORT_SIZE_1) != 0);
-        if(core_frequency) {
-            uint32_t prescaler = core_frequency / trace_frequency - 1;
-            if(prescaler > STM32_REG_TPI_ACPR_MAX) {
-                ELOG("Trace frequency prescaler %d out of range. Try setting a faster "
-                     "trace frequency.\n", prescaler);
-                if(!force) { return (-1); }
-            }
-            failed |= (stlink_write_debug32(sl, STM32_REG_TPI_ACPR, prescaler) != 0);
-        }
         failed |= (stlink_write_debug32(sl, STM32_REG_TPI_FFCR, STM32_REG_TPI_FFCR_TRIG_IN) != 0);
         failed |= (stlink_write_debug32(sl, STM32_REG_TPI_SPPR, STM32_REG_TPI_SPPR_SWO_NRZ) != 0);
     }
@@ -261,8 +228,6 @@ int32_t stlink_trace_configure_port(stlink_t *sl, uint32_t core_frequency,
   *                   configured or the read failed
   * @retval 0  The register was read
   * @retval -1 The read failed or prescaler is NULL
-  * @note   The H7 has no TPIU at 0xE0040000; its prescaler is SWO_CODR. TPI_ACPR
-  *         reads 0 there, which raised the missing clock warning on every H7.
   */
 int32_t stlink_trace_read_prescaler(stlink_t *sl, uint32_t *prescaler) {
     uint32_t value = 0;

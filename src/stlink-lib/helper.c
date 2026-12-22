@@ -24,9 +24,6 @@
 
 /**
  * @brief  Version of the stlink library in use at run time.
- * @note   Takes the values of version.h at the time the library is built, so
- *         an application gets the version of the library it is linked with,
- *         not the one of the headers it was compiled with.
  * @param  major receives STLINK_VERSION_MAJOR; NULL if not needed
  * @param  minor receives STLINK_VERSION_MINOR; NULL if not needed
  * @param  patch receives STLINK_VERSION_PATCH; NULL if not needed
@@ -51,17 +48,15 @@ const char *stlink_lib_version(uint32_t *major, uint32_t *minor, uint32_t *patch
 /**
   * @brief  Milliseconds of a monotonic clock, for timeouts.
   * @retval Time in ms, truncated to 32 bit (wraps around after 2^32 ms)
-  * @note   gettimeofday() returned the wall clock, so a change of the system
-  *         time shortened or extended a running timeout. Used now:
-  *         POSIX clock_gettime() with CLOCK_MONOTONIC, which all implementations
+  * @note   POSIX clock_gettime() with CLOCK_MONOTONIC, which all implementations
   *         support and which cannot be set
   *         (https://pubs.opengroup.org/onlinepubs/9799919799/functions/clock_gettime.html);
   *         on Windows GetTickCount64(), the milliseconds elapsed since the
   *         system was started, with the resolution of the system timer
   *         (typically 10 to 16 ms), requires _WIN32_WINNT >= 0x0600
   *         (https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64).
-  *         The milliseconds are computed in 64 bit, the old signed product
-  *         of a 32 bit tv_sec could overflow. clock_gettime() fails only for an
+  *         The milliseconds are computed in 64 bit, so that the product with
+  *         tv_sec cannot overflow. clock_gettime() fails only for an
   *         unknown clock (EINVAL) or seconds that do not fit into time_t
   *         (EOVERFLOW), neither applies to CLOCK_MONOTONIC; 0 is returned then.
   */
@@ -83,9 +78,8 @@ uint32_t time_ms(void) {
  * @brief  Parse a frequency given on the command line (deprecated).
  * @param  str decimal number in kHz, optionally followed by "k"/"K" (kHz) or "M" (MHz)
  * @retval the frequency in kHz, or -1 for NULL or an invalid suffix
- * @note   Kept for binary and source compatibility with v1.9.0. Command line
- *         parsing belongs into the application: the tools use their own copy,
- *         cmdline_parse_freq() in src/st-common/cmdline.c.
+ * @note   Kept for binary and source compatibility with v1.9.0; the copy of the
+ *         tools is cmdline_parse_freq() in src/st-common/cmdline.c.
  */
 int32_t arg_parse_freq(const char *str) {
     if(str == NULL) {

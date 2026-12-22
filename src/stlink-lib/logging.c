@@ -12,8 +12,6 @@
   */
 
 
-#define __STDC_WANT_LIB_EXT1__ 1
-
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +50,7 @@ int32_t ugly_init(int32_t maximum_threshold) {
 
 void stlink_log_open_level(int32_t level) {
     // An application that set its level with stlink_log_set_level() keeps it,
-    // for all others the verbose argument of the open functions applies as before.
+    // for all others the verbose argument of the open functions applies.
     if(!level_set_explicitly) {
         max_level = level;
     }
@@ -104,22 +102,17 @@ static void strip_line_break(char *msg) {
 static void write_to_stderr(int32_t level, const char *tag, const char *msg) {
     time_t mytt = time(NULL);
 
-    struct tm *ptt;
-#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) // C11
     struct tm tt;
-    ptt = &tt;
-# if defined (_WIN32) || defined(__STDC_LIB_EXT1__)
-    localtime_s(&tt, &mytt);
-# else
-    localtime_r(&mytt, &tt);
-# endif
+#if defined(_WIN32)
+    localtime_s(&tt, &mytt); // argument order of the Microsoft run-time library (C11 Annex K has the opposite one)
 #else
-    ptt = localtime(&mytt);
+    localtime_r(&mytt, &tt);
 #endif
 
     char header[160];
     int32_t header_len;
-    const char *level_name;
+    char level_number[12]; // "-2147483648"
+    const char *level_name = level_number;
 
     switch (level) {
     case UDEBUG:
@@ -135,19 +128,13 @@ static void write_to_stderr(int32_t level, const char *tag, const char *msg) {
         level_name = "ERROR";
         break;
     default:
-        level_name = NULL;
+        snprintf(level_number, sizeof(level_number), "%d", level); // any other level as a number
         break;
     }
 
-    if(level_name != NULL) {
-        header_len = snprintf(header, sizeof(header), "%d-%02d-%02dT%02d:%02d:%02d %s %s: ",
-                              ptt->tm_year + 1900, ptt->tm_mon + 1, ptt->tm_mday,
-                              ptt->tm_hour, ptt->tm_min, ptt->tm_sec, level_name, tag);
-    } else {
-        header_len = snprintf(header, sizeof(header), "%d-%02d-%02dT%02d:%02d:%02d %d %s: ",
-                              ptt->tm_year + 1900, ptt->tm_mon + 1, ptt->tm_mday,
-                              ptt->tm_hour, ptt->tm_min, ptt->tm_sec, level, tag);
-    }
+    header_len = snprintf(header, sizeof(header), "%d-%02d-%02dT%02d:%02d:%02d %s %s: ",
+                          tt.tm_year + 1900, tt.tm_mon + 1, tt.tm_mday,
+                          tt.tm_hour, tt.tm_min, tt.tm_sec, level_name, tag);
 
     if(header_len < 0) {
         header_len = 0;
@@ -269,7 +256,7 @@ int32_t stlink_log_unfiltered(int32_t level, const char *tag, const char *format
  * libusb messages: while a log handler is set, libusb's process wide log callback
  * passes them on to the handler (tag "libusb"). They are filtered by the libusb log
  * level set by the open functions and by the stlink log level. Without a handler
- * the libusb callback isn't touched, so libusb writes to stderr as it always did.
+ * the libusb callback isn't touched, so libusb writes to stderr itself.
  * FreeBSD comes with its own libusb implementation, which keeps its own output.
  */
 #if !defined(__FreeBSD__)

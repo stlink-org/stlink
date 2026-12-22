@@ -179,7 +179,7 @@ uint32_t stlink_get_chip_flags(const stlink_t *sl) {
  * @retval stlink_t::serial, valid until stlink_close(); an empty string
  *         constant if @p sl is NULL
  * @note   An empty string instead of NULL, so that the result can be printed
- *         without a check, as the tools do with stlink_t::serial today.
+ *         without a check.
  */
 const char *stlink_get_serial(const stlink_t *sl) {
     return (sl != NULL ? sl->serial : "");
@@ -271,9 +271,7 @@ int32_t stlink_set_skip_erased_tail(stlink_t *sl, bool enable) {
  * @note   Every base address the library uses for the flash of the target is
  *         checked: stlink_t::flash_base and, on STM32L5/U3/U5, the secure alias
  *         STM32_FLASH_SECURE_BASE, which stlink_flash_secure_enable() sets as
- *         flash base and stlink_is_secure_flash_addr() adds the size to. Only
- *         the current base was checked, so st-flash --flash=0xF4000000 was
- *         accepted and the end of the secure alias wrapped around to 0.
+ *         flash base and stlink_is_secure_flash_addr() adds the size to.
  */
 int32_t stlink_set_flash_size(stlink_t *sl, uint32_t flash_size) {
     uint64_t base;
