@@ -708,7 +708,7 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
             ret = sl->backend->status ? sl->backend->status(sl) : -1;
             stlink_buf_write_u32(scratch, (uint32_t)sl->core_stat); rpay = scratch; rplen = 4;
             break;
-        case RPC_VERSION_REMOTE:
+        case RPC_VERSION_REMOTE: // not sent by the client of the library, the handshake has the version
             ret = sl->backend->version ? sl->backend->version(sl) : -1;
             break;
         case RPC_READ_DEBUG32: {
@@ -738,34 +738,24 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
             }
             break;
         case RPC_READ_ALL_REGS:
-            memset(&regbuf, 0, sizeof(regbuf));
-            ret = sl->backend->read_all_regs ? sl->backend->read_all_regs(sl, &regbuf) : -1;
-            if (ret == 0) {
-                reg_to_wire(regwire, &regbuf);
-                rpay = regwire; rplen = REG_WIRE_LEN;
-            }
-            break;
         case RPC_READ_REG:
-            memset(&regbuf, 0, sizeof(regbuf));
-            ret = sl->backend->read_reg ? sl->backend->read_reg(sl, (int32_t)a0, &regbuf) : -1;
-            if (ret == 0) {
-                reg_to_wire(regwire, &regbuf);
-                rpay = regwire; rplen = REG_WIRE_LEN;
-            }
-            break;
         case RPC_READ_ALL_UNSUPPORTED_REGS:
-            memset(&regbuf, 0, sizeof(regbuf));
-            ret = sl->backend->read_all_unsupported_regs ?
-                  sl->backend->read_all_unsupported_regs(sl, &regbuf) : -1;
-            if (ret == 0) {
-                reg_to_wire(regwire, &regbuf);
-                rpay = regwire; rplen = REG_WIRE_LEN;
-            }
-            break;
         case RPC_READ_UNSUPPORTED_REG:
+            // the four register reads differ in the backend member only, the reply is the register set
             memset(&regbuf, 0, sizeof(regbuf));
-            ret = sl->backend->read_unsupported_reg ?
-                  sl->backend->read_unsupported_reg(sl, (int32_t)a0, &regbuf) : -1;
+
+            if (op == RPC_READ_ALL_REGS) {
+                ret = sl->backend->read_all_regs ? sl->backend->read_all_regs(sl, &regbuf) : -1;
+            } else if (op == RPC_READ_REG) {
+                ret = sl->backend->read_reg ? sl->backend->read_reg(sl, (int32_t)a0, &regbuf) : -1;
+            } else if (op == RPC_READ_ALL_UNSUPPORTED_REGS) {
+                ret = sl->backend->read_all_unsupported_regs ?
+                      sl->backend->read_all_unsupported_regs(sl, &regbuf) : -1;
+            } else {
+                ret = sl->backend->read_unsupported_reg ?
+                      sl->backend->read_unsupported_reg(sl, (int32_t)a0, &regbuf) : -1;
+            }
+
             if (ret == 0) {
                 reg_to_wire(regwire, &regbuf);
                 rpay = regwire; rplen = REG_WIRE_LEN;

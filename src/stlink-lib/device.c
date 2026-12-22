@@ -47,8 +47,8 @@
   * @param  sl Pointer to the stlink context
   * @retval Result of stlink_backend_t::core_id: 0 on success, -1 on error
   *         (logged)
-  * @note   After a successful read with a verbosity above 2 the data of the
-  *         transfer is logged (stlink_print_data()).
+  * @note   After a successful read the data of the transfer is logged
+  *         (stlink_print_data(), with a verbosity of UDEBUG or above).
   */
 int32_t stlink_core_id(stlink_t *sl) {
     int32_t ret;
@@ -61,10 +61,7 @@ int32_t stlink_core_id(stlink_t *sl) {
         return (ret);
     }
 
-    if(sl->verbose > 2) {
-        stlink_print_data(sl);
-    }
-
+    stlink_print_data(sl);
     DLOG("core_id = 0x%08x\n", sl->core_id);
     return (ret);
 }

@@ -12,9 +12,6 @@
   */
 
 
-// TODO: CONTENT AND USE OF THIS SOURCE FILE IS TO BE VERIFIED
-// This file should be split up into new or existing modules
-
 /*
  * Copyright (c) 2010 "Capt'ns Missing Link" Authors. All rights reserved.
  * Use of this source code is governed by a BSD-style
@@ -207,7 +204,7 @@ int32_t send_usb_mass_storage_command(libusb_device_handle *handle, uint8_t endp
     int32_t i = 0;
 
     uint8_t c_buf[STLINK_SG_SIZE];
-    // tag is allegedly ignored... TODO - verify
+    // tag is allegedly ignored
     c_buf[i++] = 'U';
     c_buf[i++] = 'S';
     c_buf[i++] = 'B';
@@ -361,8 +358,7 @@ int32_t send_usb_data_only(libusb_device_handle *handle, unsigned char endpoint_
 
 int32_t stlink_q(stlink_t *sl) {
     struct stlink_libsg* sg = sl->backend_data;
-    // uint8_t cdb_len = 6;  // FIXME varies!!!
-    uint8_t cdb_len = 10; // FIXME varies!!!
+    uint8_t cdb_len = 10;
     uint8_t lun = 0; // always zero...
     uint32_t tag = send_usb_mass_storage_command(sg->usb_handle, sg->ep_req,
                                                  sg->cdb_cmd_blk, cdb_len, lun,
@@ -426,7 +422,6 @@ int32_t stlink_q(stlink_t *sl) {
     return (0);
 }
 
-// TODO: thinking, cleanup
 void stlink_stat(stlink_t *stl, char *txt) {
     if(stl->q_len <= 0) { return; }
 
@@ -634,8 +629,6 @@ int32_t _stlink_sg_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
 
     stlink_print_data(sl);
 
-    // TODO: most of this should be re-extracted up....
-
     // 0-3 | 4-7 | ... | 60-63 | 64-67 | 68-71   | 72-75      | 76-79 | 80-83
     // r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
     for(int32_t i = 0; i < 16; i++) {
@@ -694,10 +687,10 @@ int32_t _stlink_sg_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp
         regp->process_sp = r;
         break;
     case 19:
-        regp->rw = r; // XXX ?(primask, basemask etc.)
+        regp->rw = r;
         break;
     case 20:
-        regp->rw2 = r; // XXX ?(primask, basemask etc.)
+        regp->rw2 = r;
         break;
     default:
         regp->r[r_idx] = r;
@@ -728,8 +721,6 @@ int32_t _stlink_sg_write_reg(stlink_t *sl, uint32_t reg, int32_t idx) {
 }
 
 // write a register of the debug module of the core.
-// XXX ?(atomic writes)
-// TODO: test
 void stlink_write_dreg(stlink_t *sl, uint32_t reg, uint32_t addr) {
     struct stlink_libsg *sg = sl->backend_data;
     DLOG("\n*** stlink_write_dreg ***\n");
@@ -775,7 +766,6 @@ int32_t _stlink_sg_step(stlink_t *sl) {
     return (0);
 }
 
-// TODO: test and make delegate!
 // see Cortex-M3 Technical Reference Manual
 void stlink_set_hw_bp(stlink_t *sl, int32_t fp_nr, uint32_t addr, int32_t fp) {
     DLOG("\n*** stlink_set_hw_bp ***\n");
@@ -794,7 +784,6 @@ void stlink_set_hw_bp(stlink_t *sl, int32_t fp_nr, uint32_t addr, int32_t fp) {
     stlink_stat(sl, "set flash breakpoint");
 }
 
-// TODO: test and make delegate!
 void stlink_clr_hw_bp(stlink_t *sl, int32_t fp_nr) {
     struct stlink_libsg *sg = sl->backend_data;
     DLOG("\n*** stlink_clr_hw_bp ***\n");
@@ -931,7 +920,6 @@ int32_t _stlink_sg_exit_debug_mode(stlink_t *stl) {
 // 2) wait 5s until the kernel driver stops reseting the broken device
 // 3) reopen the device
 // 4) the device driver is now ready for a switch to jtag/swd mode
-// TODO thinking, better error handling, wait until the kernel driver stops reseting the plugged-in device
 
 static stlink_backend_t _stlink_sg_backend = {
     _stlink_sg_close,
@@ -990,11 +978,7 @@ static stlink_t* stlink_open(const int32_t verbose) {
         return (NULL);
     }
 
-#if LIBUSB_API_VERSION < 0x01000106
-    libusb_set_debug(slsg->libusb_ctx, ugly_libusb_log_level(verbose));
-#else
     libusb_set_option(slsg->libusb_ctx, LIBUSB_OPTION_LOG_LEVEL, ugly_libusb_log_level(verbose));
-#endif
 
     slsg->usb_handle = libusb_open_device_with_vid_pid(slsg->libusb_ctx, STLINK_USB_VID_ST, STLINK_USB_PID_STLINK);
 
@@ -1101,7 +1085,6 @@ stlink_t* stlink_v1_open_inner(const int32_t verbose) {
     case STLINK_DEV_MASS_MODE:
         return (sl);
     case STLINK_DEV_DEBUG_MODE:
-        // TODO go to mass?
         return (sl);
     default:
         ILOG("Current mode unusable, trying to get back to a useful state...\n");

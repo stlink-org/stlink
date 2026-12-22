@@ -266,9 +266,7 @@ void stlink_print_data(stlink_t *sl) {
         return;
     }
 
-    if(sl->verbose > 2) {
-        DLOG("data_len = %d 0x%x\n", sl->q_len, sl->q_len);
-    }
+    DLOG("data_len = %d 0x%x\n", sl->q_len, sl->q_len);
 
     // all bytes on one line, as " %02x" each
     char *line = malloc((size_t) sl->q_len * 3 + 2);

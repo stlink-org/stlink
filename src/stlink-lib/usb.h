@@ -112,16 +112,11 @@ struct stlink_libusb {
  * functions instead.
  */
 /** @{ */
-// static inline uint32_t le_to_h_u32(const uint8_t* buf);
-// static int32_t _stlink_match_speed_map(const uint32_t *map, uint32_t map_size, uint32_t khz);
 /** libusb backend: implementation of stlink_backend_t::close. */
 void _stlink_usb_close(stlink_t* sl);
 /** Send a command to the ST-LINK and receive the reply (transport of the libusb backend). */
 ssize_t send_recv(struct stlink_libusb* handle, int32_t terminate, unsigned char* txbuf, uint32_t txsize,
                     unsigned char* rxbuf, uint32_t rxsize, int32_t check_error, const char *cmd);
-// static inline int32_t send_only(struct stlink_libusb* handle, int32_t terminate, unsigned char* txbuf,
-//                                  uint32_t txsize, const char *cmd);
-// static int32_t fill_command(stlink_t * sl, enum SCSI_Generic_Direction dir, uint32_t len);
 /** libusb backend: implementation of stlink_backend_t::version. */
 int32_t _stlink_usb_version(stlink_t *sl);
 /** libusb backend: implementation of stlink_backend_t::target_voltage. */
@@ -130,8 +125,6 @@ int32_t _stlink_usb_target_voltage(stlink_t *sl);
 int32_t _stlink_usb_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data);
 /** libusb backend: implementation of stlink_backend_t::write_debug32. */
 int32_t _stlink_usb_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data);
-// static int32_t get_last_rw_status(stlink_t *sl, unsigned char *rdata, int32_t check_error);
-// static int32_t mem_access_status(stlink_t *sl, uint32_t *retry);
 /** Read the status of the last memory read/write command, the reply overwrites stlink_t::q_buf (libusb backend helper). */
 int32_t _stlink_usb_get_rw_status(stlink_t *sl);
 /** libusb backend: implementation of stlink_backend_t::write_mem32. */
@@ -188,8 +181,6 @@ int32_t _stlink_usb_disable_trace(stlink_t* sl);
 int32_t _stlink_usb_read_trace(stlink_t* sl, uint8_t* buf, uint32_t size);
 
 /** @} */
-
-// static stlink_backend_t _stlink_usb_backend = { };
 
 /**
  * Read the serial number of an ST-LINK as hex string.
@@ -277,7 +268,6 @@ stlink_t *stlink_open_usb(enum ugly_loglevel verbose, enum connect_type connect,
 STLINK_API
 stlink_t *stlink_open_usb_at(stlink_log_level_t verbose, enum connect_type connect, uint8_t bus, uint8_t address,
                              int32_t freq);
-// static uint32_t stlink_probe_usb_devs(libusb_device **devs, stlink_t **sldevs[], enum connect_type connect, int32_t freq);
 
 /**
  * Open all ST-LINKs connected via USB and connect to their targets.
@@ -456,7 +446,7 @@ void stlink_list_usb_free(struct stlink_usb_info **list);
  *         been verified on hardware.
  * @note   If the firmware has STLINK_F_HAS_AP_INIT, the access port is
  *         initialised before each access, except for a read of its IDR (0xFC).
- * @note   A wait response is retried up to 3 times. After a fault the sticky
+ * @note   A wait response is retried up to 8 times. After a fault the sticky
  *         error flags of the debug port stay set until they are cleared with a
  *         write to DP ABORT (address 0x00).
  */
