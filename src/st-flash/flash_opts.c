@@ -16,6 +16,31 @@
 #include "flash_opts.h"
 
 
+const struct flash_area_info flash_areas[] = {
+    [FLASH_MAIN_MEMORY] = { .name = "main" },
+    [FLASH_SYSTEM_MEMORY] = { .name = "system" },
+    [FLASH_OTP] = { .name = "otp" },
+    [FLASH_OPTION_BYTES] = { "option",
+        stlink_read_option_bytes32, stlink_write_option_bytes32, "stlink_write_option_bytes32",
+        "option bytes", NULL, "option bytes read: [path]", "option byte write <value>" },
+    [FLASH_OPTION_BYTES_BOOT_ADD] = { "option_boot_add",
+        stlink_read_option_bytes_boot_add32, stlink_write_option_bytes_boot_add32,
+        "stlink_write_option_bytes_boot_add32", "option bytes boot address", "option bytes boot address",
+        "option bytes boot_add read", "option bytes boot_add write <value>" },
+    [FLASH_OPTCR] = { "optcr",
+        stlink_read_option_control_register32, stlink_write_option_control_register32,
+        "stlink_write_option_control_register32", "option control register", "option control register",
+        "option control register read", "option control register write <value>" },
+    [FLASH_OPTCR1] = { "optcr1",
+        stlink_read_option_control_register1_32, stlink_write_option_control_register1_32,
+        "stlink_write_option_control_register1_32", "option control register", "option control register 1",
+        "option control register 1 read", "option control register 1/2 write <value>" },
+    [FLASH_OPTCR2] = { "optcr2",
+        stlink_read_option_control_register2_32, stlink_write_option_control_register2_32,
+        "stlink_write_option_control_register2_32", "option control register", "option control register 2",
+        "option control register 2 read", "option control register 1/2 write <value>" },
+};
+
 static bool starts_with(const char * str, const char * prefix) {
     uint64_t n = strlen(prefix);
 
@@ -56,25 +81,6 @@ static int32_t get_long_integer_from_char_array (const char *const str, uint64_t
     return (0);
 }
 
-// support positive integer from 0 to UINT32_MAX
-// support decimal, hexadecimal, octal, binary format like 0xff 12 1k 1M, 0b1001
-// negative numbers are not supported
-// return 0 if success else return -1
-static int32_t get_integer_from_char_array (const char *const str, uint32_t *read_value) {
-    uint64_t value;
-    int32_t result = get_long_integer_from_char_array (str, &value);
-
-    if(result != 0) {
-        return (result);
-    } else if(value > UINT32_MAX) {
-        fprintf (stderr, "*** Error: Integer greater than UINT32_MAX, cannot convert to int32_t\n");
-        return (-1);
-    } else {
-        *read_value = (uint32_t) value;
-        return (0);
-    }
-}
-
 static int32_t invalid_args(const char *expected) {
     fprintf(stderr, "*** Error: Expected args for this command: %s\n", expected);
     return (-1);
@@ -85,6 +91,60 @@ static int32_t bad_arg(const char *arg) {
     return (-1);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Convert an argument to an integer from 0 to UINT32_MAX.
+  * @param  str   The argument: decimal, hexadecimal, octal or binary, e.g. 0xff, 12, 1k, 1M, 0b1001
+  * @param  name  Name of the argument for the error message
+  * @param  value Receives the value, unchanged on failure
+  * @retval 0 on success, -1 for an invalid value (printed)
+  */
+static int32_t get_integer_arg(const char *str, const char *name, uint32_t *value) {
+    uint64_t v;
+
+    if(get_long_integer_from_char_array(str, &v) != 0) { return (bad_arg(name)); }
+
+    if(v > UINT32_MAX) {
+        fprintf(stderr, "*** Error: Integer greater than UINT32_MAX, cannot convert to int32_t\n");
+        return (bad_arg(name));
+    }
+
+    *value = (uint32_t) v;
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Get the value of an option given as "--name VALUE" or "--name=VALUE".
+  * @param  ac   Number of arguments, one less after "--name VALUE"
+  * @param  av   Arguments, av[0] is checked; one further after "--name VALUE"
+  * @param  name Name of the option, e.g. "--serial"
+  * @retval The value, NULL if av[0] is another argument or the value is missing
+  */
+static const char *opt_value(int32_t *ac, char ***av, const char *name) {
+    const char *arg = (*av)[0];
+    size_t len = strlen(name);
+
+    if(strncmp(arg, name, len) != 0) { return (NULL); }
+
+    if(arg[len] == '=') { return (&arg[len + 1]); }
+
+    if(arg[len] != '\0' || *ac < 2) { return (NULL); }
+
+    (*ac)--;
+    (*av)++;
+    return ((*av)[0]);
+}
+
+/**
+  * @brief  Parse the command line of st-flash.
+  * @param  o  Receives the options
+  * @param  ac Number of arguments, without the program name
+  * @param  av Arguments
+  * @retval 0 on success, 1 for --help, -1 for an invalid command line
+  * @note   --version prints the version and ends the program. An option whose value is missing
+  *         is no option for opt_value() and, as it is no command either, an error.
+  */
 int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
 
     // defaults
@@ -92,7 +152,7 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
     o->log_level = STND_LOG_LEVEL;
 
     // options
-    int32_t result;
+    const char *value;
 
     while (ac >= 1) {
         if(strcmp(av[0], "--version") == 0) {
@@ -108,128 +168,33 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
             o->mass_erase = ENABLE_OPT;
         } else if(strcmp(av[0], "--reset") == 0) {
             o->reset = 1;
-        } else if(strcmp(av[0], "--serial") == 0 || starts_with(av[0], "--serial=")) {
-            const char * serial;
-
-            if(strcmp(av[0], "--serial") == 0) {
-                ac--;
-                av++;
-
-                if(ac < 1) { return (-1); }
-
-                serial = av[0];
-            } else {
-                serial = av[0] + strlen("--serial=");
-            }
-
+        } else if((value = opt_value(&ac, &av, "--serial")) != NULL) {
             // up to the end of the argument, at most STLINK_SERIAL_LENGTH characters
-            snprintf((char *) o->serial, sizeof(o->serial), "%s", serial);
+            snprintf((char *) o->serial, sizeof(o->serial), "%s", value);
+        } else if((value = opt_value(&ac, &av, "--area")) != NULL) {
+            size_t i = 0;
 
-        } else if(strcmp(av[0], "--area") == 0 || starts_with(av[0], "--area=")) {
-            const char * area;
+            while (i < STLINK_ARRAY_SIZE(flash_areas) && strcmp(value, flash_areas[i].name) != 0) { i++; }
 
-            if(strcmp(av[0], "--area") == 0) {
-                ac--;
-                av++;
+            if(i == STLINK_ARRAY_SIZE(flash_areas)) { return (-1); }
 
-                if(ac < 1) { return (-1); }
+            o->area = (enum flash_area) i;
+        } else if((value = opt_value(&ac, &av, "--freq")) != NULL) {
+            o->freq = cmdline_parse_freq(value);
 
-                area = av[0];
-            } else {
-                area = av[0] + strlen("--area=");
-            }
-
-            if(strcmp(area, "main") == 0) {
-                o->area = FLASH_MAIN_MEMORY;
-            } else if(strcmp(area, "system") == 0) {
-                o->area = FLASH_SYSTEM_MEMORY;
-            } else if(strcmp(area, "otp") == 0) {
-                o->area = FLASH_OTP;
-            } else if(strcmp(area, "option") == 0) {
-                o->area = FLASH_OPTION_BYTES;
-            } else if(strcmp(area, "option_boot_add") == 0) {
-                o->area = FLASH_OPTION_BYTES_BOOT_ADD;
-            } else if(strcmp(area, "optcr") == 0) {
-                o->area = FLASH_OPTCR;
-            } else if(strcmp(area, "optcr1") == 0) {
-                o->area = FLASH_OPTCR1;
-            } else if(strcmp(area, "optcr2") == 0) {
-                o->area = FLASH_OPTCR2;
-            } else {
-                return (-1);
-            }
-
-        } else if(strcmp(av[0], "--freq") == 0) {
-            ac--;
-            av++;
-
-            if(ac < 1) {
-                return (-1);
-            }
-
-            o->freq = cmdline_parse_freq(av[0]);
-            if(o->freq < 0) {
-                return (-1);
-            }
-        } else if(starts_with(av[0], "--freq=")) {
-            o->freq = cmdline_parse_freq(av[0] + strlen("--freq="));
-            if(o->freq < 0) {
-                return (-1);
-            }
-        } else if(strcmp(av[0], "--format") == 0 || starts_with(av[0], "--format=")) {
-            const char * format;
-
-            if(strcmp(av[0], "--format") == 0) {
-                ac--;
-                av++;
-
-                if(ac < 1) { return (-1); }
-
-                format = av[0];
-            } else {
-                format = av[0] + strlen("--format=");
-            }
-
-            if(strcmp(format, "binary") == 0) {
+            if(o->freq < 0) { return (-1); }
+        } else if((value = opt_value(&ac, &av, "--format")) != NULL) {
+            if(strcmp(value, "binary") == 0) {
                 o->format = FLASH_FORMAT_BINARY;
-            } else if(strcmp(format, "ihex") == 0) {
+            } else if(strcmp(value, "ihex") == 0) {
                 o->format = FLASH_FORMAT_IHEX;
             } else {
                 return (bad_arg("format"));
             }
-        } else if(strcmp(av[0], "--flash") == 0 || starts_with(av[0], "--flash=")) {
-            const char *arg;
-
-            if(strcmp(av[0], "--flash") == 0) {
-                ac--;
-                av++;
-
-                if(ac < 1) { return (-1); }
-
-                arg = av[0];
-            } else {
-                arg = av[0] + strlen("--flash=");
-            }
-
-            uint32_t flash_size;
-            result = get_integer_from_char_array(arg, &flash_size);
-
-            if(result != 0) {
-                return (bad_arg ("--flash"));
-            } else {
-                o->flash_size = flash_size;
-            }
-        } else if(strcmp(av[0], "--remote") == 0 || starts_with(av[0], "--remote=")) {
-            if(strcmp(av[0], "--remote") == 0) {
-                ac--;
-                av++;
-
-                if(ac < 1) { return (-1); }
-
-                o->remote = av[0];
-            } else {
-                o->remote = av[0] + strlen("--remote=");
-            }
+        } else if((value = opt_value(&ac, &av, "--flash")) != NULL) {
+            if(get_integer_arg(value, "--flash", &o->flash_size)) { return (-1); }
+        } else if((value = opt_value(&ac, &av, "--remote")) != NULL) {
+            o->remote = value;
         } else if(strcmp(av[0], "--connect-under-reset") == 0) {
             o->connect = CONNECT_UNDER_RESET;
         } else if(strcmp(av[0], "--hot-plug") == 0) {
@@ -269,28 +234,17 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
         av++;
     }
 
+    const struct flash_area_info *area = &flash_areas[o->area];
+
     switch (o->cmd) {
     case FLASH_CMD_NONE: // no command found
         return (-1);
 
     case FLASH_CMD_ERASE: // no more arguments expected
         if(ac != 0 && ac != 2) { return (-1); }
-        if(ac == 2) {
-            uint32_t address;
-            result = get_integer_from_char_array(av[0], &address);
-            if(result != 0) {
-                return bad_arg ("addr");
-            } else {
-                o->addr = (stm32_addr_t) address;
-            }
 
-            uint32_t size;
-            result = get_integer_from_char_array(av[1], &size);
-            if(result != 0) {
-                return bad_arg ("size");
-            } else {
-                o->size = size;
-            }
+        if(ac == 2 && (get_integer_arg(av[0], "addr", &o->addr) || get_integer_arg(av[1], "size", &o->size))) {
+            return (-1);
         }
 
         break;
@@ -300,109 +254,35 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
             if(ac != 3) { return invalid_args("read <path> <addr> <size>"); }
 
             o->filename = av[0];
-            uint32_t address;
-            result = get_integer_from_char_array(av[1], &address);
-            if(result != 0) {
-                return bad_arg ("addr");
-            } else {
-                o->addr = (stm32_addr_t) address;
-            }
 
-            uint32_t size;
-            result = get_integer_from_char_array(av[2], &size);
-            if(result != 0) {
-                return bad_arg ("size");
-            } else {
-                o->size = size;
-            }
-
-            break;
+            if(get_integer_arg(av[1], "addr", &o->addr) || get_integer_arg(av[2], "size", &o->size)) { return (-1); }
         } else if(o->area == FLASH_OTP) {
-            if(ac > 1 || ac ==0 ) { return invalid_args("otp read: [path]"); }
+            if(ac != 1) { return invalid_args("otp read: [path]"); }
+
+            o->filename = av[0];
+        } else { // no size: the option areas are read as one 32 bit value, the option bytes also to a file
+            if(ac > (o->area == FLASH_OPTION_BYTES ? 1 : 0)) { return invalid_args(area->read_args); }
+
             if(ac > 0) { o->filename = av[0]; }
-            break;
-        } else if(o->area == FLASH_OPTION_BYTES) {
-            // no size: the option bytes are read as one 32 bit value
-            if(ac > 1) { return invalid_args("option bytes read: [path]"); }
-            if(ac > 0) { o->filename = av[0]; }
-            break;
-        } else if(o->area == FLASH_OPTION_BYTES_BOOT_ADD) {
-            if(ac > 0) { return invalid_args("option bytes boot_add read"); }
-            break;
-        } else if(o->area == FLASH_OPTCR) {
-            if(ac > 0) { return invalid_args("option control register read"); }
-            break;
-        } else if(o->area == FLASH_OPTCR1) {
-            if(ac > 0) { return invalid_args("option control register 1 read"); }
-            break;
-        } else if(o->area == FLASH_OPTCR2) {
-            if(ac > 0) { return invalid_args("option control register 2 read"); }
-            break;
         }
 
         break;
 
     case FLASH_CMD_WRITE:
         // TODO: should be boot add 0 and boot add 1 uint32
-        if(o->area == FLASH_OPTION_BYTES) { // expect option byte value
-            if(ac != 1) { return invalid_args("option byte write <value>"); }
-            uint32_t val;
-            result = get_integer_from_char_array(av[0], &val);
-            if(result != 0) {
-                return bad_arg ("val");
-            } else {
-                o->val = val;
-            }
-        } else if(o->area == FLASH_OPTION_BYTES_BOOT_ADD) { // expect option bytes boot address
-            if(ac != 1) { return invalid_args("option bytes boot_add write <value>"); }
+        if(area->write32 != NULL) { // expect the value of the option area
+            if(ac != 1) { return invalid_args(area->write_args); }
 
-            uint32_t val;
-            result = get_integer_from_char_array(av[0], &val);
-
-            if(result != 0) {
-                return (bad_arg ("val"));
-            } else {
-                o->val = val;
-            }
-        } else if(o->area == FLASH_OPTCR) { // expect option control register value
-            if(ac != 1) { return invalid_args("option control register write <value>"); }
-
-            uint32_t val;
-            result = get_integer_from_char_array(av[0], &val);
-
-            if(result != 0) {
-                return bad_arg ("val");
-            } else {
-                o->val = val;
-            }
-        } else if(o->area == FLASH_OPTCR1 || o->area == FLASH_OPTCR2) { // expect option control register 1 or 2 value
-            if(ac != 1) { return invalid_args("option control register 1/2 write <value>"); }
-
-            uint32_t val;
-            result = get_integer_from_char_array(av[0], &val);
-            if(result != 0) {
-                return bad_arg ("val");
-            } else {
-                o->val = val;
-            }
+            return (get_integer_arg(av[0], "val", &o->val));
         } else if(o->format == FLASH_FORMAT_BINARY) { // expect filename and addr
             if(ac != 2) { return invalid_args("write <path> <addr>"); }
 
             o->filename = av[0];
-            uint32_t addr;
-            result = get_integer_from_char_array(av[1], &addr);
-
-            if(result != 0) {
-                return (bad_arg ("addr"));
-            } else {
-                o->addr = (stm32_addr_t) addr;
-            }
-        } else if(o->format == FLASH_FORMAT_IHEX) { // expect filename
+            return (get_integer_arg(av[1], "addr", &o->addr));
+        } else { // Intel HEX: expect filename
             if(ac != 1) { return (invalid_args("write <path>")); }
 
             o->filename = av[0];
-        } else {
-            return (-1); // should have been caught during format parsing
         }
 
         break;

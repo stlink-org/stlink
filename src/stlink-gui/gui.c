@@ -31,50 +31,21 @@
 
 #define MEM_READ_SIZE 1024
 
-#ifndef G_VALUE_INIT
-#define G_VALUE_INIT {0, {{0}}}
-#endif
-
 G_DEFINE_TYPE(STlinkGUI, stlink_gui, G_TYPE_OBJECT);
 
-static void stlink_gui_dispose(GObject *gobject) {
-    G_OBJECT_CLASS(stlink_gui_parent_class)->dispose(gobject);
-}
-
-static void stlink_gui_finalize(GObject *gobject) {
-    G_OBJECT_CLASS(stlink_gui_parent_class)->finalize(gobject);
-}
-
-static void stlink_gui_class_init(STlinkGUIClass *klass) {
-    GObjectClass *gobject_class = G_OBJECT_CLASS(klass);
-    gobject_class->dispose  = stlink_gui_dispose;
-    gobject_class->finalize = stlink_gui_finalize;
-}
-
 /**
-  * @brief  Initialise a new STlinkGUI instance (GObject instance init).
-  * @param  self The instance
+  * @brief  Initialise the class STlinkGUI (required by G_DEFINE_TYPE(), nothing to do).
+  * @param  klass The class
   * @retval None
   */
-static void stlink_gui_init(STlinkGUI *self) {
-    self->window        = NULL;
-    self->error_message = NULL;
-    self->sl            = NULL;
-    self->filename      = NULL;
+static void stlink_gui_class_init(STlinkGUIClass *klass) { (void)klass; }
 
-    self->progress.activity_mode = FALSE;
-    self->progress.fraction      = 0;
-
-    self->flash_mem.memory = NULL;
-    self->flash_mem.size   = 0;
-    self->flash_mem.base   = 0;
-
-    self->file_mem.memory = NULL;
-    self->file_mem.size   = 0;
-    self->file_mem.base   = 0;
-
-    self->flash_address = 0;
-}
+/**
+  * @brief  Initialise a new STlinkGUI instance (required by G_DEFINE_TYPE()).
+  * @param  self The instance, GObject has filled it with zeros
+  * @retval None
+  */
+static void stlink_gui_init(STlinkGUI *self) { (void)self; }
 
 static void help(void) {
     puts("usage: stlink-gui [options] file\n");
@@ -370,7 +341,8 @@ static gboolean stlink_gui_update_filemem_view(STlinkGUI *gui) {
   *         content of file_mem at the end. file_mem is not accessed between
   *         the release of the previous content and that replacement.
   * @note   A binary file of more than G_MAXINT - MEM_READ_SIZE bytes is rejected
-  *         as too large: the read loop counts its offset in a gint.
+  *         as too large: the read loop counts its offset in a gint. A file that
+  *         ends before its reported size is loaded up to its end.
   */
 static gpointer stlink_gui_populate_filemem_view(gpointer data) {
     GFile *file;
@@ -669,7 +641,7 @@ static void connect_button_cb(GtkWidget *widget, gpointer data) {
 
     if(gui->sl != NULL) { return; }
 
-    gui->sl = stlink_open_usb(0, 1, NULL, 0);
+    gui->sl = stlink_open_usb(0, CONNECT_NORMAL, NULL, 0);
 
     if(gui->sl == NULL) {
         stlink_gui_set_info_error_message(gui, "Failed to connect to STLink.");
@@ -918,7 +890,7 @@ static void reset_button_cb(GtkWidget *widget, gpointer data) {
   *         an empty file and reporting success. A write error, also one that
   *         shows only when the file is closed, fails the export.
   */
-int32_t export_to_file(const char*filename, const struct mem_t flash_mem) {
+static int32_t export_to_file(const char*filename, const struct mem_t flash_mem) {
     if(flash_mem.memory == NULL || flash_mem.size == 0) { return (-1); }
 
     printf("%s\n", filename);
@@ -1145,7 +1117,6 @@ static void stlink_gui_build_ui(STlinkGUI *gui, GtkApplication *app) {
     g_signal_connect(gui->notebook, "switch-page", G_CALLBACK(notebook_switch_page_cb), gui);
 
     gui->devmem_box = GTK_BOX(gtk_builder_get_object(builder, "devmem_box"));
-    gui->filemem_box = GTK_BOX(gtk_builder_get_object(builder, "filemem_box"));
 
     gui->devmem_jmp_entry = GTK_ENTRY(gtk_builder_get_object(builder, "devmem_jmp_entry"));
     g_signal_connect(gui->devmem_jmp_entry, "activate", G_CALLBACK(devmem_jmp_cb), gui);
@@ -1156,7 +1127,7 @@ static void stlink_gui_build_ui(STlinkGUI *gui, GtkApplication *app) {
 
     gui->progress.bar = GTK_PROGRESS_BAR(gtk_builder_get_object(builder, "progressbar"));
     gtk_progress_bar_set_show_text(gui->progress.bar, TRUE);
-    gui->progress.timer = g_timeout_add(100, (GSourceFunc)progress_pulse_timeout, gui);
+    g_timeout_add(100, (GSourceFunc)progress_pulse_timeout, gui);
 
     gui->statusbar = GTK_STATUSBAR(gtk_builder_get_object(builder, "statusbar"));
 
@@ -1170,16 +1141,12 @@ static void stlink_gui_build_ui(STlinkGUI *gui, GtkApplication *app) {
     gui->flash_dialog = GTK_DIALOG(gtk_builder_get_object(builder, "flash_dialog"));
     gtk_window_set_transient_for(GTK_WINDOW(gui->flash_dialog), gui->window);
     g_signal_connect(gui->flash_dialog, "response", G_CALLBACK(flash_dialog_response_cb), gui);
-    gui->flash_dialog_ok = GTK_BUTTON(gtk_builder_get_object(builder, "flash_dialog_ok_button"));
-    gui->flash_dialog_cancel = GTK_BUTTON(gtk_builder_get_object(builder, "flash_dialog_cancel_button"));
     gui->flash_dialog_entry = GTK_ENTRY(gtk_builder_get_object(builder, "flash_dialog_entry"));
 
     /* Erase dialog (modal, the response is handled asynchronously) */
     gui->erase_dialog = GTK_DIALOG(gtk_builder_get_object(builder, "erase_dialog"));
     gtk_window_set_transient_for(GTK_WINDOW(gui->erase_dialog), gui->window);
     g_signal_connect(gui->erase_dialog, "response", G_CALLBACK(erase_dialog_response_cb), gui);
-    gui->erase_dialog_ok = GTK_BUTTON(gtk_builder_get_object(builder, "erase_dialog_ok_button"));
-    gui->erase_dialog_cancel = GTK_BUTTON(gtk_builder_get_object(builder, "erase_dialog_cancel_button"));
 
     // widgets are visible by default in GTK4, the infobar and the progress bar are hidden in the UI file
     stlink_gui_set_disconnected(gui);

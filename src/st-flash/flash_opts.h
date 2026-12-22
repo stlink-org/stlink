@@ -50,6 +50,19 @@ enum flash_area {
     FLASH_OPTCR2 = 7
 };
 
+/** Area of --area, flash_areas[] is indexed with enum flash_area. The option areas are read and
+ *  written as one 32 bit value, for the other ones only the name is set. */
+struct flash_area_info {
+    const char *name;                                 ///< argument of --area
+    int32_t (*read32)(stlink_t *sl, uint32_t *value); ///< read the value, NULL if it is no option area
+    int32_t (*write32)(stlink_t *sl, uint32_t value); ///< write the value
+    const char *write32_name;                         ///< name of write32 for the error message
+    const char *read_desc;                            ///< description for the error message of a read
+    const char *write_desc;                           ///< description for the debug message of a write or NULL
+    const char *read_args;                            ///< arguments of the read command
+    const char *write_args;                           ///< arguments of the write command
+};
+
 struct flash_opts {
     enum flash_cmd cmd;
     uint8_t serial[STLINK_SERIAL_BUFFER_SIZE];
@@ -70,11 +83,8 @@ struct flash_opts {
     const char *remote;  // --remote=host[:port] drive an ST-LINK on another machine
 };
 
-// static bool starts_with(const char * str, const char * prefix);
-// static int32_t get_long_integer_from_char_array (const char *const str, uint64_t *read_value);
-// static int32_t get_integer_from_char_array (const char *const str, uint32_t *read_value);
-// static int32_t invalid_args(const char *expected);
-// static int32_t bad_arg(const char *arg);
+extern const struct flash_area_info flash_areas[];
+
 int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av);
 
 #endif // FLASH_OPTS_H

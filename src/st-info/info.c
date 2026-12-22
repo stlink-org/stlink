@@ -52,6 +52,20 @@ static void stlink_print_version(stlink_t *sl) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Read the target voltage.
+  * @param  sl Pointer to the stlink context
+  * @retval The voltage in mV, a negative value if it is not supported or cannot be read
+  */
+static int32_t read_voltage(stlink_t *sl) {
+    stlink_version_t version;
+
+    if(stlink_get_version(sl, &version) != 0 || !(version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) { return (-1); }
+
+    return (stlink_target_voltage(sl));
+}
+
+/**
   * @brief  Print the information of an ST-LINK and its target (--probe).
   * @param  sl Pointer to the stlink context, nothing is printed if NULL
   * @retval None
@@ -60,7 +74,6 @@ static void stlink_print_version(stlink_t *sl) {
   */
 static void stlink_print_info(stlink_t *sl) {
     const struct stlink_chipid_params *params = NULL;
-    stlink_version_t version;
     if(!sl) { return; }
 
     printf("  version:    "); stlink_print_version(sl);
@@ -73,10 +86,7 @@ static void stlink_print_info(stlink_t *sl) {
     if(params) { printf("  dev-type:   %s\n", params->dev_type); }
 
     // Print target voltage if supported
-    int32_t voltage_mv = -1;
-    if(stlink_get_version(sl, &version) == 0 && (version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) {
-        voltage_mv = stlink_target_voltage(sl);
-    }
+    int32_t voltage_mv = read_voltage(sl);
     if(voltage_mv >= 0) {
         printf("  voltage:    %d mV\n", voltage_mv);
     } else {
@@ -184,11 +194,7 @@ static int32_t print_data(int32_t ac, char **av) {
     }
 
     // open first st-link device (or the remote one)
-    if(remote) {
-        sl = stlink_open_remote_str(0, remote, connect, freq);
-    } else {
-        sl = stlink_open_usb(0, connect, NULL, freq);
-    }
+    sl = cmdline_open(0, remote, NULL, connect, freq);
     if(sl == NULL) { return (-1); }
 
     if(strcmp(cmd, "--probe") == 0) {
@@ -212,11 +218,7 @@ static int32_t print_data(int32_t ac, char **av) {
             ret = -1;
         }
     } else if(strcmp(cmd, "--voltage") == 0) {
-        int32_t voltage_mv = -1;
-        stlink_version_t version;
-        if(stlink_get_version(sl, &version) == 0 && (version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) {
-            voltage_mv = stlink_target_voltage(sl);
-        }
+        int32_t voltage_mv = read_voltage(sl);
         if(voltage_mv >= 0) {
             printf("%d\n", voltage_mv);
         } else {
@@ -232,14 +234,10 @@ static int32_t print_data(int32_t ac, char **av) {
 }
 
 int32_t main(int32_t ac, char** av) {
-    int32_t err = -1;
-
     if(ac < 2) {
         usage();
         return (-1);
     }
 
-    err = print_data(ac, av);
-
-    return (err);
+    return (print_data(ac, av));
 }

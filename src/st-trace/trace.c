@@ -110,7 +110,7 @@ static bool parse_frequency(char* text, uint32_t* result) {
     return true;
 }
 
-bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
+static bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
     static struct option long_options[] = {
         {"help",     no_argument,       NULL, 'h'},
         {"version",  no_argument,       NULL, 'V'},
@@ -130,7 +130,7 @@ bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
 
     settings->show_help = false;
     settings->show_version = false;
-    settings->logging_level = DEFAULT_LOGGING_LEVEL;
+    settings->logging_level = UINFO;
     settings->core_frequency = 0;
     settings->trace_frequency = 0;
     settings->reset_board = true;
@@ -151,7 +151,7 @@ bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
             if(optarg) {
                 settings->logging_level = atoi(optarg);
             } else {
-                settings->logging_level = DEBUG_LOGGING_LEVEL;
+                settings->logging_level = DEBUG_LOG_LEVEL;
             }
             stlink_log_set_level(settings->logging_level);
             break;
@@ -193,27 +193,6 @@ bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
     if(error && !settings->force) { return false; }
 
     return true;
-}
-
-/**
-  * @brief  Private Helper Function
-  *         Open the ST-LINK selected on the command line.
-  * @param  settings Command line settings (remote, serial_number, logging_level)
-  * @retval The device handle, NULL if no ST-LINK could be opened
-  * @note   stlink_open_usb() takes the serial as a buffer of STLINK_SERIAL_BUFFER_SIZE
-  *         bytes and compares STLINK_SERIAL_LENGTH of them, so the argument is copied
-  *         into a zeroed buffer of that size (it may be shorter than a serial).
-  */
-static stlink_t *stlink_connect(const st_settings_t *settings) {
-    char serial[STLINK_SERIAL_BUFFER_SIZE] = "";
-
-    if(settings->remote) {
-        return stlink_open_remote_str(settings->logging_level, settings->remote, CONNECT_HOT_PLUG, 0);
-    }
-
-    if(settings->serial_number) { snprintf(serial, sizeof(serial), "%s", settings->serial_number); }
-
-    return stlink_open_usb(settings->logging_level, false, serial, 0);
 }
 
 /**
@@ -549,7 +528,8 @@ int32_t main(int32_t argc, char **argv) {
     // Only now: --help and --version need no chip description files
     stlink_init_chipids(NULL);
 
-    stlink_t *stlink = stlink_connect(&settings);
+    stlink_t *stlink = cmdline_open(settings.logging_level, settings.remote, settings.serial_number,
+                                    CONNECT_HOT_PLUG, 0);
     if(!stlink) {
         ELOG("Unable to locate an stlink\n");
         return APP_RESULT_STLINK_NOT_FOUND;

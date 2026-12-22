@@ -1,7 +1,7 @@
 /**
   ******************************************************************************
   * @file             cmdline.c
-  * @brief            Tools: command line helpers shared by st-flash, st-info, st-server and st-util
+  * @brief            Tools: command line helpers shared by the tools
   * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
   * @date             2026-12-21
   * SPDX-License-Identifier: BSD-3-Clause
@@ -16,7 +16,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+
+#include <remote.h>
+#include <usb.h>
 
 #include "cmdline.h"
 
@@ -66,4 +70,24 @@ int32_t cmdline_parse_freq(const char *str) {
         return (value * 1000); // M prefix: MHz
     }
     return -1;                 // invalid prefix
+}
+
+/**
+  * @brief  Open the ST-LINK selected on the command line (--remote, --serial).
+  * @param  verbose Log level passed to the library
+  * @param  remote  "host[:port]" of an st-server, NULL for an ST-LINK at the USB of this computer
+  * @param  serial  Serial number of the ST-LINK, NULL or "" for the first one; not used with @p remote
+  * @param  connect How to connect to the target
+  * @param  freq    SWD frequency in kHz, 0 for the default
+  * @retval The device handle, NULL if no ST-LINK could be opened
+  */
+stlink_t *cmdline_open(int32_t verbose, const char *remote, const char *serial, enum connect_type connect,
+                       int32_t freq) {
+    char serial_buf[STLINK_SERIAL_BUFFER_SIZE] = "";
+
+    if(remote != NULL) { return stlink_open_remote_str(verbose, remote, connect, freq); }
+
+    if(serial != NULL) { snprintf(serial_buf, sizeof(serial_buf), "%s", serial); }
+
+    return stlink_open_usb(verbose, connect, serial_buf, freq);
 }

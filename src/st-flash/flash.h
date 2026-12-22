@@ -22,8 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#else
+#if !defined(_WIN32)
 #include <unistd.h>
 #endif // _WIN32
 
@@ -35,16 +34,9 @@
 #include <logging.h>
 #include <map_file.h>
 #include <option_bytes.h>
-#include <remote.h>
-#include <usb.h>
 
 
-#define DEBUG_LOG_LEVEL 100
-#define STND_LOG_LEVEL  50
+#define STND_LOG_LEVEL  UINFO
 #define ENABLE_OPT      1
-
-// static stlink_t *connected_stlink = NULL;
-// static void cleanup(int32_t signum);
-// static void usage(void);
 
 #endif // FLASH_H
