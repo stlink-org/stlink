@@ -13,7 +13,7 @@
   */
 
 /*
- * Wire format (all integers little-endian via read_uint32/write_uint32):
+ * Wire format (all integers little-endian via stlink_read_uint32/stlink_write_uint32):
  *
  *   request: [op u32][ap u32][arg0 u32][arg1 u32][payload_len u32][payload...]
  *   reply:   [status u32][ret i32][payload_len u32][payload...]
@@ -36,6 +36,7 @@
 #endif
 
 #include "remote.h"
+#include "stlink_error_internal.h"
 
 
 #define REQ_HDR_LEN 20
@@ -55,37 +56,37 @@ struct stlink_remote {
 static void reg_to_wire(uint8_t *buf, const struct stlink_reg *regp) {
     uint32_t off = 0;
 
-    for (uint32_t i = 0; i < REG_CORE_COUNT; i++, off += 4) { write_uint32(&buf[off], regp->r[i]); }
-    for (uint32_t i = 0; i < REG_FLOAT_COUNT; i++, off += 4) { write_uint32(&buf[off], regp->s[i]); }
+    for (uint32_t i = 0; i < REG_CORE_COUNT; i++, off += 4) { stlink_write_uint32(&buf[off], regp->r[i]); }
+    for (uint32_t i = 0; i < REG_FLOAT_COUNT; i++, off += 4) { stlink_write_uint32(&buf[off], regp->s[i]); }
 
-    write_uint32(&buf[off], regp->xpsr);       off += 4;
-    write_uint32(&buf[off], regp->main_sp);    off += 4;
-    write_uint32(&buf[off], regp->process_sp); off += 4;
-    write_uint32(&buf[off], regp->rw);         off += 4;
-    write_uint32(&buf[off], regp->rw2);        off += 4;
-    write_uint32(&buf[off], regp->control);    off += 4;
-    write_uint32(&buf[off], regp->faultmask);  off += 4;
-    write_uint32(&buf[off], regp->basepri);    off += 4;
-    write_uint32(&buf[off], regp->primask);    off += 4;
-    write_uint32(&buf[off], regp->fpscr);
+    stlink_write_uint32(&buf[off], regp->xpsr);       off += 4;
+    stlink_write_uint32(&buf[off], regp->main_sp);    off += 4;
+    stlink_write_uint32(&buf[off], regp->process_sp); off += 4;
+    stlink_write_uint32(&buf[off], regp->rw);         off += 4;
+    stlink_write_uint32(&buf[off], regp->rw2);        off += 4;
+    stlink_write_uint32(&buf[off], regp->control);    off += 4;
+    stlink_write_uint32(&buf[off], regp->faultmask);  off += 4;
+    stlink_write_uint32(&buf[off], regp->basepri);    off += 4;
+    stlink_write_uint32(&buf[off], regp->primask);    off += 4;
+    stlink_write_uint32(&buf[off], regp->fpscr);
 }
 
 static void reg_from_wire(struct stlink_reg *regp, const uint8_t *buf) {
     uint32_t off = 0;
 
-    for (uint32_t i = 0; i < REG_CORE_COUNT; i++, off += 4) { regp->r[i] = read_uint32(buf, off); }
-    for (uint32_t i = 0; i < REG_FLOAT_COUNT; i++, off += 4) { regp->s[i] = read_uint32(buf, off); }
+    for (uint32_t i = 0; i < REG_CORE_COUNT; i++, off += 4) { regp->r[i] = stlink_read_uint32(buf, off); }
+    for (uint32_t i = 0; i < REG_FLOAT_COUNT; i++, off += 4) { regp->s[i] = stlink_read_uint32(buf, off); }
 
-    regp->xpsr       = read_uint32(buf, off); off += 4;
-    regp->main_sp    = read_uint32(buf, off); off += 4;
-    regp->process_sp = read_uint32(buf, off); off += 4;
-    regp->rw         = read_uint32(buf, off); off += 4;
-    regp->rw2        = read_uint32(buf, off); off += 4;
-    regp->control    = (uint8_t)read_uint32(buf, off); off += 4;
-    regp->faultmask  = (uint8_t)read_uint32(buf, off); off += 4;
-    regp->basepri    = (uint8_t)read_uint32(buf, off); off += 4;
-    regp->primask    = (uint8_t)read_uint32(buf, off); off += 4;
-    regp->fpscr      = read_uint32(buf, off);
+    regp->xpsr       = stlink_read_uint32(buf, off); off += 4;
+    regp->main_sp    = stlink_read_uint32(buf, off); off += 4;
+    regp->process_sp = stlink_read_uint32(buf, off); off += 4;
+    regp->rw         = stlink_read_uint32(buf, off); off += 4;
+    regp->rw2        = stlink_read_uint32(buf, off); off += 4;
+    regp->control    = (uint8_t)stlink_read_uint32(buf, off); off += 4;
+    regp->faultmask  = (uint8_t)stlink_read_uint32(buf, off); off += 4;
+    regp->basepri    = (uint8_t)stlink_read_uint32(buf, off); off += 4;
+    regp->primask    = (uint8_t)stlink_read_uint32(buf, off); off += 4;
+    regp->fpscr      = stlink_read_uint32(buf, off);
 }
 
 /* === transport helpers === */
@@ -181,9 +182,9 @@ static int32_t remote_connect_timeout(int32_t fd, const struct sockaddr *addr,
 
 static int32_t send_reply(int32_t fd, uint32_t status, int32_t ret, const uint8_t *payload, uint32_t payload_len) {
     uint8_t rhdr[REP_HDR_LEN];
-    write_uint32(&rhdr[0], status);
-    write_uint32(&rhdr[4], (uint32_t)ret);
-    write_uint32(&rhdr[8], payload_len);
+    stlink_write_uint32(&rhdr[0], status);
+    stlink_write_uint32(&rhdr[4], (uint32_t)ret);
+    stlink_write_uint32(&rhdr[8], payload_len);
     if (send_all(fd, rhdr, REP_HDR_LEN)) { return (-1); }
     if (payload_len && send_all(fd, payload, payload_len)) { return (-1); }
     return (0);
@@ -193,43 +194,61 @@ static int32_t send_protocol_error(int32_t fd) {
     return send_reply(fd, REMOTE_REPLY_PROTOCOL_ERROR, -1, NULL, 0);
 }
 
-/*
- * Client-side remote procedure call: send one request, read the reply.
- * Returns the backend return code (the reply's ret field), or -1 on a
- * transport error. Read payloads land in rpayload (capped at rmax).
- */
+/**
+  * @brief  Client-side remote procedure call: send one request, read the reply.
+  * @param  sl       Pointer to the stlink context of the remote device
+  * @param  op       Request opcode (RPC_*)
+  * @param  a0       First argument of the request
+  * @param  a1       Second argument of the request
+  * @param  spayload Payload sent with the request, @p splen bytes
+  * @param  splen    Number of payload bytes to send, 0 for none
+  * @param  rpayload Receives the payload of the reply
+  * @param  rmax     Size of @p rpayload, a larger reply is a protocol error
+  * @param  rplen    Receives the length of the reply payload, may be NULL
+  * @retval the return code of the backend function on the server (the ret
+  *         field of the reply), -1 on a transport or protocol error
+  * @note   A failed send or receive, an oversized reply and a protocol error
+  *         reported by the server are recorded as STLINK_ERR_TRANSPORT (see
+  *         stlink_last_error()). A failure of the backend function on the
+  *         server only arrives as its return code, without a category.
+  */
 static int32_t remote_rpc(stlink_t *sl, uint8_t op, uint32_t a0, uint32_t a1,
                           const uint8_t *spayload, uint32_t splen,
                           uint8_t *rpayload, uint32_t rmax, uint32_t *rplen) {
     struct stlink_remote *rl = (struct stlink_remote *)sl->backend_data;
     uint8_t hdr[REQ_HDR_LEN];
 
-    write_uint32(&hdr[0], op);
-    write_uint32(&hdr[4], sl->ap);
-    write_uint32(&hdr[8], a0);
-    write_uint32(&hdr[12], a1);
-    write_uint32(&hdr[16], splen);
+    stlink_write_uint32(&hdr[0], op);
+    stlink_write_uint32(&hdr[4], sl->ap);
+    stlink_write_uint32(&hdr[8], a0);
+    stlink_write_uint32(&hdr[12], a1);
+    stlink_write_uint32(&hdr[16], splen);
 
-    if (send_all(rl->fd, hdr, REQ_HDR_LEN)) { rl->dead = true; return (-1); }
-    if (splen && send_all(rl->fd, spayload, splen)) { rl->dead = true; return (-1); }
+    if (send_all(rl->fd, hdr, REQ_HDR_LEN)) { goto transport_error; }
+    if (splen && send_all(rl->fd, spayload, splen)) { goto transport_error; }
 
     uint8_t rhdr[REP_HDR_LEN];
-    if (recv_all(rl->fd, rhdr, REP_HDR_LEN)) { rl->dead = true; return (-1); }
-    uint32_t status = read_uint32(rhdr, 0);
-    int32_t ret = (int32_t)read_uint32(rhdr, 4);
-    uint32_t plen = read_uint32(rhdr, 8);
+    if (recv_all(rl->fd, rhdr, REP_HDR_LEN)) { goto transport_error; }
+    uint32_t status = stlink_read_uint32(rhdr, 0);
+    int32_t ret = (int32_t)stlink_read_uint32(rhdr, 4);
+    uint32_t plen = stlink_read_uint32(rhdr, 8);
     if (plen > rmax) {
         ELOG("remote: reply payload too large (%u > %u)\n", plen, rmax);
-        rl->dead = true; // oversized reply leaves the stream desynced
-        return (-1);
+        goto transport_error; // oversized reply leaves the stream desynced
     }
-    if (plen && recv_all(rl->fd, rpayload, plen)) { rl->dead = true; return (-1); }
+    if (plen && recv_all(rl->fd, rpayload, plen)) { goto transport_error; }
     if (rplen) { *rplen = plen; }
     if (status != REMOTE_REPLY_OK) {
         ELOG("remote: server reported protocol error\n");
+        stlink_set_error(sl, STLINK_ERR_TRANSPORT);
         return (-1);
     }
     return (ret);
+
+transport_error:
+    rl->dead = true;
+    stlink_set_error(sl, STLINK_ERR_TRANSPORT);
+    return (-1);
 }
 
 /* === client backend === */
@@ -261,14 +280,14 @@ static int32_t rb_init_ap(stlink_t *sl, uint8_t ap)      { return remote_rpc(sl,
 static int32_t rb_core_id(stlink_t *sl) {
     uint8_t p[4]; uint32_t pl;
     int32_t ret = remote_rpc(sl, RPC_CORE_ID, 0, 0, NULL, 0, p, sizeof(p), &pl);
-    if (ret == 0 && pl == 4) { sl->core_id = read_uint32(p, 0); }
+    if (ret == 0 && pl == 4) { sl->core_id = stlink_read_uint32(p, 0); }
     return (ret);
 }
 
 static int32_t rb_status(stlink_t *sl) {
     uint8_t p[4]; uint32_t pl;
     int32_t ret = remote_rpc(sl, RPC_STATUS_REMOTE, 0, 0, NULL, 0, p, sizeof(p), &pl);
-    if (ret == 0 && pl == 4) { sl->core_stat = (enum target_state)read_uint32(p, 0); }
+    if (ret == 0 && pl == 4) { sl->core_stat = (enum target_state)stlink_read_uint32(p, 0); }
     return (ret);
 }
 
@@ -280,7 +299,7 @@ static int32_t rb_version(stlink_t *sl) {
 static int32_t rb_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data) {
     uint8_t p[4]; uint32_t pl;
     int32_t ret = remote_rpc(sl, RPC_READ_DEBUG32, addr, 0, NULL, 0, p, sizeof(p), &pl);
-    if (ret == 0 && pl == 4 && data) { *data = read_uint32(p, 0); }
+    if (ret == 0 && pl == 4 && data) { *data = stlink_read_uint32(p, 0); }
     return (ret);
 }
 
@@ -438,15 +457,15 @@ stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
     set_tcp_nodelay(fd);
 
     uint8_t hs[HANDSHAKE_LEN];
-    if (recv_all(fd, hs, HANDSHAKE_LEN) || read_uint32(hs, 0) != STLINK_REMOTE_MAGIC) {
+    if (recv_all(fd, hs, HANDSHAKE_LEN) || stlink_read_uint32(hs, 0) != STLINK_REMOTE_MAGIC) {
         ELOG_ALWAYS("no valid handshake from %s:%s (is st-server running there?)\n",
                     host, portstr);
         close(fd);
         return (NULL);
     }
-    if (read_uint32(hs, 4) != STLINK_REMOTE_PROTOCOL_VERSION) {
+    if (stlink_read_uint32(hs, 4) != STLINK_REMOTE_PROTOCOL_VERSION) {
         char server_version[16], client_version[16];
-        format_protocol_version(server_version, sizeof(server_version), read_uint32(hs, 4));
+        format_protocol_version(server_version, sizeof(server_version), stlink_read_uint32(hs, 4));
         format_protocol_version(client_version, sizeof(client_version), STLINK_REMOTE_PROTOCOL_VERSION);
         ELOG_ALWAYS("server at %s:%s uses protocol version %s, client expects %s "
                     "(use st-server and the tools of the same release)\n",
@@ -462,14 +481,14 @@ stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
     sl->backend = &_stlink_remote_backend;
     sl->backend_data = rl;
 
-    sl->version.stlink_v   = read_uint32(hs, 12);
-    sl->version.jtag_v     = read_uint32(hs, 16);
-    sl->version.swim_v     = read_uint32(hs, 20);
-    sl->version.st_vid     = read_uint32(hs, 24);
-    sl->version.stlink_pid = read_uint32(hs, 28);
-    sl->version.jtag_api   = (enum stlink_jtag_api_version)read_uint32(hs, 32);
-    sl->version.flags      = read_uint32(hs, 36);
-    sl->max_trace_freq     = read_uint32(hs, 40);
+    sl->version.stlink_v   = stlink_read_uint32(hs, 12);
+    sl->version.jtag_v     = stlink_read_uint32(hs, 16);
+    sl->version.swim_v     = stlink_read_uint32(hs, 20);
+    sl->version.st_vid     = stlink_read_uint32(hs, 24);
+    sl->version.stlink_pid = stlink_read_uint32(hs, 28);
+    sl->version.jtag_api   = (enum stlink_jtag_api_version)stlink_read_uint32(hs, 32);
+    sl->version.flags      = stlink_read_uint32(hs, 36);
+    sl->max_trace_freq     = stlink_read_uint32(hs, 40);
     memcpy(sl->serial, &hs[44], STLINK_SERIAL_BUFFER_SIZE); // wire field is zero-padded
     sl->serial[STLINK_SERIAL_BUFFER_SIZE - 1] = '\0';
 
@@ -527,21 +546,35 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
 
 /* === server dispatch === */
 
+/**
+  * @brief  Serve one client of st-server: send the handshake, then execute the
+  *         backend requests of the client on the local device.
+  * @param  sl Pointer to the stlink context of the local device
+  * @param  fd Connected socket of the client; not closed by this function
+  * @retval 0 if the client disconnects or the connection breaks while waiting
+  *         for a request
+  * @retval -1 if the handshake or a reply cannot be sent, or if a request
+  *         payload is too large or incomplete
+  * @note   Backend members documented as optional in stlink_backend_t may be
+  *         NULL (enter_jtag_mode in the libusb backend, several members in the
+  *         legacy ST-LINK/V1 backend). A request for such a member is answered
+  *         with -1 instead of calling it, so a client cannot crash the server.
+  */
 int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
     set_tcp_nodelay(fd);
 
     uint8_t hs[HANDSHAKE_LEN];
-    write_uint32(&hs[0],  STLINK_REMOTE_MAGIC);
-    write_uint32(&hs[4],  STLINK_REMOTE_PROTOCOL_VERSION);
-    write_uint32(&hs[8],  0); // capabilities: reserved for future protocol options
-    write_uint32(&hs[12], sl->version.stlink_v);
-    write_uint32(&hs[16], sl->version.jtag_v);
-    write_uint32(&hs[20], sl->version.swim_v);
-    write_uint32(&hs[24], sl->version.st_vid);
-    write_uint32(&hs[28], sl->version.stlink_pid);
-    write_uint32(&hs[32], (uint32_t)sl->version.jtag_api);
-    write_uint32(&hs[36], sl->version.flags);
-    write_uint32(&hs[40], sl->max_trace_freq);
+    stlink_write_uint32(&hs[0],  STLINK_REMOTE_MAGIC);
+    stlink_write_uint32(&hs[4],  STLINK_REMOTE_PROTOCOL_VERSION);
+    stlink_write_uint32(&hs[8],  0); // capabilities: reserved for future protocol options
+    stlink_write_uint32(&hs[12], sl->version.stlink_v);
+    stlink_write_uint32(&hs[16], sl->version.jtag_v);
+    stlink_write_uint32(&hs[20], sl->version.swim_v);
+    stlink_write_uint32(&hs[24], sl->version.st_vid);
+    stlink_write_uint32(&hs[28], sl->version.stlink_pid);
+    stlink_write_uint32(&hs[32], (uint32_t)sl->version.jtag_api);
+    stlink_write_uint32(&hs[36], sl->version.flags);
+    stlink_write_uint32(&hs[40], sl->max_trace_freq);
     memset(&hs[44], 0, STLINK_REMOTE_SERIAL_WIRE_LEN); // zero-pad the fixed serial field
     memcpy(&hs[44], sl->serial, STLINK_SERIAL_BUFFER_SIZE);
     if (send_all(fd, hs, HANDSHAKE_LEN)) { return (-1); }
@@ -550,11 +583,11 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
         uint8_t hdr[REQ_HDR_LEN];
         if (recv_all(fd, hdr, REQ_HDR_LEN)) { return (0); } // client disconnected
 
-        uint8_t  op  = (uint8_t)read_uint32(hdr, 0);
-        sl->ap       = (uint8_t)read_uint32(hdr, 4);
-        uint32_t a0  = read_uint32(hdr, 8);
-        uint32_t a1  = read_uint32(hdr, 12);
-        uint32_t splen = read_uint32(hdr, 16);
+        uint8_t  op  = (uint8_t)stlink_read_uint32(hdr, 0);
+        sl->ap       = (uint8_t)stlink_read_uint32(hdr, 4);
+        uint32_t a0  = stlink_read_uint32(hdr, 8);
+        uint32_t a1  = stlink_read_uint32(hdr, 12);
+        uint32_t splen = stlink_read_uint32(hdr, 16);
 
         if (splen) {
             if (splen > Q_BUF_LEN) {
@@ -576,7 +609,7 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
         switch (op) {
         case RPC_EXIT_DEBUG:  ret = sl->backend->exit_debug_mode(sl); break;
         case RPC_ENTER_SWD:   ret = sl->backend->enter_swd_mode(sl); break;
-        case RPC_ENTER_JTAG:  ret = sl->backend->enter_jtag_mode(sl); break;
+        case RPC_ENTER_JTAG:  ret = sl->backend->enter_jtag_mode ? sl->backend->enter_jtag_mode(sl) : -1; break;
         case RPC_EXIT_DFU:    ret = sl->backend->exit_dfu_mode(sl); break;
         case RPC_RESET:       ret = sl->backend->reset(sl); break;
         case RPC_JTAG_RESET:  ret = sl->backend->jtag_reset(sl, (int32_t)a0); break;
@@ -584,8 +617,8 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
         case RPC_STEP:        ret = sl->backend->step(sl); break;
         case RPC_FORCE_DEBUG: ret = sl->backend->force_debug(sl); break;
         case RPC_CURRENT_MODE:ret = sl->backend->current_mode(sl); break;
-        case RPC_TARGET_VOLTAGE: ret = sl->backend->target_voltage(sl); break;
-        case RPC_SET_SWDCLK:  ret = sl->backend->set_swdclk(sl, (int32_t)a0); break;
+        case RPC_TARGET_VOLTAGE: ret = sl->backend->target_voltage ? sl->backend->target_voltage(sl) : -1; break;
+        case RPC_SET_SWDCLK:  ret = sl->backend->set_swdclk ? sl->backend->set_swdclk(sl, (int32_t)a0) : -1; break;
         case RPC_INIT_AP:     ret = sl->backend->init_ap ? sl->backend->init_ap(sl, (uint8_t)a0) : -1; break;
         case RPC_TRACE_ENABLE:  ret = sl->backend->trace_enable ? sl->backend->trace_enable(sl, a0) : -1; break;
         case RPC_TRACE_DISABLE: ret = sl->backend->trace_disable ? sl->backend->trace_disable(sl) : -1; break;
@@ -601,11 +634,11 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
             break;
         case RPC_CORE_ID:
             ret = sl->backend->core_id(sl);
-            write_uint32(scratch, sl->core_id); rpay = scratch; rplen = 4;
+            stlink_write_uint32(scratch, sl->core_id); rpay = scratch; rplen = 4;
             break;
         case RPC_STATUS_REMOTE:
             ret = sl->backend->status(sl);
-            write_uint32(scratch, (uint32_t)sl->core_stat); rpay = scratch; rplen = 4;
+            stlink_write_uint32(scratch, (uint32_t)sl->core_stat); rpay = scratch; rplen = 4;
             break;
         case RPC_VERSION_REMOTE:
             ret = sl->backend->version(sl);
@@ -613,7 +646,7 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
         case RPC_READ_DEBUG32: {
             uint32_t d = 0;
             ret = sl->backend->read_debug32(sl, a0, &d);
-            write_uint32(scratch, d); rpay = scratch; rplen = 4;
+            stlink_write_uint32(scratch, d); rpay = scratch; rplen = 4;
             break;
         }
         case RPC_READ_MEM32:
@@ -654,7 +687,8 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
             break;
         case RPC_READ_ALL_UNSUPPORTED_REGS:
             memset(&regbuf, 0, sizeof(regbuf));
-            ret = sl->backend->read_all_unsupported_regs(sl, &regbuf);
+            ret = sl->backend->read_all_unsupported_regs ?
+                  sl->backend->read_all_unsupported_regs(sl, &regbuf) : -1;
             if (ret == 0) {
                 reg_to_wire(regwire, &regbuf);
                 rpay = regwire; rplen = REG_WIRE_LEN;
@@ -662,7 +696,8 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
             break;
         case RPC_READ_UNSUPPORTED_REG:
             memset(&regbuf, 0, sizeof(regbuf));
-            ret = sl->backend->read_unsupported_reg(sl, (int32_t)a0, &regbuf);
+            ret = sl->backend->read_unsupported_reg ?
+                  sl->backend->read_unsupported_reg(sl, (int32_t)a0, &regbuf) : -1;
             if (ret == 0) {
                 reg_to_wire(regwire, &regbuf);
                 rpay = regwire; rplen = REG_WIRE_LEN;
@@ -671,7 +706,8 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
         case RPC_WRITE_UNSUPPORTED_REG:
             if (splen == REG_WIRE_LEN) {
                 reg_from_wire(&regbuf, sl->q_buf);
-                ret = sl->backend->write_unsupported_reg(sl, a0, (int32_t)a1, &regbuf);
+                ret = sl->backend->write_unsupported_reg ?
+                      sl->backend->write_unsupported_reg(sl, a0, (int32_t)a1, &regbuf) : -1;
                 if (ret == 0) {
                     reg_to_wire(regwire, &regbuf);
                     rpay = regwire; rplen = REG_WIRE_LEN;

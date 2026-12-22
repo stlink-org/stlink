@@ -19,8 +19,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <stlink.h>
+#include "stlink.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /** @cond STLINK_INTERNAL */
 /**
@@ -93,12 +97,15 @@ int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte);
  * L1, L4, L5, U5, WB and WL the option bytes are then reloaded (OBL_LAUNCH),
  * which resets the target; on F2, F4, F7 and H7 they take effect at the next reset.
  *
- * Supported families: STM32C0, F0, F1, F2, F3, F4, F7, G0, G4, H7, L0, L1, L4,
- * L5, U5, WB, WL, if the chip description defines the option bytes
+ * Supported families: STM32C0, C5, F0, F1, F2, F3, F4, F7, G0, G4, H5, H7, L0,
+ * L1, L4, L5, U5, WB, WL, if the chip description defines the option bytes
  * (stlink_t::option_base not 0; not the case for some F4 devices). The handling
  * of @p addr and @p len differs per family: STM32C0, F2, F4, G0, G4 and L4 write
  * only the first 32 bit word of @p base to the option register; STM32F0/F1/F3
- * require @p addr = 0x1FFFF800 and at least 12 bytes.
+ * require @p addr = 0x1FFFF800 and at least 12 bytes. On STM32H5 and C5 the
+ * first 32 bit word is programmed through FLASH_OPTSR_PRG; a value that changes
+ * PRODUCT_STATE (H5) or RDP_LEVEL (C5) in bits 15:8 is refused, and the device
+ * should be reset afterwards.
  *
  * @warning Wrong option bytes can lock the device permanently (read
  *          protection level 2, write protection, boot configuration).
@@ -110,6 +117,7 @@ int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte);
  * @param len  number of bytes
  * @return     0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 
 /**
@@ -118,51 +126,83 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
  * As stlink_write_option_bytes(), for a file. Reports the file to the progress
  * handler (STLINK_PROGRESS_FILE).
  *
- * @bug Like the other fwrite functions it finally calls stlink_fwrite_finalize()
- *      with @p addr, i.e. sets the program counter to the option byte word at
- *      @p addr + 4 and runs the core.
+ * The core is not started: the option byte area holds no vector table. Some
+ * families load the new option bytes only at the next reset (STM32F2/F4, F7,
+ * H5, C5), so reset the device afterwards (st-flash does).
  *
  * @param sl   device handle
  * @param path binary file
  * @param addr address of the first option byte to write
  * @return     0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_fwrite_option_bytes(stlink_t *sl, const char *path, stm32_addr_t addr);
 
 /**
  * Read the option control register.
- * Supported families: STM32C0, F0, F1, F3, F7, WB, WL.
+ * Supported families: STM32C0, F0, F1, F3, F7, L5, U3, U5, WB, WL.
  * @param sl          device handle
  * @param option_byte receives the register value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_control_register32(stlink_t *sl, uint32_t *option_byte);
 
 /**
  * Write the option control register.
- * Supported families: STM32C0, F0, F1, F3, F7, WB, WL. Unlocks and locks the flash and the option bytes.
+ * Supported families: STM32C0, F0, F1, F3, F7, L5, U3, U5, WB, WL. Unlocks and locks the flash and the option bytes.
  * @param sl        device handle
  * @param option_cr new register value
  * @return          0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_control_register32(stlink_t *sl, uint32_t option_cr);
 
 /**
- * Read the option control register 1 (STM32F7 only).
+ * Read the option control register 1 (STM32F7 and STM32F42x/F43x/F469/F479 only).
  * @param sl          device handle
  * @param option_byte receives the register value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_control_register1_32(stlink_t *sl, uint32_t *option_byte);
 
 /**
- * Write the option control register 1 (STM32F7 only).
- * Unlocks and locks the flash and the option bytes.
+ * Write the option control register 1 (STM32F7 and STM32F42x/F43x/F469/F479 only).
+ * Unlocks and locks the flash and the option bytes. On STM32F4 the option bytes
+ * of bank 1 (FLASH_OPTCR) are programmed again with their current value, because
+ * both banks can only be updated together.
  * @param sl         device handle
  * @param option_cr1 new register value
  * @return           0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_control_register1_32(stlink_t *sl, uint32_t option_cr1);
+
+/**
+ * Read the option control register 2 (STM32F72x/F73x only), which holds the
+ * PCROP option bytes.
+ * @param sl          device handle
+ * @param option_byte receives the register value
+ * @return            0 on success, -1 on error or for an unsupported device
+ */
+STLINK_API
+int32_t stlink_read_option_control_register2_32(stlink_t *sl, uint32_t *option_byte);
+
+/**
+ * Write the option control register 2 (STM32F72x/F73x only).
+ * Unlocks and locks the flash and the option bytes. The option bytes of
+ * FLASH_OPTCR are programmed again with their current value, because its
+ * start bit triggers the programming.
+ *
+ * @warning Wrong option bytes can lock flash sectors against reading (PCROP).
+ *
+ * @param sl         device handle
+ * @param option_cr2 new register value
+ * @return           0 on success, -1 on error or for an unsupported device
+ */
+STLINK_API
+int32_t stlink_write_option_control_register2_32(stlink_t *sl, uint32_t option_cr2);
 
 /**
  * Read the main option byte word.
@@ -175,6 +215,7 @@ int32_t stlink_write_option_control_register1_32(stlink_t *sl, uint32_t option_c
  * @param option_byte receives the value
  * @return            0 on success, -1 on error or if the device has no option bytes
  */
+STLINK_API
 int32_t stlink_read_option_bytes32(stlink_t *sl, uint32_t* option_byte);
 
 /**
@@ -185,6 +226,7 @@ int32_t stlink_read_option_bytes32(stlink_t *sl, uint32_t* option_byte);
  * @param option_byte new value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_bytes32(stlink_t *sl, uint32_t option_byte);
 
 /**
@@ -193,6 +235,7 @@ int32_t stlink_write_option_bytes32(stlink_t *sl, uint32_t option_byte);
  * @param option_byte receives the value
  * @return            0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_read_option_bytes_boot_add32(stlink_t *sl, uint32_t* option_byte);
 
 /**
@@ -202,8 +245,13 @@ int32_t stlink_read_option_bytes_boot_add32(stlink_t *sl, uint32_t* option_byte)
  * @param option_bytes_boot_add new value
  * @return                      0 on success, -1 on error or for an unsupported device
  */
+STLINK_API
 int32_t stlink_write_option_bytes_boot_add32(stlink_t *sl, uint32_t option_bytes_boot_add);
 
 /** @} */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // OPTION_BYTES_H

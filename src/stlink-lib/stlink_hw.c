@@ -64,7 +64,7 @@
  * update mode). Not supported: 0x3755, the STLINK-V3PWR USB loader (OpenOCD).
  *
  * config/udev/rules.d/ and the STLINK_*_USB_PID() macros in usb.h follow this
- * table (checked by tests/hw.c).
+ * table (tests/hw.c checks the macros).
  */
 static const struct stlink_hw_desc hw_table[] = {
     { .pid = 0x3744, .name = "ST-LINK/V1",                                   HW_V1 },
@@ -135,8 +135,8 @@ int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_for
         version->stlink_v = reply[0];
         version->swim_v = reply[1];
         version->jtag_v = reply[2];
-        version->st_vid = read_uint16(reply, 8);
-        version->stlink_pid = read_uint16(reply, 10);
+        version->st_vid = stlink_read_uint16(reply, 8);
+        version->stlink_pid = stlink_read_uint16(reply, 10);
         version->jtag_api = STLINK_JTAG_API_V3;
         return (0);
     }
@@ -150,8 +150,8 @@ int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_for
     version->stlink_v = (reply[0] & 0xf0) >> 4;
     version->jtag_v = ((reply[0] & 0x0f) << 2) | ((reply[1] & 0xc0) >> 6);
     version->swim_v = reply[1] & 0x3f;
-    version->st_vid = read_uint16(reply, 2);
-    version->stlink_pid = read_uint16(reply, 4);
+    version->st_vid = stlink_read_uint16(reply, 2);
+    version->stlink_pid = stlink_read_uint16(reply, 4);
 
     if(version->stlink_v == 1) {
         version->jtag_api = (version->jtag_v >= STLINK_HW_V1_J_API_V2) ? STLINK_JTAG_API_V2 : STLINK_JTAG_API_V1;
@@ -230,4 +230,16 @@ int32_t stlink_hw_parse_version(stlink_t *sl) {
     DLOG("stlink variant  = %s\n", (hw != NULL) ? hw->name : "unknown");
     DLOG("stlink features = 0x%04x\n", sl->version.flags);
     return (0);
+}
+
+void _parse_version(stlink_t *sl, stlink_version_t *slv) {
+    const bool v3_format = (sl->version.stlink_v >= 3);
+    const struct stlink_hw_desc *hw;
+
+    if(stlink_hw_decode_version(sl->q_buf, v3_format ? 12 : 6, v3_format, slv)) { return; }
+
+    // as in v1.9.0: the version goes to slv, the capabilities to the device
+    hw = stlink_hw_of(slv);
+    sl->version.flags = stlink_hw_capabilities(hw, slv->jtag_v);
+    sl->max_trace_freq = (hw != NULL && (sl->version.flags & STLINK_F_HAS_TRACE)) ? hw->max_trace_freq : 0;
 }

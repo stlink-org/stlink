@@ -219,9 +219,24 @@ static gboolean stlink_gui_update_devmem_view(STlinkGUI *gui) {
     return (FALSE);
 }
 
+/**
+  * @brief  Read the flash of the target into the device memory view (thread function).
+  * @param  data Pointer to the STlinkGUI instance
+  * @retval NULL
+  * @note   A read is detected as failed by the return value of
+  *         stlink_read_mem(). As the error path is reachable (e.g. a bus
+  *         fault on the target), it leaves an empty buffer of size 0 and
+  *         restores the window like a successful read: otherwise the buttons
+  *         would stay disabled and an export would read from a NULL buffer.
+  * @note   The flash is read in blocks of MEM_READ_SIZE bytes with
+  *         stlink_read_mem() directly into the buffer. A last block that is
+  *         not a multiple of 4 bytes is read up to the next word on the
+  *         target, but only the bytes of the flash are copied.
+  */
 static gpointer stlink_gui_populate_devmem_view(gpointer data) {
     guint off;
     stm32_addr_t addr;
+    uint32_t flash_size;
 
     g_return_val_if_fail(STLINK_IS_GUI(data), NULL);
     STlinkGUI *gui = (STlinkGUI *)data;
@@ -229,36 +244,35 @@ static gpointer stlink_gui_populate_devmem_view(gpointer data) {
     g_return_val_if_fail((gui != NULL), NULL);
     g_return_val_if_fail((gui->sl != NULL), NULL);
 
-    addr = gui->sl->flash_base;
+    addr = stlink_get_flash_base(gui->sl);
+    flash_size = stlink_get_flash_size(gui->sl);
 
     if(gui->flash_mem.memory) {
         g_free(gui->flash_mem.memory);
     }
 
-    gui->flash_mem.memory = g_malloc(gui->sl->flash_size);
-    gui->flash_mem.size   = gui->sl->flash_size;
-    gui->flash_mem.base   = gui->sl->flash_base;
+    gui->flash_mem.memory = g_malloc(flash_size);
+    gui->flash_mem.size   = flash_size;
+    gui->flash_mem.base   = addr;
 
-    for(off = 0; off < gui->sl->flash_size; off += MEM_READ_SIZE) {
+    for(off = 0; off < flash_size; off += MEM_READ_SIZE) {
         guint n_read = MEM_READ_SIZE;
 
-        if(off + MEM_READ_SIZE > gui->sl->flash_size) {
-            n_read = (guint)gui->sl->flash_size - off;
-
-            if(n_read & 3) { n_read = (n_read + 4) & ~(3); } // align if needed
+        if(off + MEM_READ_SIZE > flash_size) {
+            n_read = (guint)flash_size - off;
         }
 
-        stlink_read_mem32(gui->sl, addr + off, n_read); // reads to sl->q_buf
-
-        if(gui->sl->q_len < 0) {
+        if(stlink_read_mem(gui->sl, addr + off, gui->flash_mem.memory + off, n_read) != 0) {
             stlink_gui_set_info_error_message(gui, "Failed to read memory");
             g_free(gui->flash_mem.memory);
             gui->flash_mem.memory = NULL;
+            gui->flash_mem.size = 0;
+            // empty view, hide the progress bar and enable the buttons again
+            g_idle_add((GSourceFunc)stlink_gui_update_devmem_view, gui);
             return (NULL);
         }
 
-        memcpy(gui->flash_mem.memory + off, gui->sl->q_buf, n_read);
-        gui->progress.fraction = (gdouble)(off + n_read) / gui->sl->flash_size;
+        gui->progress.fraction = (gdouble)(off + n_read) / flash_size;
     }
 
     g_idle_add((GSourceFunc)stlink_gui_update_devmem_view, gui);
@@ -424,6 +438,14 @@ static void mem_jmp(GtkTreeView *view,
     }
 }
 
+/**
+  * @brief  Scroll the device memory view to the address entered in its jump entry.
+  * @param  widget The jump button (unused)
+  * @param  data   Pointer to the STlinkGUI instance
+  * @retval None
+  * @note   The flash range is read with stlink_get_flash_base() and
+  *         stlink_get_flash_size().
+  */
 static void devmem_jmp_cb(GtkWidget *widget, gpointer data) {
     STlinkGUI *gui;
     GError *err = NULL;
@@ -433,8 +455,8 @@ static void devmem_jmp_cb(GtkWidget *widget, gpointer data) {
 
     mem_jmp(gui->devmem_treeview,
             gui->devmem_jmp_entry,
-            gui->sl->flash_base,
-            gui->sl->flash_size,
+            stlink_get_flash_base(gui->sl),
+            stlink_get_flash_size(gui->sl),
             &err);
 
     if(err) {
@@ -479,6 +501,13 @@ static gchar *dev_format_mem_size(gsize flash_size) {
 }
 
 
+/**
+  * @brief  Show the information of the connected target and start reading its flash.
+  * @param  gui Pointer to the STlinkGUI instance
+  * @retval None
+  * @note   The target description is read with the accessor functions of the
+  *         library (stlink_get_chip_ID(), stlink_get_flash_size(), ...).
+  */
 static void stlink_gui_set_connected(STlinkGUI *gui) {
     gchar *tmp_str;
     GtkListStore *store;
@@ -494,23 +523,23 @@ static void stlink_gui_set_connected(STlinkGUI *gui) {
         gtk_widget_set_sensitive(GTK_WIDGET(gui->flash_button), TRUE);
     }
 
-    tmp_str = dev_format_chip_id(gui->sl->chip_id);
+    tmp_str = dev_format_chip_id(stlink_get_chip_ID(gui->sl));
     gtk_label_set_text(gui->chip_id_label, tmp_str);
     g_free(tmp_str);
 
-    tmp_str = g_strdup_printf("0x%x", gui->sl->core_id);
+    tmp_str = g_strdup_printf("0x%x", stlink_get_core_ID(gui->sl));
     gtk_label_set_text(gui->core_id_label, tmp_str);
     g_free(tmp_str);
 
-    tmp_str = dev_format_mem_size(gui->sl->flash_size);
+    tmp_str = dev_format_mem_size(stlink_get_flash_size(gui->sl));
     gtk_label_set_text(gui->flash_size_label, tmp_str);
     g_free(tmp_str);
 
-    tmp_str = dev_format_mem_size(gui->sl->sram_size);
+    tmp_str = dev_format_mem_size(stlink_get_SRAM_size(gui->sl));
     gtk_label_set_text(gui->ram_size_label, tmp_str);
     g_free(tmp_str);
 
-    tmp_str = g_strdup_printf("0x%08X", gui->sl->flash_base);
+    tmp_str = g_strdup_printf("0x%08X", stlink_get_flash_base(gui->sl));
     gtk_editable_set_text(GTK_EDITABLE(gui->devmem_jmp_entry), tmp_str);
     gtk_editable_set_editable(GTK_EDITABLE(gui->devmem_jmp_entry), TRUE);
     g_free(tmp_str);
@@ -665,6 +694,12 @@ static gboolean stlink_gui_restore_after_background_thread(STlinkGUI *gui) {
     return (FALSE);
 }
 
+/**
+  * @brief  Write the loaded file to the start of the flash (thread function).
+  * @param  data Pointer to the STlinkGUI instance
+  * @retval NULL
+  * @note   The start of the flash is read with stlink_get_flash_base().
+  */
 static gpointer stlink_gui_write_flash(gpointer data) {
     g_return_val_if_fail(STLINK_IS_GUI(data), NULL);
     STlinkGUI *gui = (STlinkGUI *)data;
@@ -673,7 +708,7 @@ static gpointer stlink_gui_write_flash(gpointer data) {
     g_return_val_if_fail((gui->filename != NULL), NULL);
 
     if(stlink_mwrite_flash(gui->sl, gui->file_mem.memory,
-                            (uint32_t) gui->file_mem.size, gui->sl->flash_base,
+                            (uint32_t) gui->file_mem.size, stlink_get_flash_base(gui->sl),
                             SECTION_ERASE) < 0) {
         stlink_gui_set_info_error_message(gui, "Failed to write to flash");
     }
@@ -682,6 +717,15 @@ static gpointer stlink_gui_write_flash(gpointer data) {
     return (NULL);
 }
 
+/**
+  * @brief  Check the address entered in the flash dialog and start writing the file.
+  * @param  dialog   The flash dialog
+  * @param  response Response of the dialog, the file is written on GTK_RESPONSE_OK
+  * @param  data     Pointer to the STlinkGUI instance
+  * @retval None
+  * @note   The flash range is read with stlink_get_flash_base() and
+  *         stlink_get_flash_size().
+  */
 static void flash_dialog_response_cb(GtkDialog *dialog, gint response, gpointer data) {
     STlinkGUI *gui = STLINK_GUI(data);
     guint32 address;
@@ -697,9 +741,12 @@ static void flash_dialog_response_cb(GtkDialog *dialog, gint response, gpointer 
         stlink_gui_set_info_error_message(gui, err->message);
         g_error_free(err);
     } else {
-        if(address > gui->sl->flash_base + gui->sl->flash_size || address < gui->sl->flash_base) {
+        const stm32_addr_t flash_base = stlink_get_flash_base(gui->sl);
+        const uint32_t flash_size = stlink_get_flash_size(gui->sl);
+
+        if(address > flash_base + flash_size || address < flash_base) {
             stlink_gui_set_info_error_message(gui, "Invalid address");
-        } else if(address + gui->file_mem.size > gui->sl->flash_base + gui->sl->flash_size) {
+        } else if(address + gui->file_mem.size > flash_base + flash_size) {
             stlink_gui_set_info_error_message(gui, "Binary overwrites flash");
         } else {
             stlink_gui_set_sensitivity(gui, FALSE);
@@ -711,6 +758,13 @@ static void flash_dialog_response_cb(GtkDialog *dialog, gint response, gpointer 
     }
 }
 
+/**
+  * @brief  Open the flash dialog, with the start of the flash as default address.
+  * @param  widget The flash button (unused)
+  * @param  data   Pointer to the STlinkGUI instance
+  * @retval None
+  * @note   The start of the flash is read with stlink_get_flash_base().
+  */
 static void flash_button_cb(GtkWidget *widget, gpointer data) {
     STlinkGUI *gui;
     gchar *tmp_str;
@@ -720,7 +774,7 @@ static void flash_button_cb(GtkWidget *widget, gpointer data) {
     g_return_if_fail(gui->sl != NULL);
 
     if(!g_strcmp0(gtk_editable_get_text(GTK_EDITABLE(gui->flash_dialog_entry)), "")) {
-        tmp_str = g_strdup_printf("0x%08X", gui->sl->flash_base);
+        tmp_str = g_strdup_printf("0x%08X", stlink_get_flash_base(gui->sl));
         gtk_editable_set_text(GTK_EDITABLE(gui->flash_dialog_entry), tmp_str);
         g_free(tmp_str);
     }
@@ -1052,7 +1106,7 @@ int32_t main(int32_t argc, char **argv) {
         }
     }
 
-    init_chipids(NULL);
+    stlink_init_chipids(NULL);
 
     gui = g_object_new(STLINK_TYPE_GUI, NULL);
 

@@ -1,0 +1,14 @@
+# Chip-ID file for STM32U356 / STM32U366 device
+#
+dev_type STM32U356_U366
+ref_manual_id 0487
+chip_id 0x42b                // STM32_CHIPID_U356_U366
+flash_type U3
+flash_size_reg 0x0bfa07a0
+flash_pagesize 0x1000        // 4 KB
+sram_size 0x30000            // 192 KB
+bootrom_base 0x0bf8f000
+bootrom_size 0x11000         // 68 KB
+option_base 0x40022040
+option_size 0x30
+flags swo dualbank

@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include <stlink.h>
+#include "stlink.h"
 
 #include "map_file.h"
 
@@ -28,35 +28,44 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * MD5 digest of a mapped file
+ * @brief  MD5 digest of a mapped file.
  * @ingroup api_sram_file
- * @param mf     the file
- * @param digest receives the 16 bytes of the digest
+ * @param  mf     the file
+ * @param  digest receives the 16 bytes of the digest
+ * @retval None
  */
-void md5_calculate_digest(const mapped_file_t *mf, uint8_t digest[16]);
+STLINK_API
+void stlink_md5_calculate(const mapped_file_t *mf, uint8_t digest[16]);
 
 /**
- * Checksum of a mapped file (sum of all bytes), compatible with the official ST tools
+ * @brief  Checksum of a mapped file (sum of all bytes), compatible with the official ST tools.
  * @ingroup api_sram_file
- * @param mf the file
- * @return   the checksum
+ * @param  mf the file
+ * @retval the checksum
  */
+STLINK_API
 uint32_t stlink_checksum_calculate(const mapped_file_t *mf);
 
 /**
- * Print the MD5 digest of a mapped file to stdout.
- * @deprecated Prints to stdout, use md5_calculate_digest() instead.
+ * @brief  Print the MD5 digest of a mapped file to stdout.
+ * @deprecated Prints to stdout, use stlink_md5_calculate() instead.
  * @ingroup api_legacy
- * @param mf the file
+ * @param  mf the file
+ * @retval None
  */
+STLINK_DEPRECATED("use stlink_md5_calculate()")
+STLINK_API
 void md5_calculate(mapped_file_t *mf);
 
 /**
- * Print the checksum of a mapped file to stdout.
+ * @brief  Print the checksum of a mapped file to stdout.
  * @deprecated Prints to stdout, use stlink_checksum_calculate() instead.
  * @ingroup api_legacy
- * @param mf the file
+ * @param  mf the file
+ * @retval None
  */
+STLINK_DEPRECATED("use stlink_checksum_calculate()")
+STLINK_API
 void stlink_checksum(mapped_file_t *mf);
 
 #ifdef __cplusplus

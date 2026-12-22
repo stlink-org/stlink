@@ -20,7 +20,13 @@
 #include "lib_md5.h"
 
 
-void md5_calculate_digest(const mapped_file_t *mf, uint8_t digest[16]) {
+/**
+ * @brief  MD5 digest of a mapped file.
+ * @param  mf     the file
+ * @param  digest receives the 16 bytes of the digest
+ * @retval None
+ */
+void stlink_md5_calculate(const mapped_file_t *mf, uint8_t digest[16]) {
     // calculate md5 checksum of given binary file
     Md5Context md5Context;
     MD5_HASH md5Hash;
@@ -42,9 +48,14 @@ uint32_t stlink_checksum_calculate(const mapped_file_t *mf) {
     return (sum);
 }
 
+/**
+ * @brief  Print the MD5 digest of a mapped file to stdout (deprecated).
+ * @param  mf the file
+ * @retval None
+ */
 void md5_calculate(mapped_file_t *mf) {
     uint8_t digest[16];
-    md5_calculate_digest(mf, digest);
+    stlink_md5_calculate(mf, digest);
     printf("md5 checksum: ");
 
     for(int32_t i = 0; i < (int32_t) sizeof(digest); i++) {

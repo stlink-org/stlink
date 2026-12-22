@@ -17,6 +17,12 @@
 
 #include <stdint.h>
 
+#include "stlink.h"
+
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /**
  * Operations a backend implements to access an ST-LINK.
@@ -29,8 +35,9 @@
  *
  * Unless documented otherwise, the functions return 0 on success and -1 on
  * error. Data is transferred through stlink_t::q_buf. Members documented as
- * optional may be NULL. Callers must check that: the stlink_* functions
- * currently do so only for target_voltage and init_ap.
+ * optional may be NULL. Callers must check that. The library does so before
+ * every call: the stlink_* functions and the request dispatch of st-server
+ * (stlink_remote_serve()) report a NULL member as not supported (-1).
  *
  * @ingroup api_backend
  */
@@ -89,14 +96,18 @@ typedef struct _stlink_backend {
     int32_t (*target_voltage) (stlink_t *sl);
     /** Set the SWD clock in kHz (optional), see stlink_set_swdclk() */
     int32_t (*set_swdclk) (stlink_t * stl, int32_t freq_khz);
-    /** Start capturing SWO trace data at the given trace frequency in Hz (optional) */
+    /** Start capturing SWO trace data at the given trace frequency in Hz (optional), see stlink_trace_enable() */
     int32_t (*trace_enable) (stlink_t * sl, uint32_t frequency);
-    /** Stop capturing SWO trace data (optional) */
+    /** Stop capturing SWO trace data (optional), see stlink_trace_disable() */
     int32_t (*trace_disable) (stlink_t * sl);
-    /** Read the captured SWO trace data into buf (size bytes available); returns the number of bytes read, or -1 (optional) */
+    /** Read the captured SWO trace data into buf (size bytes available); returns the number of bytes read, or -1 (optional), see stlink_trace_read() */
     int32_t (*trace_read) (stlink_t * sl, uint8_t* buf, uint32_t size);
     /** Select and initialise an access port (optional, NULL if unsupported) */
     int32_t (*init_ap) (stlink_t * sl, uint8_t ap);
 } stlink_backend_t;
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STLINK_BACKEND_H

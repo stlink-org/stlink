@@ -27,6 +27,10 @@ The STLink device to use can be specified using the --serial parameter.
 write *FILE* *ADDR*
 :   Write firmware *FILE* to device starting from *ADDR*
 
+    Before programming, the target is reset through SWD and halted at the reset
+    vector, so that the firmware on the target cannot interfere with the flash
+    loader. This step is skipped with \--hot-plug and \--connect-under-reset.
+
 read *FILE* *ADDR* *SIZE*
 :   Read firmware from device starting from *ADDR* up to *SIZE* bytes to *FILE*
 
@@ -45,18 +49,42 @@ reset
 :   TODO
 
 \--reset
-:   Trigger a reset both before and after flashing
+:   Reset the target after the command has finished
+
+\--connect-under-reset
+:   Pull reset low while connecting
+
+\--hot-plug
+:   Connect without reset
 
 \--opt
 :   Enable ignore ending empty bytes optimization
 
+\--mass-erase
+:   Mass erase before writing
+
 \--serial *iSerial*
 :   Serial number of ST-LINK device to use
+
+\--freq *FREQ*
+:   Frequency of JTAG/SWD in kHz, or in MHz with the suffix M.
+    Default: 1800 kHz (ST-LINK/V2), 1000 kHz (STLINK-V3)
 
 \--flash=fsize
 :   Where fsize is the size in decimal, octal, or hex followed by an optional multiplier 
 'k' for KB, or 'm' for MB.
 Use a leading "0x" to specify hexadecimal, or a leading zero for octal.
+
+\--format \{binary|ihex\}
+:   Format of the file to read or write (default: binary).
+    When writing with ihex, specifying *ADDR* is not needed
+
+\--area *AREA*
+:   Area to access, one of: main (default), system, otp, option,
+    option_boot_add, optcr, optcr1
+
+\--help, -h
+:   Show help
 
 # EXAMPLES
 

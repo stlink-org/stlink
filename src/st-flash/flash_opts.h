@@ -26,7 +26,7 @@
 #include <helper.h>
 
 
-#define FLASH_OPTS_INITIALIZER {0, { 0 }, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL}
+#define FLASH_OPTS_INITIALIZER {0, { 0 }, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL}
 
 enum flash_cmd {
     FLASH_CMD_NONE = 0,
@@ -46,7 +46,8 @@ enum flash_area {
     FLASH_OPTION_BYTES = 3,
     FLASH_OPTION_BYTES_BOOT_ADD = 4,
     FLASH_OPTCR = 5,
-    FLASH_OPTCR1 = 6
+    FLASH_OPTCR1 = 6,
+    FLASH_OPTCR2 = 7
 };
 
 struct flash_opts {
@@ -65,6 +66,7 @@ struct flash_opts {
     int32_t mass_erase;  // Use mass-erase when programming flash instead of sector-erase
     int32_t freq;        // --freq=n[k, M] frequency of JTAG/SWD
     enum connect_type connect;
+    int32_t hot_plug;    // --hot-plug given explicitly (CONNECT_HOT_PLUG is also the default of connect)
     const char *remote;  // --remote=host[:port] drive an ST-LINK on another machine
 };
 

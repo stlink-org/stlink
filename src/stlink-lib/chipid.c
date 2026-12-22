@@ -54,6 +54,18 @@ struct stlink_chipid_params *stlink_chipid_get_params(uint32_t chip_id) {
     return (params);
 }
 
+void stlink_register_chipid(struct stlink_chipid_params *params) {
+    if(params == NULL) { return; }
+ 
+    // linking an entry a second time would close the list to a loop
+    for(struct stlink_chipid_params *entry = devicelist; entry != NULL; entry = entry->next) {
+        if(entry == params) { return; }
+    }
+ 
+    params->next = devicelist;
+    devicelist = params;
+}
+
 void process_chipfile(char *fname) {
     FILE *fp;
     char *p, buf[256];
@@ -124,8 +136,12 @@ void process_chipfile(char *fname) {
                 ts->flash_type = STM32_FLASH_TYPE_L0_L1;
             } else if(strcmp(value, "L4") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_L4;
-            } else if(strcmp(value, "L5_U5") == 0) {
-                ts->flash_type = STM32_FLASH_TYPE_L5_U5;
+            } else if(strcmp(value, "L5") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_L5;
+            } else if(strcmp(value, "U3") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_U3;
+            } else if(strcmp(value, "U5") == 0) {
+                ts->flash_type = STM32_FLASH_TYPE_U5;
             } else if(strcmp(value, "WB_WL") == 0) {
                 ts->flash_type = STM32_FLASH_TYPE_WB_WL;
             } else if(strcmp(value, "WB0") == 0) {
@@ -196,7 +212,11 @@ void process_chipfile(char *fname) {
                 }
             }
 
-            sscanf(value, "%x", &ts->flags);
+            /* A numeric value replaces the flags. Accept it only if the whole word is a
+             * number: "dualbank" starts with a hex digit and was read as 0xd before. */
+            char *end = NULL;
+            unsigned long numeric_flags = strtoul(value, &end, 16);
+            if((end != value) && (*end == '\0')) { ts->flags = (uint32_t) numeric_flags; }
         } else if(strcmp(word, "otp_base") == 0) {
             buf[strlen(buf) - 1] = 0; // chomp newline
             sscanf(buf, "%*s %n", &nc);
@@ -225,7 +245,12 @@ static const char *const chips_rel_dirs[] = {
     "chips",
 };
 
-void init_chipids(char *dir_to_scan) {
+/**
+ * @brief  Load the chip database from the chip description files (*.chip).
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @retval None
+ */
+void stlink_init_chipids(char *dir_to_scan) {
     char exe[1024];
     const char *from_env;
 
@@ -261,4 +286,14 @@ void init_chipids(char *dir_to_scan) {
 
     ELOG("Can't find any chip description file. Set STLINK_CHIPS_DIR, or run "
          "with -v to see every path that was tried.\n");
+}
+
+/**
+ * @brief  Load the chip database from the chip description files (deprecated name).
+ * @param  dir_to_scan directory with chip description files, or NULL or "" to search the default locations
+ * @retval None
+ * @note   Kept for binary and source compatibility with v1.9.0, see stlink_init_chipids().
+ */
+void init_chipids(char *dir_to_scan) {
+    stlink_init_chipids(dir_to_scan);
 }

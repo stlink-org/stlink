@@ -1,0 +1,34 @@
+# CMake package configuration file of stlink
+#
+# Usage:
+#   find_package(stlink CONFIG REQUIRED)
+#   target_link_libraries(app PRIVATE stlink::stlink-shared)  # or stlink::stlink-static
+
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# Dependencies in the link interface of the libraries (see stlinkTargets.cmake)
+
+# Threads::Threads, not used on Windows
+if (NOT WIN32)
+    find_dependency(Threads)
+endif()
+
+# libusb::libusb, found with pkg-config unless the application already defines
+# the target. The installed headers include libusb.h.
+if (NOT TARGET libusb::libusb)
+    find_dependency(PkgConfig)
+    pkg_check_modules(STLINK_LIBUSB QUIET IMPORTED_TARGET libusb-1.0)
+    if (NOT STLINK_LIBUSB_FOUND)
+        set(stlink_FOUND FALSE)
+        set(stlink_NOT_FOUND_MESSAGE "stlink requires libusb-1.0, which pkg-config did not find.")
+        return()
+    endif()
+    add_library(libusb::libusb INTERFACE IMPORTED)
+    set_target_properties(libusb::libusb PROPERTIES INTERFACE_LINK_LIBRARIES PkgConfig::STLINK_LIBUSB)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/stlinkTargets.cmake")
+
+check_required_components(stlink)

@@ -15,6 +15,10 @@
 #ifndef STM32_REGISTER_H
 #define STM32_REGISTER_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 #define STM32_REG_CM3_CPUID                   ((uint32_t) 0xe000ed00)
 
 #define STM32_REG_CMx_CPUID_PARTNO_CM0        0xc20
@@ -56,7 +60,7 @@
 #define STM32_REG_DFSR_EXTERNAL               (1U << 4)
 #define STM32_REG_DFSR_CLEAR                  ((uint32_t) 0x0000001f)
 #define STM32_REG_DHCSR                       ((uint32_t) 0xe000edf0)
-#define STM32_REG_DHCSR_DBGKEY                ((uint32_t) (0xa05f << 16))
+#define STM32_REG_DHCSR_DBGKEY                (((uint32_t) 0xa05f) << 16)
 #define STM32_REG_DHCSR_C_DEBUGEN             (1U << 0)
 #define STM32_REG_DHCSR_C_HALT                (1U << 1)
 #define STM32_REG_DHCSR_C_STEP                (1U << 2)
@@ -94,12 +98,12 @@
 #define STM32_REG_DBGMCU_CR_TRACE_IOEN_H5     (1U << 4)
 #define STM32_REG_DBGMCU_CR_TRACE_CLKEN_H5    (1U << 5)
 
-/* STM32L5/U5:
+/* STM32L5/U3/U5:
  * Same two-bit layout as H5, different DBGMCU address.
  */
-#define STM32_REG_DBGMCU_CR_L5_U5             ((uint32_t) 0xe0044004) // Debug MCU Configuration Register
-#define STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U5  (1U << 4)
-#define STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U5 (1U << 5)
+#define STM32_REG_DBGMCU_CR_L5_U3_U5             ((uint32_t) 0xe0044004) // Debug MCU Configuration Register
+#define STM32_REG_DBGMCU_CR_TRACE_IOEN_L5_U3_U5  (1U << 4)
+#define STM32_REG_DBGMCU_CR_TRACE_CLKEN_L5_U3_U5 (1U << 5)
 
 /* Data Watchpoint and Trace (DWT) Registers */
 #define STM32_REG_DWT_CTRL                    ((uint32_t) 0xe0001000) // DWT Control Register
@@ -142,6 +146,22 @@
 #define STM32_REG_TPI_FFCR                    ((uint32_t) 0xe0040304) // TPI Formatter and Flush Control Register
 #define STM32_REG_TPI_FFCR_TRIG_IN            (1U << 8)
 
+// == STM32H7 == (RM0433). There is no TPIU at 0xE0040000 on an H7; trace
+// components live in the D1 domain. Addresses verified on H753
+#define STM32_REG_H7_DBGMCU_CR        ((uint32_t) 0x5c001004)  // DBGMCU at 0x5C001000
+#define STM32_REG_H7_DBGMCU_CR_TRACECLKEN (1U << 20)           // no TRACE_IOEN on H7
+#define STM32_REG_H7_DBGMCU_CR_D1DBGCKEN  (1U << 21)
+#define STM32_REG_H7_DBGMCU_CR_D3DBGCKEN  (1U << 22)
+
+#define STM32_REG_H7_SWO              ((uint32_t) 0x5c003000)  // SWO (D1 domain)
+#define STM32_REG_H7_SWO_LAR          (STM32_REG_H7_SWO + 0xfb0)
+#define STM32_REG_H7_SWO_CODR        (STM32_REG_H7_SWO + 0x010) // clock prescaler
+#define STM32_REG_H7_SWO_SPPR        (STM32_REG_H7_SWO + 0x0f0)
+
+#define STM32_REG_H7_SWTF            ((uint32_t) 0x5c004000)  // SWTF funnel (D1 domain)
+#define STM32_REG_H7_SWTF_LAR        (STM32_REG_H7_SWTF + 0xfb0)
+#define STM32_REG_H7_SWTF_CTRL       (STM32_REG_H7_SWTF)
+
 /* Application Interrupt and Reset Control Register */
 #define STM32_REG_AIRCR                       ((uint32_t) 0xe000ed0c)
 #define STM32_REG_AIRCR_VECTKEY               ((uint32_t) 0x05fa0000)
@@ -159,5 +179,9 @@
 #define STM32_REG_CM7_DCCSW                   ((uint32_t) 0xe000ef6c)
 #define STM32_REG_CM7_ICIALLU                 ((uint32_t) 0xe000ef50)
 #define STM32_REG_CM7_CCSIDR                  ((uint32_t) 0xe000ed80)
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STM32_REGISTER_H

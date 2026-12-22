@@ -103,20 +103,48 @@ configure_file("${PROJECT_SOURCE_DIR}/inc/version.h.in"
                "${CMAKE_BINARY_DIR}/inc/version.h")
 
 # Define source- and headerfiles for stlink library
-file(GLOB STLINK_LIB_HEADERS
-    "${CMAKE_SOURCE_DIR}/inc/*.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-env/*.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/*.h"
+# Header files installed for applications, listed explicitly so that a new
+# header is only installed when added here. The platform-specific ones are
+# added by src/stlink-env/CMakeLists.txt.
+set(STLINK_LIB_HEADERS
+    "${CMAKE_SOURCE_DIR}/inc/stlink.h"
+    "${CMAKE_SOURCE_DIR}/inc/stlink_api.h"
+    "${CMAKE_SOURCE_DIR}/inc/stlink_backend.h"
+    "${CMAKE_SOURCE_DIR}/inc/stlink_cmd.h"
+    "${CMAKE_SOURCE_DIR}/inc/stlink_error.h"
+    "${CMAKE_SOURCE_DIR}/inc/stm32.h"
+    "${CMAKE_SOURCE_DIR}/inc/stm32_flash.h"
+    "${CMAKE_SOURCE_DIR}/inc/stm32_register.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-env/libusb_settings.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/calculate.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/chipid.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/flash_loader.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/helper.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/lib_md5.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/logging.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/map_file.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/md5.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/option_bytes.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/read_write.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/remote.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/sg_legacy.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/swo_trace.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/usb.h"
     "${CMAKE_BINARY_DIR}/inc/version.h")
-list(APPEND STLINK_HEADERS ${STLINK_LIB_HEADERS})
+# Internal header files, not installed
+set(STLINK_LIB_PRIVATE_HEADERS
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_error_internal.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_hw.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/target_internal.h")
+list(APPEND STLINK_HEADERS ${STLINK_LIB_HEADERS} ${STLINK_LIB_PRIVATE_HEADERS})
 
 file(GLOB STLINK_LIB_SOURCES
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/*.c")
 list(APPEND STLINK_SOURCES ${STLINK_LIB_SOURCES})
 
 # Install library header files, except the internal ones
-set(STLINK_LIB_PRIVATE_HEADERS
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_hw.h")
 set(STLINK_INSTALL_HEADERS ${STLINK_HEADERS})
 list(REMOVE_ITEM STLINK_INSTALL_HEADERS ${STLINK_LIB_PRIVATE_HEADERS})
 install(FILES ${STLINK_INSTALL_HEADERS} DESTINATION ${STLINK_INCLUDE_PATH})
@@ -147,11 +175,25 @@ set_target_properties(${STLINK_LIB_SHARED} PROPERTIES
                         SOVERSION ${PROJECT_VERSION_MAJOR}
                         VERSION ${STLINK_SHARED_VERSION}
                         OUTPUT_NAME ${PROJECT_NAME}
+                        DEFINE_SYMBOL STLINK_API_EXPORTS # selects dllexport in stlink_api.h
                         )
 
-# Since we're not using __declspec(dllexport), WINDOWS_EXPORT_ALL_SYMBOLS is mandatory for MSVC.
-# This call will only affect MSVC, compilers/OSes ignore it.
+# Header files of the installed library, for the exported target (see stlinkTargets.cmake)
+target_include_directories(${STLINK_LIB_SHARED} INTERFACE $<INSTALL_INTERFACE:${STLINK_INCLUDE_PATH}>)
+
+# Windows: STLINK_API marks only the public API with __declspec(dllexport), but the
+# DLL keeps exporting all functions as before, including the internal ones exported
+# by earlier releases.
+# MSVC: WINDOWS_EXPORT_ALL_SYMBOLS passes a module definition (.def) file with all
+# global symbols of the object files to the linker; other compilers/OSes ignore it.
+# (https://cmake.org/cmake/help/latest/prop_tgt/WINDOWS_EXPORT_ALL_SYMBOLS.html)
 set_target_properties(${STLINK_LIB_SHARED} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+# MinGW/Cygwin (GNU ld): explicitly exported symbols turn off the automatic export of
+# all other global symbols, --export-all-symbols keeps it.
+# (https://sourceware.org/binutils/docs/ld/Options.html)
+if (MINGW OR CYGWIN)
+    target_link_options(${STLINK_LIB_SHARED} PRIVATE "-Wl,--export-all-symbols")
+endif()
 
 # Link shared library using modern imported target
 if (WIN32)
@@ -175,7 +217,7 @@ if (MSVC)
     # For MSVC:
     # shared libraries (.dll) go to `bin`
     # their Import Libraries (aka: ImpLibs; .lib files) go to `lib`
-    install(TARGETS ${STLINK_LIB_SHARED}
+    install(TARGETS ${STLINK_LIB_SHARED} EXPORT stlinkTargets
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -184,7 +226,7 @@ else()
     # For non-MSVC:
     # shared libraries go to `lib`
     # Archive destination is set to `lib` as failsafe
-    install(TARGETS ${STLINK_LIB_SHARED}
+    install(TARGETS ${STLINK_LIB_SHARED} EXPORT stlinkTargets
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -215,6 +257,9 @@ set_target_properties(${STLINK_LIB_STATIC} PROPERTIES
                         OUTPUT_NAME ${STLINK_LIB_STATIC_OUTPUT_NAME}
                         )
 
+# Header files of the installed library, for the exported target (see stlinkTargets.cmake)
+target_include_directories(${STLINK_LIB_STATIC} INTERFACE $<INSTALL_INTERFACE:${STLINK_INCLUDE_PATH}>)
+
 # Link static library using modern imported target
 if (WIN32)
     target_link_libraries(${STLINK_LIB_STATIC}
@@ -232,7 +277,45 @@ else ()
     )
 endif()
 
-install(TARGETS ${STLINK_LIB_STATIC} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS ${STLINK_LIB_STATIC} EXPORT stlinkTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+
+###
+# Package configuration files
+###
+
+## pkg-config (stlink.pc)
+# includedir is the directory holding stlink.h. libusb-1.0 is a private requirement:
+# the installed headers include libusb.h, but applications need not link libusb.
+set(STLINK_PC_LIBDIR ${CMAKE_INSTALL_LIBDIR})
+set(STLINK_PC_INCLUDEDIR ${STLINK_INCLUDE_PATH})
+foreach(STLINK_PC_VAR STLINK_PC_LIBDIR STLINK_PC_INCLUDEDIR)
+    if (NOT IS_ABSOLUTE "${${STLINK_PC_VAR}}")
+        set(${STLINK_PC_VAR} "\${prefix}/${${STLINK_PC_VAR}}") # relative to the installation prefix
+    endif()
+endforeach()
+configure_file("${CMAKE_SOURCE_DIR}/cmake/pkgconfig/stlink.pc.in"
+               "${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc" @ONLY)
+install(FILES "${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc"
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+## CMake (find_package(stlink CONFIG))
+# Imported targets stlink::stlink-shared and stlink::stlink-static. The major
+# version is the SOVERSION, so only versions with the same major are compatible.
+include(CMakePackageConfigHelpers)
+set(STLINK_CMAKE_CONFIG_PATH ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME})
+install(EXPORT stlinkTargets
+        NAMESPACE stlink::
+        DESTINATION ${STLINK_CMAKE_CONFIG_PATH})
+configure_package_config_file("${CMAKE_SOURCE_DIR}/cmake/stlinkConfig.cmake.in"
+                              "${CMAKE_BINARY_DIR}/cmake/stlinkConfig.cmake"
+                              INSTALL_DESTINATION ${STLINK_CMAKE_CONFIG_PATH})
+write_basic_package_version_file("${CMAKE_BINARY_DIR}/cmake/stlinkConfigVersion.cmake"
+                                 VERSION ${STLINK_SHARED_VERSION}
+                                 COMPATIBILITY SameMajorVersion)
+install(FILES "${CMAKE_BINARY_DIR}/cmake/stlinkConfig.cmake"
+              "${CMAKE_BINARY_DIR}/cmake/stlinkConfigVersion.cmake"
+        DESTINATION ${STLINK_CMAKE_CONFIG_PATH})
 
 
 ###

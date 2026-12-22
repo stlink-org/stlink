@@ -17,8 +17,12 @@
 
 #include <stdint.h>
 
-#include <stlink.h>
+#include "stlink.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /** @cond STLINK_INTERNAL */
 /**
@@ -27,18 +31,53 @@
  */
 
 /**
- * Sector number of a flash address on STM32F2/F4 (sectors of 16, 64 and 128 KiB).
- * @param flashaddr address in flash
- * @return          the sector number; sectors in the second MiB (second bank) are numbered from 12
+ * @brief  Sector number of a flash address on STM32F2/F4 with the layout of the
+ *         2 MiB dual-bank devices.
+ * @deprecated Use calculate_F4_device_sectornum(), which takes the flash layout
+ *         of the connected device into account. Kept with the signature and the
+ *         behaviour of v1.9.0 for binary compatibility.
+ * @note   Sectors of 16, 64 and 128 KiB; an address from 1 MiB on is taken as
+ *         bank 2, starting with sector 12. The result is wrong for devices with
+ *         another layout, e.g. the single-bank STM32F413/F423 and devices with
+ *         1 MiB in dual-bank mode.
+ * @param  flashaddr address inside the flash
+ * @retval sector number
  */
-uint32_t calculate_F4_sectornum(stlink_t *sl, uint32_t flashaddr);
+uint32_t calculate_F4_sectornum(uint32_t flashaddr);
 
 /**
- * Sector number of a flash address on STM32F7 (sectors of 32, 128 and 256 KiB).
- * @param flashaddr address in flash
- * @return          the sector number
+ * @brief  Sector number of a flash address on STM32F2/F4 (sectors of 16, 64 and 128 KiB).
+ * @note   Single-bank flash is numbered without a gap from sector 0. With two
+ *         banks (CHIP_F_HAS_DUAL_BANK set) bank 2 starts at half the flash size
+ *         with sector 12, also when bank 1 ends with sector 7 on 1 MiB devices.
+ * @param  sl device handle
+ * @param  flashaddr address inside the flash
+ * @retval sector number
+ */
+uint32_t calculate_F4_device_sectornum(stlink_t *sl, uint32_t flashaddr);
+
+/**
+ * @brief  Sector number of a flash address on STM32F7 with the single-bank layout.
+ * @deprecated Use calculate_F7_device_sectornum(), which also handles the
+ *         dual-bank mode of F76x/F77x. Kept with the signature and the
+ *         behaviour of v1.9.0 for binary compatibility.
+ * @note   Sectors of 32, 128 and 256 KiB, numbered 0 to 11.
+ * @param  flashaddr address inside the flash
+ * @retval sector number
  */
 uint32_t calculate_F7_sectornum(uint32_t flashaddr);
+
+/**
+ * @brief  Sector number of a flash address on STM32F7 devices.
+ * @note   Single-bank layout: sectors of 32, 128 and 256 KiB, numbered 0 to 11.
+ *         F76x/F77x in dual-bank mode (CHIP_F_HAS_DUAL_BANK set): two banks of
+ *         half the flash size with sectors of 16, 64 and 128 KiB; bank 2 starts
+ *         with sector 12.
+ * @param  sl device handle
+ * @param  flashaddr address inside the flash
+ * @retval sector number
+ */
+uint32_t calculate_F7_device_sectornum(stlink_t *sl, uint32_t flashaddr);
 
 /**
  * Sector number of a flash address within its bank on STM32H7.
@@ -48,6 +87,19 @@ uint32_t calculate_F7_sectornum(uint32_t flashaddr);
  * @return          the sector number within the bank
  */
 uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank);
+
+/**
+ * @brief  Tell whether the flash of an STM32L4 or STM32L4+ runs in dual-bank mode.
+ * @note   The option bit depends on the device: DUALBANK on L47x/L48x/L49x/L4Ax,
+ *         DBANK on the L4+ parts with the full flash size (2 MiB L4R/L4S, 1 MiB
+ *         L4P/L4Q) and DB1M on the L4+ parts with half of it. An L4+ in
+ *         single-bank mode has pages of 8 KiB instead of 4 KiB.
+ * @param  sl device handle
+ * @retval true  the flash is split into two banks of half the flash size
+ * @retval false single-bank mode, or a device without a second bank
+ */
+STLINK_LOCAL
+bool calculate_L4_dualbank(stlink_t *sl);
 
 /**
  * Page number of a flash address on STM32L4 and similar devices, taking the
@@ -60,5 +112,9 @@ uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr);
 
 /** @} */
 /** @endcond */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // CALCULATE_H

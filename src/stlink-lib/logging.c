@@ -205,16 +205,56 @@ static void log_message(int32_t level, const char *tag, const char *format, va_l
     }
 }
 
-int32_t ugly_log(int32_t level, const char *tag, const char *format, ...) {
+/**
+ * @brief  Log a message with its arguments given as va_list.
+ * @param  level  log level of the message
+ * @param  tag    origin of the message, usually the source file name
+ * @param  format printf() style format
+ * @param  args   the arguments of @p format
+ * @retval 1 if the message was logged, 0 if it was dropped
+ * @note   The level filter is applied here, so that stlink_log_message() and
+ *         the legacy ugly_log() share one implementation.
+ */
+int32_t stlink_log_vmessage(int32_t level, const char *tag, const char *format, va_list args) {
     if(level > max_level) {
         return (0);
     }
 
+    log_message(level, tag, format, args);
+    return (1);
+}
+
+/**
+ * @brief  Log a message.
+ * @param  level  log level of the message
+ * @param  tag    origin of the message, usually the source file name
+ * @param  format printf() style format, followed by its arguments
+ * @retval 1 if the message was logged, 0 if it was dropped
+ */
+int32_t stlink_log_message(int32_t level, const char *tag, const char *format, ...) {
     va_list args;
     va_start(args, format);
-    log_message(level, tag, format, args);
+    int32_t ret = stlink_log_vmessage(level, tag, format, args);
     va_end(args);
-    return (1);
+    return (ret);
+}
+
+/**
+ * @brief  Log a message (deprecated name).
+ * @param  level  log level of the message
+ * @param  tag    origin of the message, usually the source file name
+ * @param  format printf() style format, followed by its arguments
+ * @retval 1 if the message was logged, 0 if it was dropped
+ * @note   Kept for binary and source compatibility with v1.9.0, see stlink_log_message().
+ *         A variadic function cannot pass its arguments to another variadic
+ *         function, so it calls the va_list variant.
+ */
+int32_t ugly_log(int32_t level, const char *tag, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int32_t ret = stlink_log_vmessage(level, tag, format, args);
+    va_end(args);
+    return (ret);
 }
 
 int32_t stlink_log_unfiltered(int32_t level, const char *tag, const char *format, ...) {

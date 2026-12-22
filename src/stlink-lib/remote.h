@@ -44,12 +44,16 @@
 #include <netdb.h>
 #endif // _WIN32
 
-#include <stlink.h>
-#include <stlink_backend.h>
+#include "stlink.h"
+#include "stlink_backend.h"
 
 #include "read_write.h"
 #include "logging.h"
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /** Default TCP port of st-server, see stlink_open_remote() @ingroup api_device */
 #define STLINK_REMOTE_DEFAULT_PORT 4500
@@ -149,6 +153,7 @@ enum stlink_remote_op {
  *                server cannot be reached, the handshake fails or the connection is
  *                lost while connecting
  */
+STLINK_API
 stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
                              enum connect_type connect, int32_t freq);
 
@@ -161,6 +166,7 @@ stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
  * @param freq     SWD frequency in kHz, 0 for the default
  * @return         the device handle, or NULL on error (also for an invalid port)
  */
+STLINK_API
 stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
                                  enum connect_type connect, int32_t freq);
 
@@ -169,9 +175,9 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
  *
  * Sends the handshake, then executes the backend requests of the client on the
  * local device @p sl until the client disconnects. Used by st-server.
- *
- * @bug A request for stlink_backend_t::enter_jtag_mode calls a NULL pointer
- *      with the libusb backend, so any client can crash the server.
+ * A request for an optional backend function that the backend of @p sl does
+ * not implement (NULL in stlink_backend_t, e.g. enter_jtag_mode in the libusb
+ * backend) is answered with the result -1.
  *
  * @param sl        local device, opened with stlink_open_usb()
  * @param client_fd connected socket of the client; not closed by this function
@@ -179,8 +185,13 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
  *                  for a request, -1 if a reply cannot be sent or a request is too
  *                  large; other protocol errors are answered and serving continues
  */
+STLINK_API
 int32_t stlink_remote_serve(stlink_t *sl, int32_t client_fd);
 
 /** @} */
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // REMOTE_H

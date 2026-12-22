@@ -1,8 +1,9 @@
 /**
  * @defgroup api_device Device handling
- * @brief Open ST-LINK devices via USB or st-server, probe all devices, close them.
+ * @brief List the ST-LINKs connected via USB, open ST-LINK devices via USB or st-server, probe all devices, close them.
  *
- * Every other function works on the handle (stlink_t) returned here.
+ * stlink_list_USB() lists the ST-LINKs without connecting to them. Every other
+ * function works on a handle (stlink_t) returned by the open or probe functions.
  */
 
 /**
@@ -16,11 +17,26 @@
  */
 
 /**
+ * @defgroup api_target_info Target description
+ * @brief Read the description of the target and the ST-LINK from a handle, set the options of a handle.
+ *
+ * Use these functions instead of the fields of stlink_t: chip and core id,
+ * flash type and geometry, SRAM, system memory, option bytes and OTP area,
+ * chip flags, serial number, version and trace frequency of the ST-LINK and
+ * the last read core state. The setters change the verbosity of a device,
+ * skipping of trailing erased bytes (st-flash --opt) and the flash size
+ * (st-flash --flash=). All functions accept NULL as handle and then return
+ * the documented default.
+ */
+
+/**
  * @defgroup api_memory Memory and register access
  * @brief Read and write target memory and core registers.
  *
  * The block functions transfer their data through stlink_t::q_buf: copy the
  * data there before a write, take it from there after a read.
+ * stlink_read_mem() reads any number of bytes from any address into a buffer
+ * of the application instead.
  */
 
 /**
@@ -44,13 +60,31 @@
  */
 
 /**
+ * @defgroup api_trace SWO trace
+ * @brief Configure the target for SWO output and capture the trace data with the ST-LINK (swo_trace.h).
+ *
+ * Needs an ST-LINK with STLINK_F_HAS_TRACE (stlink_t::version) and a target
+ * with CHIP_F_HAS_SWO_TRACING (stlink_t::chip_flags); the trace frequency must
+ * not exceed stlink_t::max_trace_freq. The family-specific registers (DBGMCU,
+ * TPIU or the SWO and SWTF of the STM32H7) are handled by the library.
+ *
+ * Sequence as in st-trace: halt the core with stlink_force_debug(), set TRCENA
+ * in DEMCR, stlink_trace_configure_DBGMCU(), stlink_trace_enable(),
+ * stlink_trace_configure_port(), enable the ITM (and the DWT if needed), start
+ * the core with stlink_run(), poll stlink_trace_read() and finish with
+ * stlink_trace_disable(). DEMCR, ITM and DWT have the same addresses on all
+ * Cortex-M targets; st-trace writes them with stlink_write_debug32() and the
+ * STM32_REG_DEMCR, STM32_REG_ITM_* and STM32_REG_DWT_* constants of stm32_register.h.
+ */
+
+/**
  * @defgroup api_chipid Chip database
  * @brief Device parameters from the chip description files in config/chips.
  */
 
 /**
  * @defgroup api_logging Logging
- * @brief Route log messages to the application and set the log level.
+ * @brief Log messages, route them to the application and set the log level.
  */
 
 /**
@@ -59,8 +93,37 @@
  */
 
 /**
+ * @defgroup api_error Error categories
+ * @brief Category of the last error detected on a device handle (stlink_error.h).
+ *
+ * The functions keep reporting failures by their return value (-1). In
+ * addition, the library records the category of the last error it detected
+ * on the handle: stlink_clear_error() before an operation,
+ * stlink_last_error() after it failed, stlink_error_string() for a log
+ * message. Error codes in the return values themselves are planned for
+ * version 2.0.0.
+ */
+
+/**
  * @defgroup api_util Utilities
  * @brief Helpers for applications using the library.
+ */
+
+/**
+ * @defgroup api_version Library version
+ * @brief Version of the library at run time.
+ *
+ * The macros STLINK_VERSION, STLINK_VERSION_MAJOR, STLINK_VERSION_MINOR and
+ * STLINK_VERSION_PATCH of the generated header version.h give the version of
+ * the headers at compile time.
+ */
+
+/**
+ * @defgroup api_macros API macros
+ * @brief Export, visibility and deprecation markers of the declarations (stlink_api.h).
+ *
+ * STLINK_API is applied to the public API since 1.9.1: every function of the
+ * public API, the deprecated ones included, is marked with it in the headers.
  */
 
 /**
@@ -71,16 +134,22 @@
 /**
  * @defgroup api_legacy Legacy and deprecated
  * @brief Kept for compatibility, do not use in new code.
+ *
+ * Also lists the names of public functions without the stlink_ prefix
+ * (e.g. init_chipids(), map_file(), ugly_log()). Each of them names the
+ * function to use instead, which behaves the same unless noted otherwise.
  */
 
 /** @cond STLINK_INTERNAL */
 /**
  * @defgroup api_internal Internal functions
- * @brief Functions exported by the library that are not part of the public API.
+ * @brief Functions of the library that are not part of the public API.
  *
- * They are only exported because they are not declared static or live in an
- * installed header. Applications must not use them; they are expected to
- * become static or move to internal headers.
+ * Most of them are only exported because they are not declared static or live
+ * in an installed header. Unlike the public API they are not marked with
+ * STLINK_API. Those marked with STLINK_LOCAL are not exported from the shared
+ * library on ELF and Mach-O platforms. Applications must not use them; they
+ * are expected to become static or move to internal headers.
  * Only shown when the documentation is generated with STLINK_API_DOCS_INTERNAL=ON.
  */
 /** @endcond */

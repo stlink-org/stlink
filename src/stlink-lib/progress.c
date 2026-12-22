@@ -117,7 +117,7 @@ void stlink_progress_file(stlink_t *sl, const char *path, const mapped_file_t *m
     p.event = STLINK_PROGRESS_FILE;
     p.path = path;
     p.size = mf->len;
-    md5_calculate_digest(mf, p.md5);
+    stlink_md5_calculate(mf, p.md5);
     p.checksum = stlink_checksum_calculate(mf);
     report(sl, &p, false);
 }

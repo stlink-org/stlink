@@ -37,6 +37,10 @@ typedef void *stlink_thread_t;
 typedef pthread_t stlink_thread_t;
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /*
  * A thread entry point. It deliberately returns nothing: Win32 and pthreads
  * disagree on both the return type and the calling convention, and nothing
@@ -61,5 +65,9 @@ int32_t stlink_thread_create(stlink_thread_t *thread, stlink_thread_fn fn, void 
  * @return       0 on success, otherwise the platform error code
  */
 int32_t stlink_thread_join(stlink_thread_t thread);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STLINK_THREADS_H

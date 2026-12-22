@@ -58,7 +58,20 @@ int32_t main(void) { // main() ripped out of old stlink-hw.c
         "modprobe -r usb-storage && modprobe usb-storage quirks=483:3744:i\n\n",
         stderr);
 
+    // deprecated, but this test is about this legacy backend: silence only its deprecation warning
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
     stlink_t *sl = stlink_v1_open(99, 1);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
     if(sl == NULL) { return (0); }
 
@@ -72,16 +85,16 @@ int32_t main(void) { // main() ripped out of old stlink-hw.c
     stlink_status(sl);
     // core system control block
     stlink_read_mem32(sl, 0xe000ed00, 4);
-    DLOG("cpu id base register: SCB_CPUID = got 0x%08x expect 0x411fc231\n", read_uint32(sl->q_buf, 0));
+    DLOG("cpu id base register: SCB_CPUID = got 0x%08x expect 0x411fc231\n", stlink_read_uint32(sl->q_buf, 0));
     // no MPU
     stlink_read_mem32(sl, 0xe000ed90, 4);
-    DLOG("mpu type register: MPU_TYPER = got 0x%08x expect 0x0\n", read_uint32(sl->q_buf, 0));
+    DLOG("mpu type register: MPU_TYPER = got 0x%08x expect 0x0\n", stlink_read_uint32(sl->q_buf, 0));
 
 #if 0
     stlink_read_mem32(sl, 0xe000edf0, 4);
-    DD(sl, "DHCSR = 0x%08x", read_uint32(sl->q_buf, 0));
+    DD(sl, "DHCSR = 0x%08x", stlink_read_uint32(sl->q_buf, 0));
     stlink_read_mem32(sl, 0x4001100c, 4);
-    DD(sl, "GPIOC_ODR = 0x%08x", read_uint32(sl->q_buf, 0));
+    DD(sl, "GPIOC_ODR = 0x%08x", stlink_read_uint32(sl->q_buf, 0));
 #endif
 
 #if 0
@@ -94,20 +107,20 @@ int32_t main(void) { // main() ripped out of old stlink-hw.c
     #define LED_BLUE  (1 << 8) // pin 8
     #define LED_GREEN (1 << 9) // pin 9
     stlink_read_mem32(sl, GPIOC_CRH, 4);
-    uint32_t io_conf = read_uint32(sl->q_buf, 0);
+    uint32_t io_conf = stlink_read_uint32(sl->q_buf, 0);
     DLOG("GPIOC_CRH = 0x%08x\n", io_conf);
 
     // set: general purpose output push-pull, output mode, max speed 10 MHz.
-    write_uint32(sl->q_buf, 0x44444411);
+    stlink_write_uint32(sl->q_buf, 0x44444411);
     stlink_write_mem32(sl, GPIOC_CRH, 4);
 
     memset(sl->q_buf, 0, sizeof(sl->q_buf));
 
     for(int32_t i = 0; i < 100; i++) {
-        write_uint32(sl->q_buf, LED_BLUE | LED_GREEN);
+        stlink_write_uint32(sl->q_buf, LED_BLUE | LED_GREEN);
         stlink_write_mem32(sl, GPIOC_ODR, 4);
         // stlink_read_mem32(sl, 0x4001100c, 4);
-        // DD(sl, "GPIOC_ODR = 0x%08x", read_uint32(sl->q_buf, 0));
+        // DD(sl, "GPIOC_ODR = 0x%08x", stlink_read_uint32(sl->q_buf, 0));
         usleep(100 * 1000);
 
         memset(sl->q_buf, 0, sizeof(sl->q_buf));
@@ -115,7 +128,7 @@ int32_t main(void) { // main() ripped out of old stlink-hw.c
         usleep(100 * 1000);
     }
 
-    write_uint32(sl->q_buf, io_conf); // set old state
+    stlink_write_uint32(sl->q_buf, io_conf); // set old state
 #endif
 
 #if 0

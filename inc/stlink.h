@@ -20,10 +20,11 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#include <stm32.h>
-#include <stm32_flash.h>
+#include "stlink_api.h"
+#include "stm32.h"
+#include "stm32_flash.h"
 
-#include <version.h>
+#include "version.h"
 
 
 #ifdef __cplusplus
@@ -168,6 +169,12 @@ enum target_state {
 #define C_BUF_LEN                             32
 
 /**
+ * Maximum amount of RCC registers that are used for enabling DMAs (internal),
+ * see flash_loader_t::rcc_dma_bkp and stlink_t::rcc_dma_bkp_ext
+ */
+#define RCC_DMA_BKP_COUNT_MAX                  2
+
+/**
  * Core registers of the target.
  * Filled by stlink_read_all_regs(), stlink_read_reg(), stlink_read_unsupported_reg()
  * and stlink_read_all_unsupported_regs().
@@ -194,11 +201,14 @@ typedef uint32_t stm32_addr_t;
  * State of a flash loader running in the SRAM of the target.
  * Filled by stlink_flashloader_start(), used by stlink_flashloader_write() and
  * stlink_flashloader_stop(). The caller only provides the storage.
+ * @note The layout is the one of v1.9.0, because applications allocate this
+ *       structure. Targets that enable their DMAs in more than one RCC register
+ *       keep the backup of the further registers in stlink_t::rcc_dma_bkp_ext.
  */
 typedef struct flash_loader {
     stm32_addr_t loader_addr; ///< loader sram addr
     stm32_addr_t buf_addr;    ///< buffer sram address
-    uint32_t rcc_dma_bkp;     ///< backup RCC DMA enable state
+    uint32_t rcc_dma_bkp;     ///< backup of the DMA enable bits of the first RCC register
     uint32_t iwdg_kr;         ///< IWDG key register address
 } flash_loader_t;
 
@@ -263,8 +273,9 @@ enum run_type {
 /**
  * Handle of an open ST-LINK device and its target.
  * Created by stlink_open_usb(), stlink_open_remote() or stlink_probe_usb(),
- * released by stlink_close(). The structure is public for historical reasons,
- * see struct _stlink for the fields applications use today.
+ * released by stlink_close(). The structure is public for historical reasons;
+ * applications read the target description with the functions of
+ * @ref api_target_info instead of the fields, see struct _stlink.
  */
 typedef struct _stlink stlink_t;
 
@@ -318,11 +329,15 @@ typedef void (*stlink_progress_handler_t)(stlink_t *sl, void *user, const struct
 /**
  * Handle of an open ST-LINK device and its target (see stlink_t).
  *
- * Applications currently read the target description (flash_*, sram_*,
- * option_*, otp_*, chip_id, core_id, version, serial) directly from here, and
- * the memory functions transfer their data through q_buf. All other fields
- * are internal. Applications set verbose and opt after opening the device;
- * they must not modify the other fields.
+ * Applications read the target description (chip_id, core_id, flash_type,
+ * flash_base, flash_size, flash_pgsz, sram_*, sys_*, option_*, otp_*,
+ * chip_flags, serial, max_trace_freq, core_stat, version) with the functions
+ * of @ref api_target_info, e.g. stlink_get_flash_size() for flash_size, and
+ * set verbose, opt and flash_size with stlink_set_verbose(),
+ * stlink_set_skip_erased_tail() and stlink_set_flash_size(). Accessing these
+ * fields directly still works for compatibility with earlier versions. The
+ * memory functions transfer their data through q_buf. All other fields are
+ * internal; applications must not modify them.
  */
 struct _stlink {
     struct _stlink_backend *backend; ///< backend implementing the device access (internal)
@@ -383,10 +398,20 @@ struct _stlink {
     /* Progress reporting, set by stlink_set_progress_handler() */
     stlink_progress_handler_t progress_handler; ///< see stlink_set_progress_handler()
     void *progress_user;                        ///< see stlink_set_progress_handler()
+
+    /* Flash loader state that does not fit into flash_loader_t (layout of v1.9.0) */
+    uint32_t rcc_dma_bkp_ext[RCC_DMA_BKP_COUNT_MAX - 1];
+    ///< backup of the DMA enable bits of the RCC registers after the first one
+    ///< (see flash_loader_t::rcc_dma_bkp), set by stlink_flashloader_start() (internal)
+
+    /* Error reporting, see stlink_error.h */
+    int32_t last_error;
+    ///< category of the last error detected on this handle (enum stlink_error), read it with
+    ///< stlink_last_error(), reset it with stlink_clear_error() (internal)
 };
 
 
-/* === Declaration of functions defined in common_legacy.c === */
+/* === Declaration of functions defined in adapter.c, target.c, device.c, ihex.c and file_io.c === */
 
 /**
  * @addtogroup api_device
@@ -402,6 +427,7 @@ struct _stlink {
  *
  * @param sl device handle, NULL is ignored. Invalid after the call.
  */
+STLINK_API
 void stlink_close(stlink_t *sl);
 
 /** @} */
@@ -426,6 +452,7 @@ void stlink_close(stlink_t *sl);
  * @param sl device handle
  * @return   0 on success, -1 if the version could not be read
  */
+STLINK_API
 int32_t stlink_version(stlink_t *sl);
 
 /**
@@ -434,6 +461,7 @@ int32_t stlink_version(stlink_t *sl);
  * @return   STLINK_DEV_DFU_MODE, STLINK_DEV_MASS_MODE, STLINK_DEV_DEBUG_MODE, or
  *           STLINK_DEV_UNKNOWN_MODE if the mode is unknown or could not be read
  */
+STLINK_API
 int32_t stlink_current_mode(stlink_t *sl);
 
 /**
@@ -441,6 +469,7 @@ int32_t stlink_current_mode(stlink_t *sl);
  * @param sl device handle
  * @return   0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_enter_swd_mode(stlink_t *sl);
 
 /**
@@ -455,6 +484,7 @@ int32_t stlink_enter_swd_mode(stlink_t *sl);
  * @param sl device handle
  * @return   0 on success or if the ST-LINK was not in debug mode, -1 on error
  */
+STLINK_API
 int32_t stlink_exit_debug_mode(stlink_t *sl);
 
 /**
@@ -463,6 +493,7 @@ int32_t stlink_exit_debug_mode(stlink_t *sl);
  * @param sl device handle
  * @return   0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_exit_dfu_mode(stlink_t *sl);
 
 /**
@@ -472,13 +503,15 @@ int32_t stlink_exit_dfu_mode(stlink_t *sl);
  * Only supported if the ST-LINK has STLINK_F_HAS_SWD_SET_FREQ (ST-LINK/V2 from
  * firmware J22, STLINK-V3). The open functions set the frequency given to them.
  *
- * @warning The legacy ST-LINK/V1 backend (stlink_v1_open()) does not implement
- *          it; the call then dereferences a NULL pointer.
+ * The legacy ST-LINK/V1 backend (stlink_v1_open()) does not implement it; the
+ * call then returns -1.
  *
  * @param sl       device handle
  * @param freq_khz frequency in kHz, 0 selects the default (1800 kHz on V2, 1000 kHz on V3)
- * @return         0 on success, -1 on error or if the ST-LINK does not support it
+ * @return         0 on success, -1 on error or if the ST-LINK or the backend does
+ *                 not support it
  */
+STLINK_API
 int32_t stlink_set_swdclk(stlink_t *sl, int32_t freq_khz);
 
 /**
@@ -491,6 +524,7 @@ int32_t stlink_set_swdclk(stlink_t *sl, int32_t freq_khz);
  * @return   the voltage in mV (0 if the ST-LINK reports an invalid reading), or -1
  *           on error or if the ST-LINK cannot measure it
  */
+STLINK_API
 int32_t stlink_target_voltage(stlink_t *sl);
 
 /** @} */
@@ -515,13 +549,14 @@ int32_t stlink_target_voltage(stlink_t *sl);
  * @return        0 on success, -1 if SWD mode could not be entered or the target could
  *                not be identified (see stlink_load_device_params())
  */
+STLINK_API
 int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect);
 
 /**
  * Identify the target and load its parameters.
  *
  * Reads the core id, selects the access port of the CPU, reads the chip id and
- * looks it up in the chip database (see init_chipids()). Fills the target
+ * looks it up in the chip database (see stlink_init_chipids()). Fills the target
  * description in @p sl: chip_id, flash_type, flash_base, flash_size,
  * flash_pgsz, sram_base, sram_size, option_base, option_size, otp_base,
  * otp_size, sys_base, sys_size and chip_flags.
@@ -535,6 +570,7 @@ int32_t stlink_target_connect(stlink_t *sl, enum connect_type connect);
  *           stlink_t::flash_size is 0), -1 if the chip id could not be read or is
  *           not in the chip database
  */
+STLINK_API
 int32_t stlink_load_device_params(stlink_t *sl);
 
 /**
@@ -542,6 +578,7 @@ int32_t stlink_load_device_params(stlink_t *sl);
  * @param sl device handle
  * @return   0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_core_id(stlink_t *sl);
 
 /**
@@ -550,6 +587,7 @@ int32_t stlink_core_id(stlink_t *sl);
  * @param cpuid receives the decoded register, all fields 0 on error
  * @return      0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_cpu_id(stlink_t *sl, cortex_m3_cpuid_t *cpuid);
 
 /**
@@ -557,6 +595,7 @@ int32_t stlink_cpu_id(stlink_t *sl, cortex_m3_cpuid_t *cpuid);
  * @param sl device handle
  * @return   0 on success, -1 on error (with the USB backend stlink_t::core_stat is then TARGET_UNKNOWN)
  */
+STLINK_API
 int32_t stlink_status(stlink_t *sl);
 
 /**
@@ -565,6 +604,7 @@ int32_t stlink_status(stlink_t *sl);
  * @param sl device handle
  * @return   true if the core is halted, false if it runs or the state could not be read
  */
+STLINK_API
 bool stlink_is_core_halted(stlink_t *sl);
 
 /**
@@ -572,13 +612,15 @@ bool stlink_is_core_halted(stlink_t *sl);
  *
  * Also freezes the watchdogs while the core is halted (DBGMCU), so the target
  * is not reset by them during a debug session: the independent and the window
- * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, WB and WL, the
- * independent watchdog on STM32H7. On STM32WB0, which has no such freeze bit,
- * the watchdog is disabled instead. Other families are left unchanged.
+ * watchdog on STM32F0, F1, F2, F3, F4, F7, G0, G4, L0, L1, L4, L5, U3, U5, WB
+ * and WL, the independent watchdog on STM32H7. On STM32WB0, which has no such
+ * freeze bit, the watchdog is disabled instead. Other families are left
+ * unchanged.
  *
  * @param sl device handle
  * @return   0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_force_debug(stlink_t *sl);
 
 /**
@@ -586,11 +628,14 @@ int32_t stlink_force_debug(stlink_t *sl);
  *
  * Sets the Thumb bit in xPSR first if it is cleared, as Cortex-M cores cannot
  * execute ARM code (an invalid vector table would otherwise lead to a fault).
+ * If xPSR cannot be read or written, this correction is skipped with a warning
+ * and the core is started anyway.
  *
  * @param sl   device handle
  * @param type RUN_NORMAL, or RUN_FLASH_LOADER to keep interrupts masked
- * @return     0 on success, -1 on error
+ * @return     0 on success, -1 on error (of the run command)
  */
+STLINK_API
 int32_t stlink_run(stlink_t *sl, enum run_type type);
 
 /**
@@ -598,6 +643,7 @@ int32_t stlink_run(stlink_t *sl, enum run_type type);
  * @param sl device handle
  * @return   0 on success, -1 on error
  */
+STLINK_API
 int32_t stlink_step(stlink_t *sl);
 
 /**
@@ -611,13 +657,18 @@ int32_t stlink_step(stlink_t *sl);
  *             e.g. NRST not connected) fall back to a software reset, otherwise
  *             wait up to 500 ms for the core to leave reset;
  *             RESET_HARD: pulse NRST (if STLINK_F_HAS_NRST) and send the system
- *             reset command of the ST-LINK, without any check;
+ *             reset command of the ST-LINK, without checking that a reset
+ *             occurred;
  *             RESET_SOFT: software reset via AIRCR.SYSRESETREQ;
  *             RESET_SOFT_AND_HALT: software reset with the core halted at the
  *             reset vector
- * @return     0 on success (always for RESET_HARD), -1 if the core is still in
- *             reset after 500 ms (RESET_AUTO) or the software reset failed
+ * @return     0 on success, -1 for an unknown @p type (nothing is done then),
+ *             if NRST could not be released (RESET_AUTO, RESET_HARD), if the
+ *             core is still in reset after 500 ms (RESET_AUTO) or the software
+ *             reset failed. Other failed accesses during the reset are logged
+ *             as warnings.
  */
+STLINK_API
 int32_t stlink_reset(stlink_t *sl, enum reset_type type);
 
 /**
@@ -628,6 +679,7 @@ int32_t stlink_reset(stlink_t *sl, enum reset_type type);
  * @param sl   device handle
  * @param addr new program counter
  */
+STLINK_API
 void stlink_run_at(stlink_t *sl, stm32_addr_t addr);
 
 /** @} */
@@ -648,6 +700,7 @@ void stlink_run_at(stlink_t *sl, stm32_addr_t addr);
  * @param flashaddr address in flash
  * @return          the page or sector size in bytes
  */
+STLINK_API
 uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr);
 
 /**
@@ -655,6 +708,7 @@ uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr);
  * @param sl device handle
  * @return   0x00 for STM32L0/L1, 0xff for all other devices
  */
+STLINK_API
 uint8_t stlink_get_erased_pattern(stlink_t *sl);
 
 /** @} */
@@ -671,17 +725,24 @@ uint8_t stlink_get_erased_pattern(stlink_t *sl);
  * stlink_read_mem32() and writes a raw binary file or an Intel HEX file. An
  * existing file is overwritten.
  *
- * @bug @p size is limited to stlink_t::flash_size, even if @p addr is not in
- *      flash, and the last chunk is written to the file rounded up to a
- *      multiple of 4 bytes, so the file can be up to 3 bytes longer than @p size.
+ * If @p addr is in the flash (stlink_t::flash_base up to flash_base +
+ * stlink_t::flash_size), the range ends at the end of the flash at the latest.
+ * Any other range, e.g. in SRAM or system memory, is read with exactly @p size
+ * bytes. The file holds exactly the bytes of the range: the last chunk is read
+ * on the target rounded up to a multiple of 4 bytes, but the extra bytes are
+ * not written.
  *
  * @param sl      device handle
  * @param path    file to write
  * @param is_ihex write Intel HEX instead of raw binary
  * @param addr    first address to read, should be word aligned
- * @param size    number of bytes, 0 reads the whole flash size
- * @return        0 on success, -1 on a file error (failed reads on the target are not detected)
+ * @param size    number of bytes; 0 reads from @p addr to the end of the flash
+ *                (the whole flash for @p addr = flash_base) and is an error if
+ *                @p addr is not in the flash
+ * @return        0 on success, -1 on a file error, an invalid range or a failed
+ *                read (see stlink_read_mem32() for the errors it detects)
  */
+STLINK_API
 int32_t stlink_fread(stlink_t* sl, const char* path, bool is_ihex, stm32_addr_t addr, uint32_t size);
 
 /**
@@ -695,8 +756,10 @@ int32_t stlink_fread(stlink_t* sl, const char* path, bool is_ihex, stm32_addr_t 
  * @param sl   device handle
  * @param path binary file to write
  * @param addr destination address in SRAM, word aligned
- * @return     0 on success, -1 on error (range, mapping, verification)
+ * @return     0 on success, -1 on error (range, mapping, transfer,
+ *             verification); the core is not started then
  */
+STLINK_API
 int32_t stlink_fwrite_sram(stlink_t *sl, const char* path, stm32_addr_t addr);
 
 /**
@@ -704,14 +767,17 @@ int32_t stlink_fwrite_sram(stlink_t *sl, const char* path, stm32_addr_t addr);
  *
  * Writes @p length bytes to @p addr, then sets the program counter to the word
  * at @p addr + 4 (the reset vector of a vector table at @p addr) and runs the
- * core. The written data is not verified, and transfer errors are not detected.
+ * core. The written data is not verified, but failed transfers are detected.
  *
  * @param sl     device handle
  * @param data   data to write
  * @param length number of bytes
  * @param addr   destination address in SRAM, word aligned
- * @return       0 on success, -1 if the range is not inside the SRAM or @p addr is unaligned
+ * @return       0 on success, -1 if the range is not inside the SRAM, @p addr is
+ *               unaligned or a write to the target failed; the core is not
+ *               started then
  */
+STLINK_API
 int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t* data, uint32_t length, stm32_addr_t addr);
 
 /**
@@ -720,9 +786,9 @@ int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t* data, uint32_t length, stm32_a
  * The image covers the lowest to the highest address of the data records; gaps
  * are filled with @p erased_pattern. Supported record types: data (00), end of
  * file (01), extended linear address (04) and start linear address (05, ignored).
- * Segment address records (02, 03) are rejected.
- *
- * @bug A file with a single data byte is rejected ("No data found").
+ * Segment address records (02, 03) are rejected. Data records of length 0 are
+ * ignored; a file without data, a record beyond the 32 bit address space and
+ * an image of 4 GiB are rejected.
  *
  * @param path           Intel HEX file
  * @param erased_pattern fill value for gaps, see stlink_get_erased_pattern()
@@ -732,6 +798,7 @@ int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t* data, uint32_t length, stm32_a
  * @param begin          receives the address of the first byte of the image
  * @return               0 on success, -1 on error (file, format, checksum, memory)
  */
+STLINK_API
 int32_t stlink_parse_ihex(const char* path, uint8_t erased_pattern, uint8_t* *mem, uint32_t* size, uint32_t* begin);
 
 /** @} */
@@ -766,7 +833,8 @@ void stlink_print_data(stlink_t *sl);
 
 /**
  * Copy a data block into the buffer of a running flash loader.
- * Pads the block with 0xff from @p size to @p padded_size.
+ * Pads the block from @p size to @p padded_size with the erased value of the
+ * flash (stlink_get_erased_pattern()).
  * @param sl          device handle
  * @param fl          flash loader, see stlink_flashloader_start()
  * @param buf         data
@@ -779,6 +847,256 @@ int32_t stlink_write_buffer_to_sram(stlink_t *sl, flash_loader_t* fl, const uint
 /** @} */
 /** @endcond */
 
+/* === Declaration of functions defined in target_info.c === */
+
+/**
+ * @addtogroup api_target_info
+ * @{
+ */
+
+/**
+ * @brief  Chip id of the target (stlink_t::chip_id).
+ * @param  sl device handle, may be NULL
+ * @retval the 12 bit device id (DBGMCU_IDCODE), one of the STM32_CHIPID_*
+ *         values, as read by stlink_load_device_params(); 0 if @p sl is NULL
+ *         or the chip id has not been read
+ */
+STLINK_API
+uint32_t stlink_get_chip_ID(const stlink_t *sl);
+
+/**
+ * @brief  Id of the debug port of the target (stlink_t::core_id).
+ * @param  sl device handle, may be NULL
+ * @retval the CPUTAPID read by stlink_core_id() (called by
+ *         stlink_load_device_params()), e.g. STM32_CORE_ID_M4_r0p1_SWD;
+ *         0 if @p sl is NULL or it has not been read
+ */
+STLINK_API
+uint32_t stlink_get_core_ID(const stlink_t *sl);
+
+/**
+ * @brief  Flash type of the target (stlink_t::flash_type).
+ * @param  sl device handle, may be NULL
+ * @retval the flash type from the chip database, set by
+ *         stlink_load_device_params(); STM32_FLASH_TYPE_UNKNOWN if @p sl is
+ *         NULL or the target has not been identified
+ */
+STLINK_API
+enum stm32_flash_type stlink_get_flash_type(const stlink_t *sl);
+
+/**
+ * @brief  Start address of the flash of the target (stlink_t::flash_base).
+ * @param  sl device handle, may be NULL
+ * @retval STM32_FLASH_BASE (STM32WB0: STM32WB0_FLASH_BASE), set by
+ *         stlink_load_device_params(); the secure alias after
+ *         stlink_flash_secure_enable(); 0 if @p sl is NULL
+ */
+STLINK_API
+stm32_addr_t stlink_get_flash_base(const stlink_t *sl);
+
+/**
+ * @brief  Size of the flash of the target (stlink_t::flash_size).
+ * @param  sl device handle, may be NULL
+ * @retval the size in bytes, read from the target by
+ *         stlink_load_device_params() or set by stlink_set_flash_size();
+ *         0 if @p sl is NULL or the flash of the target is unknown
+ * @note   0 on an open handle means that the target was not identified, e.g.
+ *         an unknown flash type (see stlink_load_device_params()).
+ */
+STLINK_API
+uint32_t stlink_get_flash_size(const stlink_t *sl);
+
+/**
+ * @brief  Flash page size of the target (stlink_t::flash_pgsz).
+ * @param  sl device handle, may be NULL
+ * @retval the page size in bytes from the chip database, set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL
+ * @note   On devices with sectors of different size (STM32F2, F4, F7) this is
+ *         the size of the sector last calculated by stlink_calculate_pagesize(),
+ *         which the flash functions call for each sector.
+ */
+STLINK_API
+uint32_t stlink_get_flash_pagesize(const stlink_t *sl);
+
+/**
+ * @brief  Start address of the SRAM of the target (stlink_t::sram_base).
+ * @param  sl device handle, may be NULL
+ * @retval STM32_SRAM_BASE, set by stlink_load_device_params(); 0 if @p sl is NULL
+ */
+STLINK_API
+stm32_addr_t stlink_get_SRAM_base(const stlink_t *sl);
+
+/**
+ * @brief  Size of the SRAM of the target (stlink_t::sram_size).
+ * @param  sl device handle, may be NULL
+ * @retval the size in bytes, set by stlink_load_device_params(); 0 if @p sl is NULL
+ */
+STLINK_API
+uint32_t stlink_get_SRAM_size(const stlink_t *sl);
+
+/**
+ * @brief  Start address of the system memory (bootloader ROM) of the target (stlink_t::sys_base).
+ * @param  sl device handle, may be NULL
+ * @retval the address from the chip database (bootrom_base), set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL
+ */
+STLINK_API
+stm32_addr_t stlink_get_system_memory_base(const stlink_t *sl);
+
+/**
+ * @brief  Size of the system memory (bootloader ROM) of the target (stlink_t::sys_size).
+ * @param  sl device handle, may be NULL
+ * @retval the size in bytes from the chip database (bootrom_size), set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL
+ */
+STLINK_API
+uint32_t stlink_get_system_memory_size(const stlink_t *sl);
+
+/**
+ * @brief  Address of the option bytes of the target (stlink_t::option_base).
+ * @param  sl device handle, may be NULL
+ * @retval the address from the chip database, set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL or the target has no
+ *         option bytes in the chip database
+ */
+STLINK_API
+stm32_addr_t stlink_get_option_base(const stlink_t *sl);
+
+/**
+ * @brief  Size of the option bytes of the target (stlink_t::option_size).
+ * @param  sl device handle, may be NULL
+ * @retval the size in bytes from the chip database, set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL
+ */
+STLINK_API
+uint32_t stlink_get_option_size(const stlink_t *sl);
+
+/**
+ * @brief  Start address of the OTP area of the target (stlink_t::otp_base).
+ * @param  sl device handle, may be NULL
+ * @retval the address from the chip database, set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL or the target has no
+ *         OTP area in the chip database
+ */
+STLINK_API
+stm32_addr_t stlink_get_OTP_base(const stlink_t *sl);
+
+/**
+ * @brief  Size of the OTP area of the target (stlink_t::otp_size).
+ * @param  sl device handle, may be NULL
+ * @retval the size in bytes from the chip database, set by
+ *         stlink_load_device_params(); 0 if @p sl is NULL
+ */
+STLINK_API
+uint32_t stlink_get_OTP_size(const stlink_t *sl);
+
+/**
+ * @brief  Additional features of the target (stlink_t::chip_flags).
+ * @param  sl device handle, may be NULL
+ * @retval CHIP_F_* bits from the chip database, set by
+ *         stlink_load_device_params(), which also determines
+ *         CHIP_F_HAS_DUAL_BANK from the flash size and option bytes on some
+ *         devices; 0 if @p sl is NULL
+ */
+STLINK_API
+uint32_t stlink_get_chip_flags(const stlink_t *sl);
+
+/**
+ * @brief  Serial number of the ST-LINK (stlink_t::serial).
+ * @param  sl device handle, may be NULL
+ * @retval the serial number as NUL terminated hex string (at most
+ *         STLINK_SERIAL_LENGTH characters), stored in the handle and valid
+ *         until stlink_close(); an empty string if @p sl is NULL. Never NULL.
+ */
+STLINK_API
+const char *stlink_get_serial(const stlink_t *sl);
+
+/**
+ * @brief  Maximum SWO trace frequency of the ST-LINK (stlink_t::max_trace_freq).
+ * @param  sl device handle, may be NULL
+ * @retval the frequency in Hz (STLINK_V2_MAX_TRACE_FREQUENCY or
+ *         STLINK_V3_MAX_TRACE_FREQUENCY), set by stlink_version() (with
+ *         stlink_open_remote(): from the handshake); 0 if the ST-LINK has no
+ *         STLINK_F_HAS_TRACE or @p sl is NULL
+ */
+STLINK_API
+uint32_t stlink_get_max_trace_frequency(const stlink_t *sl);
+
+/**
+ * @brief  State of the core, as last read by stlink_status() (stlink_t::core_stat).
+ * @param  sl device handle, may be NULL
+ * @retval the state stored in the handle, without accessing the target: call
+ *         stlink_status() first to read the current state; TARGET_UNKNOWN if
+ *         @p sl is NULL
+ */
+STLINK_API
+enum target_state stlink_get_core_state(const stlink_t *sl);
+
+/**
+ * @brief  Copy the version and features of the ST-LINK (stlink_t::version).
+ * @param  sl      device handle, may be NULL
+ * @param  version receives a copy of the version read by stlink_version()
+ *                 (called by stlink_open_usb(); from the handshake with
+ *                 stlink_open_remote()); all fields 0 if @p sl is NULL.
+ *                 May be NULL, then nothing is copied.
+ * @retval 0 on success, -1 if @p sl or @p version is NULL
+ */
+STLINK_API
+int32_t stlink_get_version(const stlink_t *sl, stlink_version_t *version);
+
+/**
+ * @brief  Set the verbosity of the debug output of a device (stlink_t::verbose).
+ * @param  sl      device handle, may be NULL
+ * @param  verbose 0 (the value after stlink_open_usb() and stlink_open_remote())
+ *                 or a log level (UERROR, UWARN, UINFO, UDEBUG) as set by the
+ *                 tools. With 1 or more the progress of the flash functions
+ *                 that is only shown in verbose mode is printed to stdout
+ *                 (without a progress handler, see stlink_set_progress_handler());
+ *                 with UDEBUG the data read from the target is logged at
+ *                 debug level. The log level itself is set by
+ *                 stlink_log_set_level().
+ * @retval 0 on success, -1 if @p sl is NULL
+ */
+STLINK_API
+int32_t stlink_set_verbose(stlink_t *sl, int32_t verbose);
+
+/**
+ * @brief  Skip trailing erased bytes when writing the flash (stlink_t::opt, st-flash --opt).
+ * @param  sl     device handle, may be NULL
+ * @param  enable true: stlink_mwrite_flash() and stlink_fwrite_flash() do not
+ *                write the bytes at the end of the data that equal the erased
+ *                value (stlink_get_erased_pattern()), rounded down to whole
+ *                words; false (default): all bytes are written
+ * @retval 0 on success, -1 if @p sl is NULL
+ * @note   The skipped bytes are not written, and flash pages that hold only
+ *         skipped bytes are not erased either (SECTION_ERASE erases the pages
+ *         of the written data), so old content can remain there. That is why
+ *         it is off by default.
+ */
+STLINK_API
+int32_t stlink_set_skip_erased_tail(stlink_t *sl, bool enable);
+
+/**
+ * @brief  Override the flash size of the target (stlink_t::flash_size, st-flash --flash=).
+ * @param  sl         device handle, may be NULL
+ * @param  flash_size flash size in bytes to use instead of the one read from
+ *                    the target, e.g. for a target reporting less flash than it
+ *                    has (STM32F103C8 with 128 KiB)
+ * @retval 0 on success, -1 if @p sl is NULL, @p flash_size is 0, or
+ *         stlink_t::flash_base + @p flash_size exceeds 0xffffffff;
+ *         stlink_t::flash_size is unchanged then
+ * @note   Call it after the target has been identified: stlink_load_device_params()
+ *         (also called by stlink_target_connect()) reads the size again. The
+ *         size bounds the address range accepted by the flash erase and write
+ *         functions and the flash range of stlink_fread(); on dual bank
+ *         devices the second bank is taken to start at half of it. The flash
+ *         of the target is not changed.
+ */
+STLINK_API
+int32_t stlink_set_flash_size(stlink_t *sl, uint32_t flash_size);
+
+/** @} */
+
 /* === Declaration of functions defined in progress.c === */
 
 /**
@@ -788,7 +1106,27 @@ int32_t stlink_write_buffer_to_sram(stlink_t *sl, flash_loader_t* fl, const uint
  * @param handler function receiving the progress, NULL restores the output on stdout
  * @param user    pointer passed to every call of the handler
  */
+STLINK_API
 void stlink_set_progress_handler(stlink_t *sl, stlink_progress_handler_t handler, void *user);
+
+/* === Declaration of functions defined in helper.c === */
+
+/**
+ * @brief  Version of the stlink library in use at run time.
+ * @ingroup api_version
+ * @note   STLINK_VERSION and STLINK_VERSION_MAJOR, _MINOR and _PATCH (version.h)
+ *         give the version of the headers an application was compiled with.
+ *         This function gives the version of the library actually linked,
+ *         which can differ when the shared library is replaced.
+ * @param  major receives the major version number; NULL if not needed
+ * @param  minor receives the minor version number; NULL if not needed
+ * @param  patch receives the patch version number; NULL if not needed
+ * @retval the version string of the library build (STLINK_VERSION, e.g. "1.9.1",
+ *         or a git description such as "1.9.0-75-gc5685d2d"); a string constant,
+ *         not to be freed
+ */
+STLINK_API
+const char *stlink_lib_version(uint32_t *major, uint32_t *minor, uint32_t *patch);
 
 #ifdef __cplusplus
 }

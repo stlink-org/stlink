@@ -99,6 +99,16 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     ## Add package changelog in rpm-specific format
     set(CPACK_RPM_CHANGELOG_FILE "${CMAKE_SOURCE_DIR}/cmake/packaging/rpm/changelog")
 
+    ## Exclude system directories from the package file list
+    # The udev rules are installed to /lib/udev/rules.d. Without this exclusion CPack lists
+    # the parent directories as owned by this package. Where the distribution ships /lib as
+    # a symlink to usr/lib (e.g. AlmaLinux), the installation then fails with a file conflict.
+    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+        "/lib"
+        "/lib/udev"
+        "/lib/udev/rules.d"
+        )
+
 else ()
     # No package configuration on other platforms ...
 endif()

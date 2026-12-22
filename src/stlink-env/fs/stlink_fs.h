@@ -19,6 +19,10 @@
 #include <stddef.h>
 
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 #define CHIP_FILE_EXT ".chip"
 
 /**
@@ -31,11 +35,15 @@
 bool stlink_exe_dir(char *buf, size_t len);
 
 /**
- * Read every chip description file (*.chip) in a directory, see init_chipids().
+ * Read every chip description file (*.chip) in a directory, see stlink_init_chipids().
  * @ingroup api_internal
  * @param dir the directory
  * @return    false if it held none, including when @p dir cannot be read at all
  */
 bool search_for_chips(const char *dir);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STLINK_FS_H
