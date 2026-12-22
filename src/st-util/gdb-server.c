@@ -856,6 +856,15 @@ static int32_t flash_populate(stm32_addr_t addr, uint8_t* data, uint32_t length)
     return (0);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Erase and program the blocks collected by vFlashErase and vFlashWrite (vFlashDone).
+  * @param  sl Pointer to the stlink context
+  * @param  st State of st-util (connection mode)
+  * @retval 0 on success, -1 if the reset, the erase or the programming fails
+  * @note   The blocks are released in any case. stlink_flashloader_stop() is called after a failed
+  *         start or write as well: it locks the flash and restores the DMA and the interrupts.
+  */
 static int32_t flash_go(stlink_t *sl, st_state_t *st) {
     int32_t error = -1;
     int32_t ret;
@@ -890,7 +899,10 @@ static int32_t flash_go(stlink_t *sl, st_state_t *st) {
     }
 
     ret = stlink_flashloader_start(sl, &fl);
-    if(ret) { goto error; }
+    if(ret) {
+        stlink_flashloader_stop(sl, &fl);
+        goto error;
+    }
 
     for(struct flash_block* fb = flash_root; fb; fb = fb->next) {
         ILOG("flash_do: block %08x -> %04x\n", fb->addr, fb->length);
@@ -904,7 +916,10 @@ static int32_t flash_go(stlink_t *sl, st_state_t *st) {
             ILOG("flash_do: page %08x\n", page);
             uint32_t len = (length > FLASH_PAGE) ? (uint32_t) FLASH_PAGE : length;
             ret = stlink_flashloader_write(sl, &fl, page, fb->data + (page - fb->addr), len);
-            if(ret) { goto error; }
+            if(ret) {
+                stlink_flashloader_stop(sl, &fl);
+                goto error;
+            }
         }
     }
 
@@ -1557,6 +1572,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
                 if(status < 0) {
                     ELOG("cannot check for int: %d\n", status);
+                    free(packet);
                     close_socket(client);
                     return (1);
                 }
@@ -1581,7 +1597,10 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
                     ret = stlink_read_all_regs (sl, &reg);
 
-                    if(ret) { DLOG("Semihost: read_all_regs failed\n"); }
+                    if(ret) {
+                        DLOG("Semihost: read_all_regs failed\n");
+                        break; // reg holds no values
+                    }
 
                     // read PC
                     pc = reg.r[15];
@@ -1658,6 +1677,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             break;
 
         case 'g':
+            memset(&regp, 0, sizeof(regp)); // the registers are zero if they cannot be read
             ret = stlink_read_all_regs(sl, &regp);
 
             if(ret) { DLOG("g packet: read_all_regs failed\n"); }
@@ -1680,6 +1700,8 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             char *end = parse_hex(&packet[1], &id); // "p n"
             uint32_t myreg = 0xDEADDEAD;
             bool reg_8bit = false; // control, faultmask, basepri, primask: bitsize 8 in target_description
+
+            memset(&regp, 0, sizeof(regp)); // the register is zero if it cannot be read
 
             if(end == NULL || *end != '\0') {
                 ret = 1;
@@ -1988,9 +2010,9 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             } else {
                 sl = stlink_open_usb(st->logging_level, st->connect_mode, st->serialnumber, st->freq);
             }
-            if(sl == NULL || stlink_get_chip_id(sl) == STM32_CHIPID_UNKNOWN) { cleanup(0); }
+            connected_stlink = sl; // set before cleanup(), which must not use the closed handle
 
-            connected_stlink = sl;
+            if(sl == NULL || stlink_get_chip_id(sl) == STM32_CHIPID_UNKNOWN) { cleanup(0); }
 
             ret = stlink_force_debug(sl);
             if(ret) { DLOG("Kill: stlink_force_debug failed\n"); }
@@ -2023,6 +2045,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
         }
 
         if(critical_error) {
+            free(packet);
             close_socket(client);
             return (1);
         }

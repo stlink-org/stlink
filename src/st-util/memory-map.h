@@ -120,10 +120,6 @@ static const struct memory_map_region {
     {STM32_CHIPID_L496x_L4A6x,   "ram", 0x60000000, 0x7fffffff}, // AHB3 peripherals
     {STM32_CHIPID_L496x_L4A6x,   "rom", 0x1fff7800, 0x10},       // option bytes
     {STM32_CHIPID_L496x_L4A6x,   "rom", 0x1ffff800, 0x10},       // option bytes of bank 2
-
-    // not checked against the reference manuals yet: the entry of the former generic map
-    {STM32_CHIPID_U031xx,        "rom", 0x1ffff800, 0x10},
-    {STM32_CHIPID_U073xx_U083xx, "rom", 0x1ffff800, 0x10},
 };
 
 #endif // MEMORY_MAP_H

@@ -17,7 +17,8 @@
  * checked is that the file holds the whole buffer, also for a buffer of more
  * than 65535 bytes, which the 16 bit length of the target read truncated.
  * SYS_OPEN: the modes 0 to 11 select the console stream of ":tt", mode 12 is
- * rejected (it read behind the table of the open flags).
+ * rejected (it read behind the table of the open flags). A file name ends at the
+ * length given by the target, also if no zero follows it in the target memory.
  */
 
 
@@ -161,6 +162,32 @@ static void check_sys_open(stlink_t *sl) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         SYS_OPEN and SYS_REMOVE: the length argument ends the name; 0xffffffff is too long.
+  * @param  sl Pointer to the stlink context with the mock backend
+  * @retval None
+  * @note   The name was read up to the byte behind it and used without a terminating zero if
+  *         that byte is not zero. With the terminating zero the length 0xffffffff became 0.
+  */
+static void check_name_length(stlink_t *sl) {
+    static const char name[] = "test-semihosting.tmpX"; // the target passes the length without the X
+    uint32_t fd;
+    uint32_t ret;
+
+    memcpy(&ram[NAME - RAM_BASE], name, sizeof(name));
+    set_args(NAME, 4, (uint32_t)strlen(name) - 1);
+    CHECK(do_semihosting(sl, SEMIHOST_SYS_OPEN, ARGS, &fd) == 0 && fd != (uint32_t)-1);
+    set_args(fd, 0, 0);
+    CHECK(do_semihosting(sl, SEMIHOST_SYS_CLOSE, ARGS, &ret) == 0 && ret == 0);
+    CHECK(remove("test-semihosting.tmp") == 0);
+
+    set_args(NAME, 0, 0xffffffff);
+    CHECK(do_semihosting(sl, SEMIHOST_SYS_OPEN, ARGS, &ret) == -1 && ret == (uint32_t)-1);
+    set_args(NAME, 0xffffffff, 0);
+    CHECK(do_semihosting(sl, SEMIHOST_SYS_REMOVE, ARGS, &ret) == -1 && ret == (uint32_t)-1);
+}
+
+/**
   * @brief  Run the checks.
   * @param  None
   * @retval 0 if all checks passed, 1 otherwise
@@ -181,6 +208,7 @@ int32_t main(void) {
     check_sys_write(sl, 100);
     check_sys_write(sl, 70000); // more than 65535 bytes, less than the limit Q_BUF_LEN - 4
     check_sys_open(sl);
+    check_name_length(sl);
 
     free(sl);
 

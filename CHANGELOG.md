@@ -136,7 +136,7 @@ Fixes:
 - [st-util] Windows: st-util ends with an error if Winsock cannot be initialised, instead of calling `WSACleanup()` and returning 0 ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] A relative `STLINK_INCLUDE_PATH` given with `-D` is installed below the prefix; it was converted to an absolute path relative to the working directory, also in `stlink.pc` and the CMake package ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Chip data of STM32WB05/WB06/WB07/WB09/WL3x: system memory is 6 KiB at 0x10000000 instead of 16 KiB at address 0 (GDB ignored the memory map of st-util for these devices because of overlapping regions); STM32WB05: the SRAM size is taken from the chip description (24 KiB), it was 0 ([#1519](https://github.com/stlink-org/stlink/issues/1519))
-- [st-util] gdb memory map: RAM regions of STM32H7A3/H7B0/H7B3 (ITCM, AXI, AHB, SRD and backup SRAM) and bank 2 at 0x08100000 for dual-bank devices with less than 2 MiB of flash; backup SRAM and D2 SRAM on the AXI bus of STM32H74x/H75x; option bytes of STM32WLEx and STM32C0 at 0x1FFF7800 ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [st-util] gdb memory map: RAM regions of STM32H7A3/H7B0/H7B3 (ITCM, AXI, AHB, SRD and backup SRAM) and bank 2 at 0x08100000 for dual-bank devices with less than 2 MiB of flash; backup SRAM and D2 SRAM on the AXI bus of STM32H74x/H75x; option bytes of STM32WLEx and STM32C0 at 0x1FFF7800, of STM32U0 at 0x1FFF7000 ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Chip data: system memory size of STM32C051 (12 KiB), C071 (28 KiB) and C091/C092 (16 KiB) ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-util] vFlashErase checks a block against the flash base of the device, so that the flash of STM32WB0x/WL3x at 0x10040000 can be programmed; a block whose end address exceeds 32 bit is rejected ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] An STLINK-V3 that reports no SWD frequency: setting the SWD clock fails with `STLINK_ERR_UNSUPPORTED` instead of sending a value read from before the frequency list ([#1519](https://github.com/stlink-org/stlink/issues/1519))
@@ -145,6 +145,9 @@ Fixes:
 - [stlink-lib] No erase or programming if the flash cannot be unlocked or a flash register cannot be read; before, an undefined value was written or the wrong bank was erased, and success could be reported ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] STM32F1 XL density: the programming bit (PG) of bank 2 is cleared after programming ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] STM32L0/L1: correct programming if the flash loader cannot be written to the SRAM ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [st-util] The flash loader is finished after an error as well; no undefined register values if the registers cannot be read; no crash if the ST-LINK cannot be opened again after `k` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [st-util] Semihosting: the file name of `SYS_OPEN` and `SYS_REMOVE` ends at the length given by the target ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [stlink-gui] A binary file that is shorter than reported is no longer filled up with old data ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] `tests/write_mem.c` builds with 32 bit MinGW and `-Werror` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 
 

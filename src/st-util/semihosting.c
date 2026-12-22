@@ -38,52 +38,6 @@ static int32_t mem_read_u8(stlink_t *sl, uint32_t addr, uint8_t *data) {
     return (0);
 }
 
-#ifdef UNUSED
-/**
-  * @brief  Read a 16 bit value in host byte order from the target memory.
-  * @param  sl   Pointer to the stlink context
-  * @param  addr Target address of the value, no alignment needed
-  * @param  data Receives the value
-  * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
-  * @note   stlink_read_mem() reads the aligned words that hold the value
-  *         (4 bytes, 8 if it crosses a word boundary).
-  * @note   A failed read is logged as an error here: stlink_read_mem() logs it at
-  *         debug level only.
-  */
-static int32_t mem_read_u16(stlink_t *sl, uint32_t addr, uint16_t *data) {
-    if(sl == NULL || data == NULL) { return (-1); }
-
-    if(stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0) {
-        ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(*data), addr);
-        return (-1);
-    }
-
-    return (0);
-}
-
-/**
-  * @brief  Read a 32 bit value in host byte order from the target memory.
-  * @param  sl   Pointer to the stlink context
-  * @param  addr Target address of the value, no alignment needed
-  * @param  data Receives the value
-  * @retval 0 on success, -1 if @p sl or @p data is NULL or the read fails
-  * @note   stlink_read_mem() reads the aligned words that hold the value
-  *         (4 bytes, 8 if @p addr is not word aligned).
-  * @note   A failed read is logged as an error here: stlink_read_mem() logs it at
-  *         debug level only.
-  */
-static int32_t mem_read_u32(stlink_t *sl, uint32_t addr, uint32_t *data) {
-    if(sl == NULL || data == NULL) { return (-1); }
-
-    if(stlink_read_mem(sl, addr, (uint8_t *) data, sizeof(*data)) != 0) {
-        ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(*data), addr);
-        return (-1);
-    }
-
-    return (0);
-}
-#endif
-
 /**
   * @brief  Read a buffer from the target memory.
   * @param  sl   Pointer to the stlink context
@@ -154,6 +108,42 @@ static int32_t mem_write(stlink_t *sl, uint32_t addr, const void *data, uint32_t
  */
 #define MAX_BUFFER_SIZE (Q_BUF_LEN - 4)
 
+/**
+  * @brief  Private Helper Function
+  *         Read the file name of SYS_OPEN or SYS_REMOVE from the target memory.
+  * @param  sl   Pointer to the stlink context
+  * @param  call Name of the semihosting call, for the log
+  * @param  addr Target address of the name
+  * @param  len  Length of the name as given by the target, without the trailing zero (see ARM
+  *              semihosting specification)
+  * @retval The name, allocated with malloc(); NULL if it is longer than MAX_BUFFER_SIZE with
+  *         the trailing zero, cannot be allocated or cannot be read (logged at debug level)
+  * @note   The byte behind the name is set to zero whatever the target memory holds there, so
+  *         that the name is a string; a length of 0xffffffff is rejected as too long.
+  */
+static char *read_name(stlink_t *sl, const char *call, uint32_t addr, uint32_t len) {
+    char *name;
+
+    if(len >= MAX_BUFFER_SIZE) {
+        DLOG("Semihosting %s error: name buffer size is too big %d\n", call, len + 1);
+        return (NULL);
+    }
+
+    name = malloc(len + 1);
+
+    if(name == NULL) {
+        DLOG("Semihosting %s error: cannot allocate name buffer\n", call);
+    } else if(mem_read(sl, addr, name, len + 1) != 0) {
+        DLOG("Semihosting %s error: cannot read name from target memory\n", call);
+        free(name);
+        name = NULL;
+    } else {
+        name[len] = '\0';
+    }
+
+    return (name);
+}
+
 /* Flags for Open syscall */
 
 #ifndef O_BINARY
@@ -186,7 +176,6 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
     switch (r0) {
     case SEMIHOST_SYS_OPEN: {
         uint32_t args[3];
-        uint32_t name_address;
         uint32_t mode;
         uint32_t name_len;
         char     *name;
@@ -197,9 +186,8 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
             return (-1);
         }
 
-        name_address = args[0];
-        mode         = args[1];
-        name_len     = args[2];
+        mode     = args[1];
+        name_len = args[2];
 
         if(mode >= STLINK_ARRAY_SIZE(open_mode_flags)) {
             /* Invalid mode */
@@ -208,35 +196,16 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
             return (-1);
         }
 
-        /* Add the trailing zero that is not counted in the length argument (see
-         * ARM semihosting specification)
-         */
-        name_len += 1;
-
-        if(name_len > MAX_BUFFER_SIZE) {
-            DLOG("Semihosting SYS_OPEN error: name buffer size is too big %d\n", name_len);
-            *ret = -1;
-            return (-1);
-        }
-
-        name = malloc(name_len);
+        name = read_name(sl, "SYS_OPEN", args[0], name_len);
 
         if(name == NULL) {
-            DLOG("Semihosting SYS_OPEN error: cannot allocate name buffer\n");
             *ret = -1;
-            return (-1);
-        }
-
-        if(mem_read(sl, name_address, name, name_len) != 0) {
-            free(name);
-            *ret = -1;
-            DLOG("Semihosting SYS_OPEN error: cannot read name from target memory\n");
             return (-1);
         }
 
         DLOG("Semihosting: open('%s', (SH open mode)%d, 0644)\n", name, mode);
 
-        if (name_len == 4 && strncmp(":tt", name, 3) == 0) {
+        if (name_len == 3 && strncmp(":tt", name, 3) == 0) {
             if (mode <= 3) {
                 *ret = STDIN_FILENO;
             } else if (mode <= 7) {
@@ -394,8 +363,6 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
     }
     case SEMIHOST_SYS_REMOVE: {
         uint32_t args[2];
-        uint32_t name_address;
-        uint32_t name_len;
         char     *name;
 
         if(mem_read(sl, r1, args, sizeof(args)) != 0) {
@@ -404,33 +371,10 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
             return (-1);
         }
 
-        name_address = args[0];
-        name_len     = args[1];
-
-        /* Add the trailing zero that is not counted in the length argument (see
-         * ARM semihosting specification)
-         */
-        name_len += 1;
-
-        if(name_len > MAX_BUFFER_SIZE) {
-            DLOG("Semihosting SYS_REMOVE error: name buffer size is too big %d\n",
-                 name_len);
-            *ret = -1;
-            return (-1);
-        }
-
-        name = malloc(name_len);
+        name = read_name(sl, "SYS_REMOVE", args[0], args[1]);
 
         if(name == NULL) {
-            DLOG("Semihosting SYS_REMOVE error: cannot allocate name buffer\n");
             *ret = -1;
-            return (-1);
-        }
-
-        if(mem_read(sl, name_address, name, name_len) != 0) {
-            free(name);
-            *ret = -1;
-            DLOG("Semihosting SYS_REMOVE error: cannot read name from target memory\n");
             return (-1);
         }
 

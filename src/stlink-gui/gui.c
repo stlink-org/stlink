@@ -373,7 +373,6 @@ static gboolean stlink_gui_update_filemem_view(STlinkGUI *gui) {
   *         as too large: the read loop counts its offset in a gint.
   */
 static gpointer stlink_gui_populate_filemem_view(gpointer data) {
-    guchar buffer[MEM_READ_SIZE];
     GFile *file;
     GFileInfo *file_info;
     GInputStream *input_stream;
@@ -450,8 +449,9 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
                 n_read = (guint)size - off;
             }
 
-            if(g_input_stream_read(
-                    G_INPUT_STREAM(input_stream), &buffer, n_read, NULL, &err) == -1) {
+            gsize done = 0;
+
+            if(!g_input_stream_read_all(input_stream, memory + off, n_read, &done, NULL, &err)) {
                 stlink_gui_set_info_error_message(gui, err->message);
                 g_error_free(err);
                 g_free(memory);
@@ -460,7 +460,11 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
                 goto out_input;
             }
 
-            memcpy(memory + off, buffer, n_read);
+            if(done < n_read) { // the file became shorter
+                size = off + done;
+                break;
+            }
+
             gui->progress.fraction = (gdouble)(off + n_read) / size;
         }
 

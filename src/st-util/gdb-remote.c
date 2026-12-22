@@ -18,10 +18,21 @@
 
 static const char hex[] = "0123456789abcdef";
 
+/**
+  * @brief  Send one packet of the GDB remote protocol and wait for its acknowledgement.
+  * @param  fd   Socket of the GDB connection
+  * @param  data Packet data, NUL terminated
+  * @retval 0 on success, -2 on a socket or allocation error
+  * @note   The packet is sent again until GDB acknowledges it with '+'.
+  */
 int32_t gdb_send_packet(int32_t fd, char* data) {
     uint32_t data_length = (uint32_t) strlen(data);
     int32_t length = data_length + 4;
     char* packet = malloc(length); // '$' data (hex) '#' cksum (hex)
+
+    if(packet == NULL) {
+        return (-2);
+    }
 
     memset(packet, 0, length);
 
