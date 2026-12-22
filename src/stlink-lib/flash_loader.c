@@ -828,56 +828,6 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     return (ret);
 }
 
-static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
-    uint32_t cr_reg, x;
-
-    x = read_flash_cr(sl, bank);
-
-    if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-        cr_reg = STM32_FLASH_C0_CR;
-        x |= (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F2_F4) {
-        cr_reg = STM32_FLASH_F4_CR;
-        x |= (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F7) {
-        cr_reg = STM32_FLASH_F7_CR;
-        x |= (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
-        cr_reg = STM32_FLASH_L4_CR;
-        x &= ~STM32_FLASH_L4_CR_OPBITS;
-        x |= (1 << STM32_FLASH_L4_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
-            sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
-        x |= (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
-        cr_reg = STM32_FLASH_H5_NSCR;
-        x |= (1 << STM32_FLASH_H5_NSCR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
-               sl->flash_type == STM32_FLASH_TYPE_G4) {
-        cr_reg = STM32_FLASH_Gx_CR;
-        // RM0444/RM0440 sec. 3.3.8: PGSERR is raised if PER, MER1/MER2 or FSTPG
-        // are still set while programming (e.g. left over from a previous erase).
-        x &= ~((1u << STM32_FLASH_Gx_CR_PER) | (1u << STM32_FLASH_Gx_CR_MER1) |
-               (1u << STM32_FLASH_Gx_CR_MER2) | (1u << STM32_FLASH_Gx_CR_FSTPG));
-        x |= (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        cr_reg = STM32_FLASH_WB_CR;
-        x |= (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        cr_reg = STM32_FLASH_C5_CR;
-        x |= (1 << STM32_FLASH_C5_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        cr_reg = (bank == BANK_1) ? STM32_FLASH_H7_CR1 : STM32_FLASH_H7_CR2;
-        x |= (1 << STM32_FLASH_H7_CR_PG);
-    } else {
-        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
-        x = (1 << FLASH_CR_PG);
-    }
-
-    stlink_write_debug32(sl, cr_reg, x);
-}
-
 // Backup of an RCC register that could not be read (a backup holds DMA enable bits only)
 #define RCC_DMA_BKP_NONE UINT32_MAX
 
@@ -1450,31 +1400,16 @@ int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
         stlink_l4_sync_pempty(sl);
     }
 
-    if((sl->flash_type == STM32_FLASH_TYPE_C0) ||
-        (sl->flash_type == STM32_FLASH_TYPE_F0_F1_F3) ||
-        (sl->flash_type == STM32_FLASH_TYPE_F1_XL) ||
-        (sl->flash_type == STM32_FLASH_TYPE_F2_F4) ||
-        (sl->flash_type == STM32_FLASH_TYPE_F7) ||
-        (sl->flash_type == STM32_FLASH_TYPE_G0) ||
-        (sl->flash_type == STM32_FLASH_TYPE_G4) ||
-        (sl->flash_type == STM32_FLASH_TYPE_H7) ||
-        (sl->flash_type == STM32_FLASH_TYPE_L4) ||
-        (sl->flash_type == STM32_FLASH_TYPE_L5) ||
-        (sl->flash_type == STM32_FLASH_TYPE_U3) ||
-        (sl->flash_type == STM32_FLASH_TYPE_U5) ||
-        (sl->flash_type == STM32_FLASH_TYPE_H5) ||
-        (sl->flash_type == STM32_FLASH_TYPE_WB_WL) ||
-        (sl->flash_type == STM32_FLASH_TYPE_C5)) {
-
+    if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
+        // reset lock bits; without the current value of FLASH_PECR nothing is written to it
+        ret = lock_flash_l0(sl, get_stm32l0_flash_base(sl));
+    } else if(sl->flash_type != STM32_FLASH_TYPE_WB0 && sl->flash_type != STM32_FLASH_TYPE_UNKNOWN) {
         clear_flash_cr_pg(sl, BANK_1);
         if((sl->flash_type == STM32_FLASH_TYPE_H7 && sl->chip_flags & CHIP_F_HAS_DUAL_BANK) ||
             sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
             clear_flash_cr_pg(sl, BANK_2);
         }
         lock_flash(sl);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
-        // reset lock bits; without the current value of FLASH_PECR nothing is written to it
-        ret = lock_flash_l0(sl, get_stm32l0_flash_base(sl));
     }
 
     // enable interrupt

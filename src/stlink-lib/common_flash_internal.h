@@ -68,6 +68,15 @@ STLINK_LOCAL
 int32_t read_flash_reg(stlink_t *sl, uint32_t reg, uint32_t *val);
 
 /**
+ * @brief  Set the programming bit (PG) in the flash control register; the
+ *         counterpart of clear_flash_cr_pg() of common_flash.h.
+ * @param  sl   device handle
+ * @param  bank BANK_1 or BANK_2
+ */
+STLINK_LOCAL
+void set_flash_cr_pg(stlink_t *sl, uint32_t bank);
+
+/**
  * @brief  Unlock FLASH_PECR and the program memory of an STM32L0/L1 (PEKEY and
  *         PRGKEY sequences).
  * @param  sl        device handle

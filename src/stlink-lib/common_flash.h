@@ -70,24 +70,6 @@ uint32_t get_stm32l0_flash_base(stlink_t *sl);
 STLINK_LOCAL
 uint32_t get_stm32l5_u3_u5_flash_base(stlink_t *sl);
 
-/**
- * @brief  Address of the flash control register (NSCR or SECCR) of an STM32L5/U3/U5.
- * @note   Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
- * @param  sl device handle
- * @retval the register address
- */
-STLINK_LOCAL
-uint32_t get_stm32l5_u3_u5_flash_cr(stlink_t *sl);
-
-/**
- * @brief  Address of the flash status register (NSSR or SECSR) of an STM32L5/U3/U5.
- * @note   Depends on stlink_t::flash_secure, see stlink_flash_secure_enable().
- * @param  sl device handle
- * @retval the register address
- */
-STLINK_LOCAL
-uint32_t get_stm32l5_u3_u5_flash_sr(stlink_t *sl);
-
 /** @} */
 /** @endcond */
 

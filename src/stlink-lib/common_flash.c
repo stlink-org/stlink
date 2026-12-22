@@ -31,6 +31,154 @@
 // the slowest page/sector erase with some margin.
 #define FLASH_BUSY_TIMEOUT_MS 30000
 
+/* --- Registers and bits of the flash controllers --- */
+
+// Value of read_flash_sr() for a status register that cannot be read or does not exist
+#define FLASH_SR_UNREADABLE ((uint32_t) -1)
+
+/** Registers and bits of the flash controller of a flash type */
+struct flash_ctrl {
+    uint32_t cr;        ///< control register of bank 1, 0: none
+    uint32_t sr;        ///< status register of bank 1, 0: none (unknown flash type)
+    uint32_t sr_clr;    ///< register that clears the status flags: the status register (rc_w1) or a clear register
+    uint32_t keyr;      ///< key register of the control register, 0: the flash has no lock
+    uint32_t bank2_ofs; ///< offset of the registers of bank 2, 0: one set of registers
+    uint32_t optcr;     ///< register with the option lock bit, 0: no option bytes
+    uint32_t optkeyr;   ///< key register of the option bytes
+    uint32_t err_mask;  ///< error flags of the status register, see get_flash_sr_error_mask()
+    uint32_t wrperr;    ///< write protection error flag (mask), 0: none
+    uint32_t progerr;   ///< flag of a write to a location that is not erased (mask), 0: none
+    uint32_t pgaerr;    ///< flag of an invalid address or alignment (mask), 0: none
+    uint32_t sr_busy;   ///< busy flags (mask)
+    uint32_t cr_mer;    ///< mass erase bits (mask)
+    uint8_t cr_lock;    ///< bit number of the lock in the control register
+    uint8_t cr_pg;      ///< bit number of the programming mode
+    uint8_t cr_per;     ///< bit number of the page erase
+    uint8_t cr_strt;    ///< bit number of the start of an operation
+    uint8_t optcr_lock; ///< bit number of the option lock
+    bool optwre;        ///< the option bit enables the write access (set: unlocked) instead of locking it
+};
+
+// STM32F0/F1/F3 and the XL density devices of STM32F1, whose bank 2 has registers of its own
+#define FLASH_CTRL_F0_F1_F3                                                                                       \
+    {.cr = FLASH_CR, .sr = FLASH_SR, .sr_clr = FLASH_SR, .keyr = FLASH_KEYR, .bank2_ofs = FLASH_CR2 - FLASH_CR,  \
+     .optcr = FLASH_CR, .optkeyr = FLASH_OPTKEYR, .err_mask = FLASH_SR_ERROR_MASK,                               \
+     .wrperr = 1u << FLASH_SR_WRPRT_ERR, .progerr = 1u << FLASH_SR_PG_ERR, .sr_busy = 1u << FLASH_SR_BSY,        \
+     .cr_mer = 1u << FLASH_CR_MER, .cr_lock = FLASH_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,       \
+     .cr_strt = FLASH_CR_STRT, .optcr_lock = FLASH_CR_OPTWRE, .optwre = true}
+
+// STM32G0 and G4: G0 has more busy flags (BSY2 of bank 2, CFGBSY), see is_flash_busy()
+#define FLASH_CTRL_GX(ERR_MASK, BUSY)                                                                             \
+    {.cr = STM32_FLASH_Gx_CR, .sr = STM32_FLASH_Gx_SR, .sr_clr = STM32_FLASH_Gx_SR, .keyr = STM32_FLASH_Gx_KEYR, \
+     .optcr = STM32_FLASH_Gx_CR, .optkeyr = STM32_FLASH_Gx_OPTKEYR, .err_mask = (ERR_MASK),                      \
+     .wrperr = 1u << STM32_FLASH_Gx_SR_WRPERR, .progerr = 1u << STM32_FLASH_Gx_SR_PROGERR,                       \
+     .pgaerr = 1u << STM32_FLASH_Gx_SR_PGAERR, .sr_busy = (BUSY), .cr_mer = 1u << STM32_FLASH_Gx_CR_MER1,        \
+     .cr_lock = STM32_FLASH_Gx_CR_LOCK, .cr_pg = STM32_FLASH_Gx_CR_PG, .cr_per = STM32_FLASH_Gx_CR_PER,          \
+     .cr_strt = STM32_FLASH_Gx_CR_STRT, .optcr_lock = STM32_FLASH_Gx_CR_OPTLOCK}
+
+// STM32L5/U3/U5: the control, status and key register of the non-secure or the secure domain; the option
+// bytes are always programmed through the non-secure control register
+#define FLASH_CTRL_L5_U3_U5(CR, SR, KEYR, ERR_MASK)                                                               \
+    {.cr = (CR), .sr = (SR), .sr_clr = (SR), .keyr = (KEYR), .optcr = STM32_FLASH_L5_U3_U5_NSCR,                 \
+     .optkeyr = STM32_FLASH_L5_U3_U5_OPTKEYR, .err_mask = (ERR_MASK),                                            \
+     .wrperr = 1u << STM32_FLASH_L5_U3_U5_NSSR_NSWRPERR, .progerr = 1u << STM32_FLASH_L5_U3_U5_NSSR_NSPROGERR,   \
+     .pgaerr = 1u << STM32_FLASH_L5_U3_U5_NSSR_NSPGAERR, .sr_busy = 1u << STM32_FLASH_L5_U3_U5_NSSR_BSY,         \
+     .cr_mer = (1u << STM32_FLASH_L5_U3_U5_NSCR_NSMER1) | (1u << STM32_FLASH_L5_U3_U5_NSCR_NSMER2),              \
+     .cr_lock = STM32_FLASH_L5_U3_U5_NSCR_NSLOCK, .cr_pg = STM32_FLASH_L5_U3_U5_NSCR_NSPG,                       \
+     .cr_per = STM32_FLASH_L5_U3_U5_NSCR_NSPER, .cr_strt = STM32_FLASH_L5_U3_U5_NSCR_NSSTRT,                     \
+     .optcr_lock = STM32_FLASH_L5_U3_U5_NSCR_OPTLOCK}
+
+#define FLASH_CTRL_L5_U3_U5_NS                                                                                    \
+    FLASH_CTRL_L5_U3_U5(STM32_FLASH_L5_U3_U5_NSCR, STM32_FLASH_L5_U3_U5_NSSR, STM32_FLASH_L5_U3_U5_NSKEYR,       \
+                        STM32_FLASH_L5_U3_U5_NSSR_ERROR_MASK)
+
+// indexed by enum stm32_flash_type; an entry without registers (unknown flash type) is all 0
+static const struct flash_ctrl flash_ctrl[STM32_FLASH_TYPE_U3 + 1] = {
+    [STM32_FLASH_TYPE_C0] =
+        {.cr = STM32_FLASH_C0_CR, .sr = STM32_FLASH_C0_SR, .sr_clr = STM32_FLASH_C0_SR, .keyr = STM32_FLASH_C0_KEYR,
+         .optcr = STM32_FLASH_C0_CR, .optkeyr = STM32_FLASH_C0_OPT_KEYR, .err_mask = STM32_FLASH_C0_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_C0_SR_WRPERR, .progerr = 1u << STM32_FLASH_C0_SR_PROGERR,
+         .pgaerr = 1u << STM32_FLASH_C0_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_C0_SR_BSY, .cr_mer = 1u << FLASH_CR_MER,
+         .cr_lock = STM32_FLASH_C0_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
+         .cr_strt = STM32_FLASH_C0_CR_STRT, .optcr_lock = STM32_FLASH_C0_CR_OPTLOCK},
+    [STM32_FLASH_TYPE_F0_F1_F3] = FLASH_CTRL_F0_F1_F3,
+    [STM32_FLASH_TYPE_F1_XL] = FLASH_CTRL_F0_F1_F3,
+    [STM32_FLASH_TYPE_F2_F4] =
+        {.cr = STM32_FLASH_F4_CR, .sr = STM32_FLASH_F4_SR, .sr_clr = STM32_FLASH_F4_SR, .keyr = STM32_FLASH_F4_KEYR,
+         .optcr = STM32_FLASH_F4_OPTCR, .optkeyr = STM32_FLASH_F4_OPT_KEYR, .err_mask = STM32_FLASH_F4_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_F4_SR_WRPERR, .pgaerr = 1u << STM32_FLASH_F4_SR_PGAERR,
+         .sr_busy = 1u << STM32_FLASH_F4_SR_BSY, .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_F4_CR_LOCK,
+         .cr_pg = FLASH_CR_PG, .cr_strt = STM32_FLASH_F4_CR_STRT, .optcr_lock = STM32_FLASH_F4_OPTCR_LOCK},
+    [STM32_FLASH_TYPE_F7] =
+        {.cr = STM32_FLASH_F7_CR, .sr = STM32_FLASH_F7_SR, .sr_clr = STM32_FLASH_F7_SR, .keyr = STM32_FLASH_F7_KEYR,
+         .optcr = STM32_FLASH_F7_OPTCR, .optkeyr = STM32_FLASH_F7_OPT_KEYR, .err_mask = STM32_FLASH_F7_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_F7_SR_WRP_ERR, .progerr = 1u << STM32_FLASH_F7_SR_PGP_ERR,
+         .sr_busy = 1u << STM32_FLASH_F7_SR_BSY, .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_F7_CR_LOCK,
+         .cr_pg = FLASH_CR_PG, .cr_strt = STM32_FLASH_F7_CR_STRT, .optcr_lock = STM32_FLASH_F7_OPTCR_LOCK},
+    [STM32_FLASH_TYPE_G0] = FLASH_CTRL_GX(STM32_FLASH_G0_SR_ERROR_MASK, (1u << STM32_FLASH_Gx_SR_BSY) |
+                                          (1u << STM32_FLASH_G0_SR_BSY2) | (1u << STM32_FLASH_G0_SR_CFGBSY)),
+    [STM32_FLASH_TYPE_G4] = FLASH_CTRL_GX(STM32_FLASH_G4_SR_ERROR_MASK, 1u << STM32_FLASH_Gx_SR_BSY),
+    // SR1/SR2 are read-only, the flags are cleared through CCR1/CCR2; the start bit depends on the chip id
+    [STM32_FLASH_TYPE_H7] =
+        {.cr = STM32_FLASH_H7_CR1, .sr = STM32_FLASH_H7_SR1, .sr_clr = STM32_FLASH_H7_CCR1,
+         .keyr = STM32_FLASH_H7_KEYR1, .bank2_ofs = STM32_FLASH_H7_CR2 - STM32_FLASH_H7_CR1,
+         .optcr = STM32_FLASH_H7_OPTCR, .optkeyr = STM32_FLASH_H7_OPT_KEYR, .err_mask = STM32_FLASH_H7_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_H7_SR_WRPERR, .sr_busy = 1u << STM32_FLASH_H7_SR_QW,
+         .cr_mer = 1u << STM32_FLASH_H7_CR_BER, .cr_lock = STM32_FLASH_H7_CR_LOCK, .cr_pg = STM32_FLASH_H7_CR_PG,
+         .optcr_lock = STM32_FLASH_H7_OPTCR_OPTLOCK},
+    // offsets from get_stm32l0_flash_base() (see flash_reg()), FLASH_PECR holds the lock bits; the error mask
+    // of STM32L1 and the flag NOTZEROERR of STM32L0 are handled in the code
+    [STM32_FLASH_TYPE_L0_L1] =
+        {.cr = FLASH_PECR_OFF, .sr = FLASH_SR_OFF, .sr_clr = FLASH_SR_OFF, .keyr = FLASH_PEKEYR_OFF,
+         .optcr = FLASH_PECR_OFF, .optkeyr = FLASH_OPTKEYR_OFF, .err_mask = STM32_FLASH_L0_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_L0_SR_WRPERR, .pgaerr = 1u << STM32_FLASH_L0_SR_PGAERR,
+         .sr_busy = 1u << FLASH_SR_BSY, .cr_lock = STM32_FLASH_L0_PELOCK, .optcr_lock = STM32_FLASH_L0_OPTLOCK},
+    [STM32_FLASH_TYPE_L4] =
+        {.cr = STM32_FLASH_L4_CR, .sr = STM32_FLASH_L4_SR, .sr_clr = STM32_FLASH_L4_SR, .keyr = STM32_FLASH_L4_KEYR,
+         .optcr = STM32_FLASH_L4_CR, .optkeyr = STM32_FLASH_L4_OPTKEYR, .err_mask = STM32_FLASH_L4_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_L4_SR_WRPERR, .progerr = 1u << STM32_FLASH_L4_SR_PROGERR,
+         .pgaerr = 1u << STM32_FLASH_L4_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_L4_SR_BSY,
+         .cr_mer = (1u << STM32_FLASH_L4_CR_MER1) | (1u << STM32_FLASH_L4_CR_MER2), .cr_lock = STM32_FLASH_L4_CR_LOCK,
+         .cr_pg = STM32_FLASH_L4_CR_PG, .cr_strt = STM32_FLASH_L4_CR_STRT, .optcr_lock = STM32_FLASH_L4_CR_OPTLOCK},
+    [STM32_FLASH_TYPE_L5] = FLASH_CTRL_L5_U3_U5_NS,
+    [STM32_FLASH_TYPE_WB_WL] =
+        {.cr = STM32_FLASH_WB_CR, .sr = STM32_FLASH_WB_SR, .sr_clr = STM32_FLASH_WB_SR, .keyr = STM32_FLASH_WB_KEYR,
+         .optcr = STM32_FLASH_WB_CR, .optkeyr = STM32_FLASH_WB_OPT_KEYR, .err_mask = STM32_FLASH_WB_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_WB_SR_WRPERR, .progerr = 1u << STM32_FLASH_WB_SR_PROGERR,
+         .pgaerr = 1u << STM32_FLASH_WB_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_WB_SR_BSY,
+         .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_WB_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
+         .cr_strt = STM32_FLASH_WB_CR_STRT, .optcr_lock = STM32_FLASH_WB_CR_OPTLOCK},
+    // commands instead of a control register, no lock; "busy" is derived from the interrupt flags
+    [STM32_FLASH_TYPE_WB0] =
+        {.sr = STM32_FLASH_WB0_IRQRAW, .sr_clr = STM32_FLASH_WB0_IRQRAW, .err_mask = STM32_FLASH_WB0_IRQ_ERR_MASK},
+    // NSSR is read-only, the flags are cleared through NSCCR
+    [STM32_FLASH_TYPE_H5] =
+        {.cr = STM32_FLASH_H5_NSCR, .sr = STM32_FLASH_H5_NSSR, .sr_clr = STM32_FLASH_H5_NSCCR,
+         .keyr = STM32_FLASH_H5_NSKEYR, .optcr = STM32_FLASH_H5_OPTCR, .optkeyr = STM32_FLASH_H5_OPTKEYR,
+         .err_mask = STM32_FLASH_H5_NSSR_ERROR_MASK, .wrperr = 1u << STM32_FLASH_H5_NSSR_WRPERR,
+         .progerr = 1u << STM32_FLASH_H5_NSSR_PGSERR, .pgaerr = 1u << STM32_FLASH_H5_NSSR_STRBERR,
+         .sr_busy = 1u << STM32_FLASH_H5_NSSR_BSY, .cr_mer = 1u << STM32_FLASH_H5_NSCR_MER,
+         .cr_lock = STM32_FLASH_H5_NSCR_LOCK, .cr_pg = STM32_FLASH_H5_NSCR_PG, .cr_strt = STM32_FLASH_H5_NSCR_STRT,
+         .optcr_lock = STM32_FLASH_H5_OPTCR_OPTLOCK},
+    // SR is read-only, the flags are cleared through CCR; a new operation may only start when the controller
+    // and both internal buffers are idle (RM0522 single-write sequence)
+    [STM32_FLASH_TYPE_C5] =
+        {.cr = STM32_FLASH_C5_CR, .sr = STM32_FLASH_C5_SR, .sr_clr = STM32_FLASH_C5_CCR, .keyr = STM32_FLASH_C5_KEYR,
+         .optcr = STM32_FLASH_C5_OPTCR, .optkeyr = STM32_FLASH_C5_OPTKEYR, .err_mask = STM32_FLASH_C5_SR_ERROR_MASK,
+         .wrperr = 1u << STM32_FLASH_C5_SR_WRPERR,
+         .sr_busy = (1u << STM32_FLASH_C5_SR_BSY) | (1u << STM32_FLASH_C5_SR_WBNE) | (1u << STM32_FLASH_C5_SR_DBNE),
+         .cr_mer = 1u << STM32_FLASH_C5_CR_MER, .cr_lock = STM32_FLASH_C5_CR_LOCK, .cr_pg = STM32_FLASH_C5_CR_PG,
+         .cr_per = STM32_FLASH_C5_CR_PER, .cr_strt = STM32_FLASH_C5_CR_STRT,
+         .optcr_lock = STM32_FLASH_C5_OPTCR_OPTLOCK},
+    [STM32_FLASH_TYPE_U5] = FLASH_CTRL_L5_U3_U5_NS,
+    [STM32_FLASH_TYPE_U3] = FLASH_CTRL_L5_U3_U5_NS,
+};
+
+// STM32L5/U3/U5 with the secure flash alias in use, see stlink_flash_secure_enable()
+static const struct flash_ctrl flash_ctrl_l5_u3_u5_secure =
+    FLASH_CTRL_L5_U3_U5(STM32_FLASH_L5_U3_U5_SECCR, STM32_FLASH_L5_U3_U5_SECSR, STM32_FLASH_L5_U3_U5_SECKEYR,
+                        STM32_FLASH_L5_U3_U5_SECSR_ERROR_MASK);
+
 /**
   * @brief  Private Helper Function
   *         STM32G0/G4: tell whether the device is operated in dual-bank mode.
@@ -215,167 +363,6 @@ static int32_t set_stm32u3_voltage_range_1(stlink_t *sl) {
 uint32_t get_stm32l5_u3_u5_flash_base(stlink_t *sl) {
     return (sl->flash_secure ? STM32_FLASH_L5_U3_U5_SEC_REGS_ADDR : STM32_FLASH_L5_U3_U5_REGS_ADDR);
 }
-
-/*
- * STM32L5/U3/U5: flash control, status and key register of the active security domain.
- * With TrustZone enabled, secure pages are erased and programmed through the secure
- * registers (SECCR, SECSR, SECKEYR), see stlink_flash_secure_enable().
- */
-uint32_t get_stm32l5_u3_u5_flash_cr(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_U3_U5_SECCR : STM32_FLASH_L5_U3_U5_NSCR);
-}
-
-uint32_t get_stm32l5_u3_u5_flash_sr(stlink_t *sl) {
-    return (sl->flash_secure ? STM32_FLASH_L5_U3_U5_SECSR : STM32_FLASH_L5_U3_U5_NSSR);
-}
-
-/* --- Registers and bits of the flash controllers --- */
-
-// Value of read_flash_sr() for a status register that cannot be read or does not exist
-#define FLASH_SR_UNREADABLE ((uint32_t) -1)
-
-/** Registers and bits of the flash controller of a flash type */
-struct flash_ctrl {
-    uint32_t cr;        ///< control register of bank 1, 0: none
-    uint32_t sr;        ///< status register of bank 1, 0: none (unknown flash type)
-    uint32_t sr_clr;    ///< register that clears the status flags: the status register (rc_w1) or a clear register
-    uint32_t keyr;      ///< key register of the control register, 0: the flash has no lock
-    uint32_t bank2_ofs; ///< offset of the registers of bank 2, 0: one set of registers
-    uint32_t optcr;     ///< register with the option lock bit, 0: no option bytes
-    uint32_t optkeyr;   ///< key register of the option bytes
-    uint32_t err_mask;  ///< error flags of the status register, see get_flash_sr_error_mask()
-    uint32_t wrperr;    ///< write protection error flag (mask), 0: none
-    uint32_t progerr;   ///< flag of a write to a location that is not erased (mask), 0: none
-    uint32_t pgaerr;    ///< flag of an invalid address or alignment (mask), 0: none
-    uint32_t sr_busy;   ///< busy flags (mask)
-    uint32_t cr_mer;    ///< mass erase bits (mask)
-    uint8_t cr_lock;    ///< bit number of the lock in the control register
-    uint8_t cr_pg;      ///< bit number of the programming mode
-    uint8_t cr_per;     ///< bit number of the page erase
-    uint8_t cr_strt;    ///< bit number of the start of an operation
-    uint8_t optcr_lock; ///< bit number of the option lock
-    bool optwre;        ///< the option bit enables the write access (set: unlocked) instead of locking it
-};
-
-// STM32F0/F1/F3 and the XL density devices of STM32F1, whose bank 2 has registers of its own
-#define FLASH_CTRL_F0_F1_F3                                                                                       \
-    {.cr = FLASH_CR, .sr = FLASH_SR, .sr_clr = FLASH_SR, .keyr = FLASH_KEYR, .bank2_ofs = FLASH_CR2 - FLASH_CR,  \
-     .optcr = FLASH_CR, .optkeyr = FLASH_OPTKEYR, .err_mask = FLASH_SR_ERROR_MASK,                               \
-     .wrperr = 1u << FLASH_SR_WRPRT_ERR, .progerr = 1u << FLASH_SR_PG_ERR, .sr_busy = 1u << FLASH_SR_BSY,        \
-     .cr_mer = 1u << FLASH_CR_MER, .cr_lock = FLASH_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,       \
-     .cr_strt = FLASH_CR_STRT, .optcr_lock = FLASH_CR_OPTWRE, .optwre = true}
-
-// STM32G0 and G4: G0 has more busy flags (BSY2 of bank 2, CFGBSY), see is_flash_busy()
-#define FLASH_CTRL_GX(ERR_MASK, BUSY)                                                                             \
-    {.cr = STM32_FLASH_Gx_CR, .sr = STM32_FLASH_Gx_SR, .sr_clr = STM32_FLASH_Gx_SR, .keyr = STM32_FLASH_Gx_KEYR, \
-     .optcr = STM32_FLASH_Gx_CR, .optkeyr = STM32_FLASH_Gx_OPTKEYR, .err_mask = (ERR_MASK),                      \
-     .wrperr = 1u << STM32_FLASH_Gx_SR_WRPERR, .progerr = 1u << STM32_FLASH_Gx_SR_PROGERR,                       \
-     .pgaerr = 1u << STM32_FLASH_Gx_SR_PGAERR, .sr_busy = (BUSY), .cr_mer = 1u << STM32_FLASH_Gx_CR_MER1,        \
-     .cr_lock = STM32_FLASH_Gx_CR_LOCK, .cr_pg = STM32_FLASH_Gx_CR_PG, .cr_per = STM32_FLASH_Gx_CR_PER,          \
-     .cr_strt = STM32_FLASH_Gx_CR_STRT, .optcr_lock = STM32_FLASH_Gx_CR_OPTLOCK}
-
-// STM32L5/U3/U5: the control, status and key register of the non-secure or the secure domain; the option
-// bytes are always programmed through the non-secure control register
-#define FLASH_CTRL_L5_U3_U5(CR, SR, KEYR, ERR_MASK)                                                               \
-    {.cr = (CR), .sr = (SR), .sr_clr = (SR), .keyr = (KEYR), .optcr = STM32_FLASH_L5_U3_U5_NSCR,                 \
-     .optkeyr = STM32_FLASH_L5_U3_U5_OPTKEYR, .err_mask = (ERR_MASK),                                            \
-     .wrperr = 1u << STM32_FLASH_L5_U3_U5_NSSR_NSWRPERR, .progerr = 1u << STM32_FLASH_L5_U3_U5_NSSR_NSPROGERR,   \
-     .pgaerr = 1u << STM32_FLASH_L5_U3_U5_NSSR_NSPGAERR, .sr_busy = 1u << STM32_FLASH_L5_U3_U5_NSSR_BSY,         \
-     .cr_mer = (1u << STM32_FLASH_L5_U3_U5_NSCR_NSMER1) | (1u << STM32_FLASH_L5_U3_U5_NSCR_NSMER2),              \
-     .cr_lock = STM32_FLASH_L5_U3_U5_NSCR_NSLOCK, .cr_pg = STM32_FLASH_L5_U3_U5_NSCR_NSPG,                       \
-     .cr_per = STM32_FLASH_L5_U3_U5_NSCR_NSPER, .cr_strt = STM32_FLASH_L5_U3_U5_NSCR_NSSTRT,                     \
-     .optcr_lock = STM32_FLASH_L5_U3_U5_NSCR_OPTLOCK}
-
-#define FLASH_CTRL_L5_U3_U5_NS                                                                                    \
-    FLASH_CTRL_L5_U3_U5(STM32_FLASH_L5_U3_U5_NSCR, STM32_FLASH_L5_U3_U5_NSSR, STM32_FLASH_L5_U3_U5_NSKEYR,       \
-                        STM32_FLASH_L5_U3_U5_NSSR_ERROR_MASK)
-
-// indexed by enum stm32_flash_type; an entry without registers (unknown flash type) is all 0
-static const struct flash_ctrl flash_ctrl[STM32_FLASH_TYPE_U3 + 1] = {
-    [STM32_FLASH_TYPE_C0] =
-        {.cr = STM32_FLASH_C0_CR, .sr = STM32_FLASH_C0_SR, .sr_clr = STM32_FLASH_C0_SR, .keyr = STM32_FLASH_C0_KEYR,
-         .optcr = STM32_FLASH_C0_CR, .optkeyr = STM32_FLASH_C0_OPT_KEYR, .err_mask = STM32_FLASH_C0_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_C0_SR_WRPERR, .progerr = 1u << STM32_FLASH_C0_SR_PROGERR,
-         .pgaerr = 1u << STM32_FLASH_C0_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_C0_SR_BSY, .cr_mer = 1u << FLASH_CR_MER,
-         .cr_lock = STM32_FLASH_C0_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
-         .cr_strt = STM32_FLASH_C0_CR_STRT, .optcr_lock = STM32_FLASH_C0_CR_OPTLOCK},
-    [STM32_FLASH_TYPE_F0_F1_F3] = FLASH_CTRL_F0_F1_F3,
-    [STM32_FLASH_TYPE_F1_XL] = FLASH_CTRL_F0_F1_F3,
-    [STM32_FLASH_TYPE_F2_F4] =
-        {.cr = STM32_FLASH_F4_CR, .sr = STM32_FLASH_F4_SR, .sr_clr = STM32_FLASH_F4_SR, .keyr = STM32_FLASH_F4_KEYR,
-         .optcr = STM32_FLASH_F4_OPTCR, .optkeyr = STM32_FLASH_F4_OPT_KEYR, .err_mask = STM32_FLASH_F4_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_F4_SR_WRPERR, .pgaerr = 1u << STM32_FLASH_F4_SR_PGAERR,
-         .sr_busy = 1u << STM32_FLASH_F4_SR_BSY, .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_F4_CR_LOCK,
-         .cr_pg = FLASH_CR_PG, .cr_strt = STM32_FLASH_F4_CR_STRT, .optcr_lock = STM32_FLASH_F4_OPTCR_LOCK},
-    [STM32_FLASH_TYPE_F7] =
-        {.cr = STM32_FLASH_F7_CR, .sr = STM32_FLASH_F7_SR, .sr_clr = STM32_FLASH_F7_SR, .keyr = STM32_FLASH_F7_KEYR,
-         .optcr = STM32_FLASH_F7_OPTCR, .optkeyr = STM32_FLASH_F7_OPT_KEYR, .err_mask = STM32_FLASH_F7_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_F7_SR_WRP_ERR, .progerr = 1u << STM32_FLASH_F7_SR_PGP_ERR,
-         .sr_busy = 1u << STM32_FLASH_F7_SR_BSY, .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_F7_CR_LOCK,
-         .cr_pg = FLASH_CR_PG, .cr_strt = STM32_FLASH_F7_CR_STRT, .optcr_lock = STM32_FLASH_F7_OPTCR_LOCK},
-    [STM32_FLASH_TYPE_G0] = FLASH_CTRL_GX(STM32_FLASH_G0_SR_ERROR_MASK, (1u << STM32_FLASH_Gx_SR_BSY) |
-                                          (1u << STM32_FLASH_G0_SR_BSY2) | (1u << STM32_FLASH_G0_SR_CFGBSY)),
-    [STM32_FLASH_TYPE_G4] = FLASH_CTRL_GX(STM32_FLASH_G4_SR_ERROR_MASK, 1u << STM32_FLASH_Gx_SR_BSY),
-    // SR1/SR2 are read-only, the flags are cleared through CCR1/CCR2; the start bit depends on the chip id
-    [STM32_FLASH_TYPE_H7] =
-        {.cr = STM32_FLASH_H7_CR1, .sr = STM32_FLASH_H7_SR1, .sr_clr = STM32_FLASH_H7_CCR1,
-         .keyr = STM32_FLASH_H7_KEYR1, .bank2_ofs = STM32_FLASH_H7_CR2 - STM32_FLASH_H7_CR1,
-         .optcr = STM32_FLASH_H7_OPTCR, .optkeyr = STM32_FLASH_H7_OPT_KEYR, .err_mask = STM32_FLASH_H7_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_H7_SR_WRPERR, .sr_busy = 1u << STM32_FLASH_H7_SR_QW,
-         .cr_mer = 1u << STM32_FLASH_H7_CR_BER, .cr_lock = STM32_FLASH_H7_CR_LOCK, .cr_pg = STM32_FLASH_H7_CR_PG,
-         .optcr_lock = STM32_FLASH_H7_OPTCR_OPTLOCK},
-    // offsets from get_stm32l0_flash_base() (see flash_reg()), FLASH_PECR holds the lock bits; the error mask
-    // of STM32L1 and the flag NOTZEROERR of STM32L0 are handled in the code
-    [STM32_FLASH_TYPE_L0_L1] =
-        {.cr = FLASH_PECR_OFF, .sr = FLASH_SR_OFF, .sr_clr = FLASH_SR_OFF, .keyr = FLASH_PEKEYR_OFF,
-         .optcr = FLASH_PECR_OFF, .optkeyr = FLASH_OPTKEYR_OFF, .err_mask = STM32_FLASH_L0_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_L0_SR_WRPERR, .pgaerr = 1u << STM32_FLASH_L0_SR_PGAERR,
-         .sr_busy = 1u << FLASH_SR_BSY, .cr_lock = STM32_FLASH_L0_PELOCK, .optcr_lock = STM32_FLASH_L0_OPTLOCK},
-    [STM32_FLASH_TYPE_L4] =
-        {.cr = STM32_FLASH_L4_CR, .sr = STM32_FLASH_L4_SR, .sr_clr = STM32_FLASH_L4_SR, .keyr = STM32_FLASH_L4_KEYR,
-         .optcr = STM32_FLASH_L4_CR, .optkeyr = STM32_FLASH_L4_OPTKEYR, .err_mask = STM32_FLASH_L4_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_L4_SR_WRPERR, .progerr = 1u << STM32_FLASH_L4_SR_PROGERR,
-         .pgaerr = 1u << STM32_FLASH_L4_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_L4_SR_BSY,
-         .cr_mer = (1u << STM32_FLASH_L4_CR_MER1) | (1u << STM32_FLASH_L4_CR_MER2), .cr_lock = STM32_FLASH_L4_CR_LOCK,
-         .cr_pg = STM32_FLASH_L4_CR_PG, .cr_strt = STM32_FLASH_L4_CR_STRT, .optcr_lock = STM32_FLASH_L4_CR_OPTLOCK},
-    [STM32_FLASH_TYPE_L5] = FLASH_CTRL_L5_U3_U5_NS,
-    [STM32_FLASH_TYPE_WB_WL] =
-        {.cr = STM32_FLASH_WB_CR, .sr = STM32_FLASH_WB_SR, .sr_clr = STM32_FLASH_WB_SR, .keyr = STM32_FLASH_WB_KEYR,
-         .optcr = STM32_FLASH_WB_CR, .optkeyr = STM32_FLASH_WB_OPT_KEYR, .err_mask = STM32_FLASH_WB_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_WB_SR_WRPERR, .progerr = 1u << STM32_FLASH_WB_SR_PROGERR,
-         .pgaerr = 1u << STM32_FLASH_WB_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_WB_SR_BSY,
-         .cr_lock = STM32_FLASH_WB_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
-         .cr_strt = STM32_FLASH_WB_CR_STRT, .optcr_lock = STM32_FLASH_WB_CR_OPTLOCK},
-    // commands instead of a control register, no lock; "busy" is derived from the interrupt flags
-    [STM32_FLASH_TYPE_WB0] =
-        {.sr = STM32_FLASH_WB0_IRQRAW, .sr_clr = STM32_FLASH_WB0_IRQRAW, .err_mask = STM32_FLASH_WB0_IRQ_ERR_MASK},
-    // NSSR is read-only, the flags are cleared through NSCCR
-    [STM32_FLASH_TYPE_H5] =
-        {.cr = STM32_FLASH_H5_NSCR, .sr = STM32_FLASH_H5_NSSR, .sr_clr = STM32_FLASH_H5_NSCCR,
-         .keyr = STM32_FLASH_H5_NSKEYR, .optcr = STM32_FLASH_H5_OPTCR, .optkeyr = STM32_FLASH_H5_OPTKEYR,
-         .err_mask = STM32_FLASH_H5_NSSR_ERROR_MASK, .wrperr = 1u << STM32_FLASH_H5_NSSR_WRPERR,
-         .progerr = 1u << STM32_FLASH_H5_NSSR_PGSERR, .pgaerr = 1u << STM32_FLASH_H5_NSSR_STRBERR,
-         .sr_busy = 1u << STM32_FLASH_H5_NSSR_BSY, .cr_mer = 1u << STM32_FLASH_H5_NSCR_MER,
-         .cr_lock = STM32_FLASH_H5_NSCR_LOCK, .cr_pg = STM32_FLASH_H5_NSCR_PG, .cr_strt = STM32_FLASH_H5_NSCR_STRT,
-         .optcr_lock = STM32_FLASH_H5_OPTCR_OPTLOCK},
-    // SR is read-only, the flags are cleared through CCR; a new operation may only start when the controller
-    // and both internal buffers are idle (RM0522 single-write sequence)
-    [STM32_FLASH_TYPE_C5] =
-        {.cr = STM32_FLASH_C5_CR, .sr = STM32_FLASH_C5_SR, .sr_clr = STM32_FLASH_C5_CCR, .keyr = STM32_FLASH_C5_KEYR,
-         .optcr = STM32_FLASH_C5_OPTCR, .optkeyr = STM32_FLASH_C5_OPTKEYR, .err_mask = STM32_FLASH_C5_SR_ERROR_MASK,
-         .wrperr = 1u << STM32_FLASH_C5_SR_WRPERR,
-         .sr_busy = (1u << STM32_FLASH_C5_SR_BSY) | (1u << STM32_FLASH_C5_SR_WBNE) | (1u << STM32_FLASH_C5_SR_DBNE),
-         .cr_mer = 1u << STM32_FLASH_C5_CR_MER, .cr_lock = STM32_FLASH_C5_CR_LOCK, .cr_pg = STM32_FLASH_C5_CR_PG,
-         .cr_per = STM32_FLASH_C5_CR_PER, .cr_strt = STM32_FLASH_C5_CR_STRT,
-         .optcr_lock = STM32_FLASH_C5_OPTCR_OPTLOCK},
-    [STM32_FLASH_TYPE_U5] = FLASH_CTRL_L5_U3_U5_NS,
-    [STM32_FLASH_TYPE_U3] = FLASH_CTRL_L5_U3_U5_NS,
-};
-
-// STM32L5/U3/U5 with the secure flash alias in use, see stlink_flash_secure_enable()
-static const struct flash_ctrl flash_ctrl_l5_u3_u5_secure =
-    FLASH_CTRL_L5_U3_U5(STM32_FLASH_L5_U3_U5_SECCR, STM32_FLASH_L5_U3_U5_SECSR, STM32_FLASH_L5_U3_U5_SECKEYR,
-                        STM32_FLASH_L5_U3_U5_SECSR_ERROR_MASK);
 
 /**
   * @brief  Private Helper Function
@@ -1188,43 +1175,68 @@ void write_flash_cr_psiz(stlink_t *sl, uint32_t n,
     stlink_write_debug32(sl, cr_reg, x);
 }
 
-void clear_flash_cr_pg(stlink_t *sl, uint32_t bank) {
-    uint32_t cr_reg, n;
-    uint32_t bit = FLASH_CR_PG;
+/**
+  * @brief  Private Helper Function
+  *         Set bits of the flash control register of a bank.
+  * @param  sl   Pointer to the stlink context
+  * @param  bank BANK_1 or BANK_2
+  * @param  bits Bits to set
+  * @retval 0 on success, -1 if the register cannot be read (logged); nothing is
+  *         written then
+  */
+static int32_t set_flash_cr_bits(stlink_t *sl, uint32_t bank, uint32_t bits) {
+    uint32_t cr_reg = flash_cr_reg(sl, bank);
+    uint32_t val;
 
-    if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-        cr_reg = STM32_FLASH_C0_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F2_F4) {
-        cr_reg = STM32_FLASH_F4_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F7) {
-        cr_reg = STM32_FLASH_F7_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
-               sl->flash_type == STM32_FLASH_TYPE_G4) {
-        cr_reg = STM32_FLASH_Gx_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        cr_reg = (bank == BANK_1) ? STM32_FLASH_H7_CR1 : STM32_FLASH_H7_CR2;
-        bit = STM32_FLASH_H7_CR_PG;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
-        cr_reg = STM32_FLASH_L4_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
-            sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
-        cr_reg = STM32_FLASH_H5_NSCR;
-        bit = STM32_FLASH_H5_NSCR_PG;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        cr_reg = STM32_FLASH_WB_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        cr_reg = STM32_FLASH_C5_CR;
-        bit = STM32_FLASH_C5_CR_PG;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
-        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
-    } else {
-        cr_reg = FLASH_CR;
+    if(read_flash_reg(sl, cr_reg, &val)) {
+        return (-1);
     }
 
-    n = read_flash_cr(sl, bank) & ~(1 << bit);
+    stlink_write_debug32(sl, cr_reg, val | bits);
+    return (0);
+}
+
+/**
+  * @brief  Clear the programming bit (PG) in the flash control register.
+  * @param  sl   Pointer to the stlink context
+  * @param  bank BANK_1 or BANK_2
+  * @retval None
+  * @note   STM32H7 and the XL density devices of STM32F1 have a control register
+  *         per bank (FLASH_CR2 at 0x40022050 with PG in bit 0, FLASH_TypeDef and
+  *         FLASH_CR2_PG of stm32f103xg.h). The other flash types write the one
+  *         of bank 1.
+  */
+void clear_flash_cr_pg(stlink_t *sl, uint32_t bank) {
+    bool per_bank = (sl->flash_type == STM32_FLASH_TYPE_H7 || sl->flash_type == STM32_FLASH_TYPE_F1_XL);
+    uint32_t cr_reg = flash_cr_reg(sl, per_bank ? bank : BANK_1);
+    uint32_t n = read_flash_cr(sl, bank) & ~(1u << get_flash_ctrl(sl)->cr_pg);
+
     stlink_write_debug32(sl, cr_reg, n);
+}
+
+/**
+  * @brief  Set the programming bit (PG) in the flash control register.
+  * @param  sl   Pointer to the stlink context
+  * @param  bank BANK_1 or BANK_2
+  * @retval None
+  * @note   STM32L4 and G0/G4 clear the bits of other operations with it: PGSERR
+  *         is raised if PER, MER1/MER2 or FSTPG are still set while programming,
+  *         e.g. left over from a previous erase (RM0444/RM0440 sec. 3.3.8).
+  *         STM32F0/F1/F3 write PG alone.
+  */
+void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
+    uint32_t x = read_flash_cr(sl, bank);
+
+    if(sl->flash_type == STM32_FLASH_TYPE_L4) {
+        x &= ~STM32_FLASH_L4_CR_OPBITS;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 || sl->flash_type == STM32_FLASH_TYPE_G4) {
+        x &= ~((1u << STM32_FLASH_Gx_CR_PER) | (1u << STM32_FLASH_Gx_CR_MER1) |
+               (1u << STM32_FLASH_Gx_CR_MER2) | (1u << STM32_FLASH_Gx_CR_FSTPG));
+    } else if(sl->flash_type == STM32_FLASH_TYPE_F0_F1_F3 || sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
+        x = 0;
+    }
+
+    stlink_write_debug32(sl, flash_cr_reg(sl, bank), x | (1u << get_flash_ctrl(sl)->cr_pg));
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1299,60 +1311,27 @@ static inline void write_flash_cr_snb(stlink_t *sl, uint32_t n, uint32_t bank) {
   *         Set the page erase bit (PER) in the flash control register.
   * @param  sl   Pointer to the stlink context
   * @param  bank BANK_1 or BANK_2
-  * @retval 0 on success, -1 if the register cannot be read (logged); nothing is
-  *         written then
+  * @retval 0 on success, -1 if the register cannot be read, see
+  *         set_flash_cr_bits()
+  * @note   Not called for STM32G0/G4: their page erase sets PER together with
+  *         the page number.
   */
 static int32_t set_flash_cr_per(stlink_t *sl, uint32_t bank) {
-    uint32_t cr_reg, val;
-    uint32_t per_shift = FLASH_CR_PER;
-
-    // not called for STM32G0/G4: their page erase sets PER together with the page number
-    if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-        cr_reg = STM32_FLASH_C0_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
-            sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        cr_reg = STM32_FLASH_WB_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        cr_reg = STM32_FLASH_C5_CR;
-        per_shift = STM32_FLASH_C5_CR_PER;
-    } else {
-        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
-    }
-
-    if(read_flash_reg(sl, cr_reg, &val)) {
-        return (-1);
-    }
-
-    val |= (1 << per_shift);
-    stlink_write_debug32(sl, cr_reg, val);
-    return (0);
+    return (set_flash_cr_bits(sl, bank, 1u << get_flash_ctrl(sl)->cr_per));
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Clear the page erase bit (PER) in the flash control register.
+  * @param  sl   Pointer to the stlink context
+  * @param  bank BANK_1 or BANK_2
+  * @retval None
+  * @note   After a failed read 0 is written, see read_flash_cr().
+  */
 static void clear_flash_cr_per(stlink_t *sl, uint32_t bank) {
-    uint32_t cr_reg;
-    uint32_t per_shift = FLASH_CR_PER;
+    uint32_t n = read_flash_cr(sl, bank) & ~(1u << get_flash_ctrl(sl)->cr_per);
 
-    if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-        cr_reg = STM32_FLASH_C0_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
-               sl->flash_type == STM32_FLASH_TYPE_G4) {
-        cr_reg = STM32_FLASH_Gx_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
-            sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        cr_reg = STM32_FLASH_WB_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        cr_reg = STM32_FLASH_C5_CR;
-        per_shift = STM32_FLASH_C5_CR_PER;
-    } else {
-        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
-    }
-
-    const uint32_t n = read_flash_cr(sl, bank) & ~(1 << per_shift);
-    stlink_write_debug32(sl, cr_reg, n);
+    stlink_write_debug32(sl, flash_cr_reg(sl, bank), n);
 }
 
 static inline void write_flash_cr_bker_pnb(stlink_t *sl, uint32_t n) {
@@ -1373,130 +1352,51 @@ static inline void write_flash_cr_bker_pnb(stlink_t *sl, uint32_t n) {
   *         Set the start bit of an operation in the flash control register.
   * @param  sl   Pointer to the stlink context
   * @param  bank BANK_1 or BANK_2
-  * @retval 0 on success, -1 if the register cannot be read (logged); nothing is
-  *         written then, the operation has not been started
+  * @retval 0 on success, -1 if the register cannot be read, see
+  *         set_flash_cr_bits(): the operation has not been started then
+  * @note   The start bit of STM32H7 depends on the chip id.
   */
 static int32_t set_flash_cr_strt(stlink_t *sl, uint32_t bank) {
-    uint32_t val, cr_reg, cr_strt;
+    uint32_t cr_strt = (sl->flash_type == STM32_FLASH_TYPE_H7) ? STM32_FLASH_H7_CR_START(sl->chip_id)
+                                                              : get_flash_ctrl(sl)->cr_strt;
 
-    if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-        cr_reg = STM32_FLASH_C0_CR;
-        cr_strt = 1 << STM32_FLASH_C0_CR_STRT;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F2_F4) {
-        cr_reg = STM32_FLASH_F4_CR;
-        cr_strt = 1 << STM32_FLASH_F4_CR_STRT;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F7) {
-        cr_reg = STM32_FLASH_F7_CR;
-        cr_strt = 1 << STM32_FLASH_F7_CR_STRT;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
-               sl->flash_type == STM32_FLASH_TYPE_G4) {
-        cr_reg = STM32_FLASH_Gx_CR;
-        cr_strt = (1 << STM32_FLASH_Gx_CR_STRT);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        cr_reg = (bank == BANK_1) ? STM32_FLASH_H7_CR1 : STM32_FLASH_H7_CR2;
-        cr_strt = 1 << STM32_FLASH_H7_CR_START(sl->chip_id);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
-        cr_reg = STM32_FLASH_L4_CR;
-        cr_strt = (1 << STM32_FLASH_L4_CR_STRT);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
-            sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
-        cr_strt = (1 << STM32_FLASH_L5_U3_U5_NSCR_NSSTRT);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
-        cr_reg = STM32_FLASH_H5_NSCR;
-        cr_strt = (1 << STM32_FLASH_H5_NSCR_STRT);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        cr_reg = STM32_FLASH_WB_CR;
-        cr_strt = (1 << STM32_FLASH_WB_CR_STRT);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        cr_reg = STM32_FLASH_C5_CR;
-        cr_strt = (1 << STM32_FLASH_C5_CR_STRT);
-    } else {
-        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
-        cr_strt = (1 << FLASH_CR_STRT);
-    }
-
-    if(read_flash_reg(sl, cr_reg, &val)) {
-        return (-1);
-    }
-
-    val |= cr_strt;
-    stlink_write_debug32(sl, cr_reg, val);
-    return (0);
+    return (set_flash_cr_bits(sl, bank, 1u << cr_strt));
 }
 
 /**
   * @brief  Private Helper Function
-  *         Set or clear the mass erase bits in the flash control register.
+  *         Set or clear the mass erase bit(s) in the flash control register.
   * @param  sl   Pointer to the stlink context
   * @param  v    true: set, false: clear
   * @param  bank BANK_1 or BANK_2
   * @retval 0 on success, -1 if the control register or the bank mode of
   *         STM32G0/G4 (FLASH_OPTR) cannot be read; nothing is written then
+  * @note   On F42x/F43x/F469/F479, on F76x/F77x in dual-bank mode and on
+  *         STM32G0/G4 in dual-bank mode the first mass erase bit erases bank 1
+  *         only, bank 2 needs a second bit; it must stay cleared in single-bank
+  *         mode. A set PG bit is cleared first: STM32F030 drops MER otherwise.
+  *         Not called for STM32L0/L1, WB/WL and WB0.
   */
 static int32_t set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
-    uint32_t val, cr_reg, cr_mer, cr_pg;
-    bool dual_bank;
+    const struct flash_ctrl *fc = get_flash_ctrl(sl);
+    uint32_t cr_reg = flash_cr_reg(sl, bank);
+    uint32_t cr_pg = 1u << fc->cr_pg;
+    uint32_t cr_mer = fc->cr_mer;
+    uint32_t val;
 
-    if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-        cr_reg = STM32_FLASH_C0_CR;
-        cr_mer = 1 << FLASH_CR_MER;
-        cr_pg = 1 << FLASH_CR_PG;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F2_F4) {
-        cr_reg = STM32_FLASH_F4_CR;
-        cr_mer = 1 << FLASH_CR_MER;
-        if(sl->chip_id == STM32_CHIPID_F4_HD || sl->chip_id == STM32_CHIPID_F4_DSI) {
-            // F42x/F43x/F469/F479: MER only erases bank 1, bank 2 needs MER1
-            cr_mer |= 1 << STM32_FLASH_F4_CR_MER1;
-        }
-        cr_pg = 1 << FLASH_CR_PG;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_F7) {
-        cr_reg = STM32_FLASH_F7_CR;
-        cr_mer = 1 << FLASH_CR_MER;
-        if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-            // F76x/F77x in dual-bank mode: MER only erases bank 1, bank 2 needs MER2.
-            // MER2 must stay cleared in single-bank mode.
-            cr_mer |= 1 << STM32_FLASH_F7_CR_MER2;
-        }
-        cr_pg = 1 << FLASH_CR_PG;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
-               sl->flash_type == STM32_FLASH_TYPE_G4) {
-        cr_reg = STM32_FLASH_Gx_CR;
-        cr_mer = (1 << STM32_FLASH_Gx_CR_MER1);
+    if(sl->flash_type == STM32_FLASH_TYPE_F2_F4 &&
+       (sl->chip_id == STM32_CHIPID_F4_HD || sl->chip_id == STM32_CHIPID_F4_DSI)) {
+        cr_mer |= 1u << STM32_FLASH_F4_CR_MER1;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_F7 && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK)) {
+        cr_mer |= 1u << STM32_FLASH_F7_CR_MER2;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 || sl->flash_type == STM32_FLASH_TYPE_G4) {
+        bool dual_bank;
 
         if(get_gx_dual_bank(sl, &dual_bank)) {
             return (-1);
         }
 
-        if(dual_bank) {
-            cr_mer |= (1 << STM32_FLASH_Gx_CR_MER2);
-        }
-        cr_pg = (1 << FLASH_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        cr_reg = (bank == BANK_1) ? STM32_FLASH_H7_CR1 : STM32_FLASH_H7_CR2;
-        cr_mer = (1 << STM32_FLASH_H7_CR_BER);
-        cr_pg = (1 << STM32_FLASH_H7_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L4) {
-        cr_reg = STM32_FLASH_L4_CR;
-        cr_mer = (1 << STM32_FLASH_L4_CR_MER1) | (1 << STM32_FLASH_L4_CR_MER2);
-        cr_pg = (1 << STM32_FLASH_L4_CR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
-            sl->flash_type == STM32_FLASH_TYPE_U5) {
-        cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
-        cr_mer = (1 << STM32_FLASH_L5_U3_U5_NSCR_NSMER1) | (1 << STM32_FLASH_L5_U3_U5_NSCR_NSMER2);
-        cr_pg = (1 << STM32_FLASH_L5_U3_U5_NSCR_NSPG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
-        cr_reg = STM32_FLASH_H5_NSCR;
-        cr_mer = (1 << STM32_FLASH_H5_NSCR_MER);
-        cr_pg = (1 << STM32_FLASH_H5_NSCR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        cr_reg = STM32_FLASH_C5_CR;
-        cr_mer = (1 << STM32_FLASH_C5_CR_MER);
-        cr_pg = (1 << STM32_FLASH_C5_CR_PG);
-    } else {
-        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
-        cr_mer = (1 << FLASH_CR_MER);
-        cr_pg = (1 << FLASH_CR_PG);
+        cr_mer |= dual_bank ? (1u << STM32_FLASH_Gx_CR_MER2) : 0;
     }
 
     if(read_flash_reg(sl, cr_reg, &val)) {
@@ -1504,18 +1404,11 @@ static int32_t set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
     }
 
     if(val & cr_pg) {
-        // STM32F030 will drop MER bit if PG was set
         val &= ~cr_pg;
         stlink_write_debug32(sl, cr_reg, val);
     }
 
-    if(v) {
-        val |= cr_mer;
-    } else {
-        val &= ~cr_mer;
-    }
-
-    stlink_write_debug32(sl, cr_reg, val);
+    stlink_write_debug32(sl, cr_reg, v ? (val | cr_mer) : (val & ~cr_mer));
     return (0);
 }
 
@@ -1575,33 +1468,19 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
 
             write_flash_cr_bker_pnb(sl, page);
 
-            // STM32F7
-        } else if(sl->chip_id == STM32_CHIPID_F7 ||
-                   sl->chip_id == STM32_CHIPID_F76xxx) {
-            // calculate the actual page from the address
-            uint32_t sector = calculate_F7_device_sectornum(sl, flashaddr);
-
-            DLOG("EraseFlash - Sector:0x%x Size:0x%x\n", sector,
-                 stlink_calculate_pagesize(sl, flashaddr));
-
-            // in dual-bank mode the SNB values of bank 2 (sectors 12 to 23) start at 16
-            if(sector >= 12) {
-                sector += 4;
-            }
-
-            write_flash_cr_snb(sl, sector, BANK_1);
-
-            // STM32F2
-            // STM32F4
+            // STM32F2, STM32F4, STM32F7
         } else {
+            // F74x/F75x and F76x/F77x have the sector layout of STM32F7, F72x/F73x the one of STM32F4
+            bool f7_layout = (sl->chip_id == STM32_CHIPID_F7 || sl->chip_id == STM32_CHIPID_F76xxx);
             // calculate the actual page from the address
-            uint32_t sector = calculate_F4_device_sectornum(sl, flashaddr);
+            uint32_t sector = f7_layout ? calculate_F7_device_sectornum(sl, flashaddr)
+                                        : calculate_F4_device_sectornum(sl, flashaddr);
 
             DLOG("EraseFlash - Sector:0x%x Size:0x%x\n", sector,
                  stlink_calculate_pagesize(sl, flashaddr));
 
             // with two banks the SNB values of bank 2 (sectors 12 to 23) start at 16
-            if((sl->chip_flags & CHIP_F_HAS_DUAL_BANK) && sector >= 12) {
+            if((f7_layout || (sl->chip_flags & CHIP_F_HAS_DUAL_BANK)) && sector >= 12) {
                 sector += 4;
             }
 
@@ -1665,7 +1544,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
                sl->flash_type == STM32_FLASH_TYPE_WB_WL ||
                sl->flash_type == STM32_FLASH_TYPE_C0 ||
                sl->flash_type == STM32_FLASH_TYPE_C5) {
-        uint32_t val;
+        uint32_t val, clear = 0, set = 0;
 
         if(unlock_flash_if(sl)) {
             return (-1);
@@ -1678,7 +1557,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             return (-1);
         }
 
-        // set the page to erase
+        // select the page to erase: bits to clear and to set in the control register
 
         // STM32G0
         // STM32G4
@@ -1703,9 +1582,8 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             // selects the *physical* bank. On G0B1/G0C1 the banks are swapped in the
             // memory map when FLASH_OPTR.nSWAP_BANK is cleared (active low, the opposite
             // polarity of SWAP_BANK on H5), so the upper half of the address range then
-            // belongs to physical bank 1 (and vice versa).
-            // Same rule as for H5/C5 below; see also ST community thread
-            // "STM32G0 erasing bank2" and apache/nuttx#20081.
+            // belongs to physical bank 1 (and vice versa). Same rule as for H5/C5 below;
+            // see also ST community thread "STM32G0 erasing bank2" and apache/nuttx#20081.
             if(dual_bank && is_g0 && read_flash_reg(sl, STM32_FLASH_Gx_OPTR, &optr)) {
                 return (-1);
             }
@@ -1723,28 +1601,20 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             DLOG("Page erase at %#x: physical bank %u, page %u%s\n", flashaddr,
                  bank2 ? 2u : 1u, flash_page, swap_bank ? " (banks swapped)" : "");
 
-            if(read_flash_reg(sl, STM32_FLASH_Gx_CR, &val)) {
-                return (-1);
-            }
-
             // Sec. 3.3.8 - PGSERR: PG, FSTPG and MER1/MER2 are not cleared by
             // hardware when PER is set (RM0444/RM0440, applies to both G0 and G4).
-            val &= ~(1u << STM32_FLASH_Gx_CR_MER1);
-            val &= ~(1u << STM32_FLASH_Gx_CR_MER2);
-            val &= ~(1u << STM32_FLASH_Gx_CR_FSTPG);
-            val &= ~(1u << STM32_FLASH_Gx_CR_PG);
+            clear = (1u << STM32_FLASH_Gx_CR_MER1) | (1u << STM32_FLASH_Gx_CR_MER2) |
+                    (1u << STM32_FLASH_Gx_CR_FSTPG) | (1u << STM32_FLASH_Gx_CR_PG) |
+                    (pnb_mask << STM32_FLASH_Gx_CR_PNB);
+            set = ((flash_page & pnb_mask) << STM32_FLASH_Gx_CR_PNB) | (1u << STM32_FLASH_Gx_CR_PER);
 
             // BKER only exists on dual-bank capable devices and must be kept
             // cleared in single-bank mode.
             if(bank2) {
-                val |= (1u << bker_bit);
+                set |= (1u << bker_bit);
             } else if(is_g0 || sl->chip_id == STM32_CHIPID_G4_CAT3) {
-                val &= ~(1u << bker_bit);
+                clear |= (1u << bker_bit);
             }
-
-            val &= ~(pnb_mask << STM32_FLASH_Gx_CR_PNB);
-            val |= ((flash_page & pnb_mask) << STM32_FLASH_Gx_CR_PNB) | (1u << FLASH_CR_PER);
-            stlink_write_debug32(sl, STM32_FLASH_Gx_CR, val);
 
             // STM32L5
             // STM32U5
@@ -1754,98 +1624,67 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             // STM32U356, STM32U366, STM32U375, STM32U385, STM32U3B5 or STM32U3C5 have 2 banks with 4k pages
             // STM32U535, STM32U545, STM32U575 or STM32U585 have 2 banks with 8k pages
             // (secure pages are erased through the secure alias and FLASH_SECCR, same bit layout)
-            uint32_t flash_page;
             uint32_t offset = flashaddr - sl->flash_base;
 
-            if(read_flash_reg(sl, get_stm32l5_u3_u5_flash_cr(sl), &val)) {
-                return (-1);
-            }
+            // sec 7.10.9 for U3, sec 7.9.9 for U5, 6.9.9 for L5 (for L5 we have 7 bits instead of
+            // 8 bits for U3/U5 but the bit position for 8th bit reserved).
+            // Maybe the best solution is to handle each one separately.
+            clear = (0xFFu << STM32_FLASH_L5_U3_U5_NSCR_NSPNB) | (1u << STM32_FLASH_L5_U3_U5_NSCR_NSBKER);
+            set = 1u << STM32_FLASH_L5_U3_U5_NSCR_NSPER;
 
             // 4k pages mean two banks on U3 only: an L5 with 4k pages is in single-bank mode,
             // where NSBKER has to stay cleared and the pages are counted through (RM0438)
             if((sl->flash_pgsz == 0x800 || sl->flash_pgsz == 0x2000 ||
                 (sl->flash_pgsz == 0x1000 && sl->flash_type == STM32_FLASH_TYPE_U3)) &&
                     offset >= sl->flash_size/2) {
-                flash_page = (offset - sl->flash_size/2) / sl->flash_pgsz;
-                // set bank 2 for erasure
-                val |= (1 << STM32_FLASH_L5_U3_U5_NSCR_NSBKER);
-            } else {
-                flash_page = (offset / sl->flash_pgsz);
-                // set bank 1 for erasure
-                val &= ~(1 << STM32_FLASH_L5_U3_U5_NSCR_NSBKER);
-            }
-            // sec 7.10.9 for U3, sec 7.9.9 for U5, 6.9.9 for L5 (for L5 we have 7 bits instead of
-            // 8 bits for U3/U5 but the bit position for 8th bit reserved).
-            // Maybe the best solution is to handle each one separately.
-            val &= ~(0xFF << STM32_FLASH_L5_U3_U5_NSCR_NSPNB);
-            val |= ((flash_page & 0xFF) << STM32_FLASH_L5_U3_U5_NSCR_NSPNB) | (1 << FLASH_CR_PER);
-            stlink_write_debug32(sl, get_stm32l5_u3_u5_flash_cr(sl), val);
-
-            // STM32WB
-            // STM32WL
-        } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-            uint32_t flash_page = ((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz);
-
-            if(read_flash_reg(sl, STM32_FLASH_WB_CR, &val)) {
-                return (-1);
+                offset -= sl->flash_size/2;
+                set |= (1u << STM32_FLASH_L5_U3_U5_NSCR_NSBKER); // set bank 2 for erasure
             }
 
-            // sec 3.10.5 - PNB[7:0] is offset by 3.
-            val &= ~(0xFF << 3); // Clear previously set page number (if any)
-            val |= ((flash_page & 0xFF) << 3);
+            set |= ((offset / sl->flash_pgsz) & 0xFF) << STM32_FLASH_L5_U3_U5_NSCR_NSPNB;
 
-            stlink_write_debug32(sl, STM32_FLASH_WB_CR, val);
+            // STM32WB, STM32WL (sec 3.10.5): PNB[7:0] at bit 3
+            // STM32C0, STM32U0: PNB at bit 3 as well, 7 bits
+        } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL || sl->flash_type == STM32_FLASH_TYPE_C0) {
+            uint32_t pnb_mask = (sl->flash_type == STM32_FLASH_TYPE_C0) ? STM32_FLASH_C0_CR_PNB_MASK : 0xFF;
 
-            // STM32C0
-        } else if(sl->flash_type == STM32_FLASH_TYPE_C0) {
-            uint32_t flash_page = ((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz);
+            clear = pnb_mask << STM32_FLASH_C0_CR_PNB;
+            set = (((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz) & pnb_mask) << STM32_FLASH_C0_CR_PNB;
+        }
 
-            if(read_flash_reg(sl, STM32_FLASH_C0_CR, &val)) {
-                return (-1);
-            }
+        if(read_flash_reg(sl, flash_cr_reg(sl, BANK_1), &val)) {
+            return (-1);
+        }
 
-            val &= ~(STM32_FLASH_C0_CR_PNB_MASK << STM32_FLASH_C0_CR_PNB);
-            val |= ((flash_page & STM32_FLASH_C0_CR_PNB_MASK) << STM32_FLASH_C0_CR_PNB);
-
-            stlink_write_debug32(sl, STM32_FLASH_C0_CR, val);
-
-            // STM32C5
-        } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
+        // STM32C5: the bank mode is read after the control register
+        if(sl->flash_type == STM32_FLASH_TYPE_C5) {
             // RM0522: page erase via CR.PER@2 + CR.PNB@6, bank via CR.BKSEL@31.
             // In dual-bank mode, bank 2 base = flash_base + flash_size/2. Half-size
             // devices can instead use one bank, with PNB spanning the whole flash.
-            uint32_t flash_page, optsr = 0;
+            uint32_t offset = flashaddr - STM32_FLASH_BASE;
+            uint32_t optsr;
 
-            if(read_flash_reg(sl, STM32_FLASH_C5_CR, &val) || read_flash_reg(sl, STM32_FLASH_C5_OPTSR_CUR, &optsr)) {
+            if(read_flash_reg(sl, STM32_FLASH_C5_OPTSR_CUR, &optsr)) {
                 return (-1);
             }
 
-            bool upper_half = (flashaddr - STM32_FLASH_BASE) >= sl->flash_size / 2;
+            bool upper_half = offset >= sl->flash_size / 2;
             bool single_bank = (optsr >> STM32_FLASH_C5_OPTSR_CUR_SINGLE_BANK) & 1u;
             bool swap_bank = (optsr >> STM32_FLASH_C5_OPTSR_CUR_SWAP_BANK) & 1u;
 
-            if(single_bank) {
-                flash_page = (flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz;
-                val &= ~(1u << STM32_FLASH_C5_CR_BKSEL);
-            } else {
-                flash_page = (flashaddr - STM32_FLASH_BASE -
-                              (upper_half ? sl->flash_size / 2 : 0)) /
-                             sl->flash_pgsz;
-                if(upper_half != swap_bank) {
-                    val |= (1u << STM32_FLASH_C5_CR_BKSEL);
-                } else {
-                    val &= ~(1u << STM32_FLASH_C5_CR_BKSEL);
-                }
+            clear = (0x7Fu << STM32_FLASH_C5_CR_PNB) | (1u << STM32_FLASH_C5_CR_PG) | (1u << STM32_FLASH_C5_CR_BER) |
+                    (1u << STM32_FLASH_C5_CR_MER) | (1u << STM32_FLASH_C5_CR_BKSEL);
+            set = 1u << STM32_FLASH_C5_CR_PER;
+
+            if(!single_bank) {
+                offset -= upper_half ? sl->flash_size / 2 : 0;
+                set |= (upper_half != swap_bank) ? (1u << STM32_FLASH_C5_CR_BKSEL) : 0;
             }
 
-            val &= ~(0x7F << STM32_FLASH_C5_CR_PNB);
-            val &= ~(1u << STM32_FLASH_C5_CR_PG);
-            val &= ~(1u << STM32_FLASH_C5_CR_BER);
-            val &= ~(1u << STM32_FLASH_C5_CR_MER);
-            val |= ((flash_page & 0x7F) << STM32_FLASH_C5_CR_PNB);
-            val |= (1u << STM32_FLASH_C5_CR_PER);
-            stlink_write_debug32(sl, STM32_FLASH_C5_CR, val);
+            set |= ((offset / sl->flash_pgsz) & 0x7F) << STM32_FLASH_C5_CR_PNB;
         }
+
+        stlink_write_debug32(sl, flash_cr_reg(sl, BANK_1), (val & ~clear) | set);
 
         if(set_flash_cr_strt(sl, BANK_1)) { // set the 'start operation' bit
             return (-1);
@@ -1932,13 +1771,13 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             return (-1);
         }
 
-        clear_flash_cr_pg(sl, bank);     // clear the pg bit
-        if(set_flash_cr_per(sl, bank)) { // set the page erase bit
+        clear_flash_cr_pg(sl, bank);       // clear the pg bit
+        if(set_flash_cr_per(sl, bank)) {   // set the page erase bit
             return (-1);
         }
 
         write_flash_ar(sl, flashaddr, bank); // select the page to erase
-        if(set_flash_cr_strt(sl, bank)) { // start erase operation, reset by hw with busy bit
+        if(set_flash_cr_strt(sl, bank)) {    // start erase operation, reset by hw with busy bit
             return (-1);
         }
 
@@ -1956,11 +1795,11 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
 
         uint32_t sector = calculate_H7_sectornum(sl, flashaddr, bank); // calculate the actual page from the address
         write_flash_cr_snb(sl, sector, bank); // select the page to erase
-        if(set_flash_cr_strt(sl, bank)) { // start erase operation
+        if(set_flash_cr_strt(sl, bank)) {     // start erase operation
             return (-1);
         }
 
-        ret = wait_flash_busy_checked(sl);    // wait for completion
+        ret = wait_flash_busy_checked(sl); // wait for completion
         lock_flash(sl);
     }
 
@@ -2084,12 +1923,9 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
             }
         }
 
-        bool bank2 = (sl->flash_type == STM32_FLASH_TYPE_F1_XL ||
-                      (sl->flash_type == STM32_FLASH_TYPE_H7 && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK)));
-
         // set the mass erase bit and start the erase operation (reset by hw with busy bit), bank by bank
         if(set_flash_cr_mer(sl, true, BANK_1) || set_flash_cr_strt(sl, BANK_1) ||
-           (bank2 && (set_flash_cr_mer(sl, true, BANK_2) || set_flash_cr_strt(sl, BANK_2)))) {
+           (has_bank2_regs(sl) && (set_flash_cr_mer(sl, true, BANK_2) || set_flash_cr_strt(sl, BANK_2)))) {
             return (-1);
         }
 
@@ -2098,7 +1934,7 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
         // reset the mass erase bit (must happen before locking, as FLASH_CR is
         // write protected once locked and a stale MERx bit causes PGSERR on the
         // next program operation, e.g. on STM32G0/G4)
-        if(set_flash_cr_mer(sl, false, BANK_1) || (bank2 && set_flash_cr_mer(sl, false, BANK_2))) {
+        if(set_flash_cr_mer(sl, false, BANK_1) || (has_bank2_regs(sl) && set_flash_cr_mer(sl, false, BANK_2))) {
             return (-1);
         }
 
