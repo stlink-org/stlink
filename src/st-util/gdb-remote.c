@@ -25,7 +25,7 @@ static const char hex[] = "0123456789abcdef";
   * @retval 0 on success, -2 on a socket or allocation error
   * @note   The packet is sent again until GDB acknowledges it with '+'.
   */
-int32_t gdb_send_packet(int32_t fd, char* data) {
+int32_t gdb_send_packet(int32_t fd, const char* data) {
     uint32_t data_length = (uint32_t) strlen(data);
     int32_t length = data_length + 4;
     char* packet = malloc(length); // '$' data (hex) '#' cksum (hex)

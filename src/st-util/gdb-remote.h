@@ -29,7 +29,7 @@
 #endif // _WIN32
 
 
-int32_t gdb_send_packet(int32_t fd, char* data);
+int32_t gdb_send_packet(int32_t fd, const char* data);
 int32_t gdb_recv_packet(int32_t fd, char** buffer);
 int32_t gdb_check_for_interrupt(int32_t fd);
 

@@ -78,6 +78,7 @@ Updates & changes:
 - [stlink-lib] libusb backend simplified: one command frame, one SWD clock table ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Watchdog registers and chip description parser simplified ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [tools] One function opens the ST-LINK in all tools ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [st-util] One function for each group of gdb packets ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] Build system simplified: man pages without the pandocology module, header lists defined once, one CI job for Linux and macOS ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] Tests: common helpers, one libusb mock and one CMake function for all test programs ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] Windows socket layer: unused fallback definitions removed ([#1519](https://github.com/stlink-org/stlink/issues/1519))
