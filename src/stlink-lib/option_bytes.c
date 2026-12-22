@@ -15,7 +15,9 @@
 #include "option_bytes.h"
 
 #include "common_flash.h"
+#include "common_flash_internal.h"
 #include "flash_loader.h"
+#include "helper.h"
 #include "logging.h"
 #include "map_file.h"
 #include "progress.h"
@@ -59,14 +61,18 @@ static int32_t stlink_write_option_control_register_c0(stlink_t *sl, uint32_t op
         return ret;
     }
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     uint32_t cr_reg = (1 << STM32_FLASH_C0_CR_OPTSTRT);
     if((ret = stlink_write_debug32(sl, STM32_FLASH_C0_CR, cr_reg))) {
         return ret;
     }
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     if((ret = check_flash_error(sl))) {
         return ret;
@@ -138,7 +144,10 @@ static int32_t stlink_write_option_bytes_f0(stlink_t *sl, stm32_addr_t addr, uin
         return ret;
     }
 
-    wait_flash_busy(sl);
+    // the option bytes are not programmed before their erase has ended
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     ret = check_flash_error(sl);
     if(ret) {
@@ -317,7 +326,10 @@ static int32_t stlink_write_option_bytes_f4(stlink_t *sl, stm32_addr_t addr, uin
                          (option_byte & ~(1 << STM32_FLASH_F4_OPTCR_LOCK)) |
                              (1 << STM32_FLASH_F4_OPTCR_START));
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
+
     ret = check_flash_error(sl);
 
     // option bytes are reloaded at reset only, no obl. */
@@ -370,7 +382,9 @@ static int32_t stlink_write_option_control_register1_f4(stlink_t *sl, uint32_t o
                          (option_cr & ~(1 << STM32_FLASH_F4_OPTCR_LOCK)) |
                              (1 << STM32_FLASH_F4_OPTCR_START));
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     // option bytes are reloaded at reset only, no obl.
     return (check_flash_error(sl));
@@ -403,13 +417,18 @@ int32_t stlink_read_option_bytes_f7(stlink_t *sl, uint32_t *option_byte) {
 }
 
 /**
- * Write option bytes F7
- * @param sl
- * @param addr of the memory mapped option bytes
- * @param base option bytes
- * @param len  of option bytes
- * @return     0 on success, -ve on failure.
- */
+  * @brief  Private Helper Function
+  *         Write one option byte word of STM32F7.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Address of the word, 0 for FLASH_OPTCR
+  * @param  base Option bytes, the first 32 bit word is written
+  * @param  len  Number of bytes, for the log output only
+  * @retval 0 on success, -1 on failure
+  * @note   FLASH_OPTCR1 is programmed with the start bit of FLASH_OPTCR, which
+  *         is written back with its current value. Without a valid current
+  *         value of FLASH_OPTCR nothing is written, because it would program
+  *         wrong option bytes.
+  */
 static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     uint32_t option_byte;
     int32_t ret = 0;
@@ -434,7 +453,9 @@ static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uin
     } else if(addr == STM32_FLASH_F7_OPTCR1) {
         // Read STM32_FLASH_F7_OPTCR
         uint32_t oldvalue;
-        stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &oldvalue);
+        if(stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &oldvalue)) {
+            return (-1);
+        }
         /* write option byte */
         stlink_write_debug32(sl, STM32_FLASH_F7_OPTCR1, option_byte);
         // Write STM32_FLASH_F7_OPTCR lock and start address
@@ -446,7 +467,9 @@ static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uin
         stlink_write_debug32(sl, addr, option_byte);
     }
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     ret = check_flash_error(sl);
     if(!ret) {
@@ -481,7 +504,7 @@ static int32_t stlink_write_option_control_register_f7(stlink_t *sl, uint32_t op
     // Clear errors
     clear_flash_error(sl);
 
-    ILOG("Asked to write option control register 1 %#10x to %#010x.\n",
+    ILOG("Asked to write option control register %#10x to %#010x.\n",
          option_cr, STM32_FLASH_F7_OPTCR);
 
     /* write option byte, ensuring we dont lock opt, and set strt bit */
@@ -489,7 +512,9 @@ static int32_t stlink_write_option_control_register_f7(stlink_t *sl, uint32_t op
                          (option_cr & ~(1 << STM32_FLASH_F7_OPTCR_LOCK)) |
                              (1 << STM32_FLASH_F7_OPTCR_START));
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     ret = check_flash_error(sl);
     if(!ret) {
@@ -513,11 +538,16 @@ int32_t stlink_read_option_control_register1_f7(stlink_t *sl, uint32_t *option_b
 }
 
 /**
- * Write option control register1 F7
- * @param sl
- * @param option_cr1
- * @return 0 on success, -ve on failure.
- */
+  * @brief  Private Helper Function
+  *         Write the option control register 1 (FLASH_OPTCR1) of an STM32F7.
+  * @param  sl         Pointer to the stlink context
+  * @param  option_cr1 New register value
+  * @retval 0 on success, -1 on failure
+  * @note   FLASH_OPTCR1 is written first, then FLASH_OPTCR is written back with
+  *         its current value and the start bit set. Without a valid current
+  *         value of FLASH_OPTCR nothing is written, because it would program
+  *         wrong option bytes.
+  */
 static int32_t stlink_write_option_control_register1_f7(stlink_t *sl, uint32_t option_cr1) {
     int32_t ret = 0;
 
@@ -529,7 +559,9 @@ static int32_t stlink_write_option_control_register1_f7(stlink_t *sl, uint32_t o
 
     /* write option byte, ensuring we dont lock opt, and set strt bit */
     uint32_t current_control_register_value;
-    stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &current_control_register_value);
+    if(stlink_read_debug32(sl, STM32_FLASH_F7_OPTCR, &current_control_register_value)) {
+        return (-1);
+    }
 
     /* write option byte */
     stlink_write_debug32(sl, STM32_FLASH_F7_OPTCR1, option_cr1);
@@ -538,7 +570,9 @@ static int32_t stlink_write_option_control_register1_f7(stlink_t *sl, uint32_t o
         (current_control_register_value & ~(1 << STM32_FLASH_F7_OPTCR_LOCK)) |
             (1 << STM32_FLASH_F7_OPTCR_START));
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     ret = check_flash_error(sl);
     if(!ret) {
@@ -600,7 +634,7 @@ int32_t stlink_read_option_bytes_gx(stlink_t *sl, uint32_t *option_byte) {
  */
 static int32_t stlink_write_option_bytes_gx(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     /* Write options bytes */
-    uint32_t val;
+    uint32_t val = 0;
     int32_t ret = 0;
     (void)len;
     uint32_t data;
@@ -612,36 +646,57 @@ static int32_t stlink_write_option_bytes_gx(stlink_t *sl, stm32_addr_t addr, uin
     stlink_write_debug32(sl, STM32_FLASH_Gx_OPTR, data);
 
     // Set Options Start bit
-    stlink_read_debug32(sl, STM32_FLASH_Gx_CR, &val);
+    if(stlink_read_debug32(sl, STM32_FLASH_Gx_CR, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_Gx_CR_OPTSTRT);
     stlink_write_debug32(sl, STM32_FLASH_Gx_CR, val);
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     ret = check_flash_error(sl);
 
     // Reload options
-    stlink_read_debug32(sl, STM32_FLASH_Gx_CR, &val);
+    if(stlink_read_debug32(sl, STM32_FLASH_Gx_CR, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_Gx_CR_OBL_LAUNCH);
     stlink_write_debug32(sl, STM32_FLASH_Gx_CR, val);
 
     return (ret);
 }
 
+// Upper bound for one option byte change of STM32H7 (OPT_BUSY). It lies above
+// the longest flash operation of the datasheets, the mass erase with at most
+// 26 s for 1 Mbyte (table "Flash memory programming" of DS12110 Rev 11, DS12923
+// Rev 3 and DS13313 Rev 5), taken twice for the two banks of the 2 Mbyte devices.
+#define H7_OPT_BUSY_TIMEOUT_MS 60000
+
 /**
- * Write option bytes H7
- * @param sl
- * @param addr of the memory mapped option bytes
- * @param base option bytes
- * @param len  of option bytes
- * @return     0 on success, -ve on failure.
- */
+  * @brief  Private Helper Function
+  *         Write the option bytes of STM32H7.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Address of the first option byte register (FLASH_xxx_PRG)
+  * @param  base Option bytes, 32 bit words
+  * @param  len  Number of bytes, a multiple of 4
+  * @retval 0 on success, -1 on failure
+  * @note   Waiting for the end of an option byte change (OPT_BUSY) gives up
+  *         after H7_OPT_BUSY_TIMEOUT_MS (logged, recorded as STLINK_ERR_TIMEOUT,
+  *         see stlink_last_error()) and when FLASH_OPTSR_CUR cannot be read.
+  */
 static int32_t stlink_write_option_bytes_h7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
-    uint32_t val;
+    uint32_t val = 0;
     uint32_t data;
+    uint32_t start;
 
     // Wait until previous flash option has completed
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     // Clear previous error
     stlink_write_debug32(sl, STM32_FLASH_H7_OPTCCR,
@@ -660,20 +715,35 @@ static int32_t stlink_write_option_bytes_h7(stlink_t *sl, stm32_addr_t addr, uin
             WLOG("Writing option bytes %#10x to %#10x\n", data, addr);
 
             /* Skip if the value in the CUR register is identical */
-            stlink_read_debug32(sl, addr - 4, &val);
+            if(stlink_read_debug32(sl, addr - 4, &val)) {
+                return (-1);
+            }
+
             if(val == data) {
                 break;
             }
 
             /* Write new option byte values and start modification */
             stlink_write_debug32(sl, addr, data);
-            stlink_read_debug32(sl, STM32_FLASH_H7_OPTCR, &val);
+
+            if(stlink_read_debug32(sl, STM32_FLASH_H7_OPTCR, &val)) {
+                return (-1);
+            }
+
             val |= (1 << STM32_FLASH_H7_OPTCR_OPTSTART);
             stlink_write_debug32(sl, STM32_FLASH_H7_OPTCR, val);
 
             /* Wait for the option bytes modification to complete */
+            start = time_ms();
             do {
-                stlink_read_debug32(sl, STM32_FLASH_H7_OPTSR_CUR, &val);
+                if((uint32_t)(time_ms() - start) > H7_OPT_BUSY_TIMEOUT_MS) {
+                    ELOG("Timeout while waiting for the option byte change (OPT_BUSY)\n");
+                    stlink_set_error(sl, STLINK_ERR_TIMEOUT);
+                    return (-1);
+                }
+                if(stlink_read_debug32(sl, STM32_FLASH_H7_OPTSR_CUR, &val)) {
+                    return (-1);
+                }
             } while ((val & (1 << STM32_FLASH_H7_OPTSR_OPT_BUSY)) != 0);
 
             /* Check for errors */
@@ -706,7 +776,7 @@ static int32_t stlink_write_option_bytes_h7(stlink_t *sl, stm32_addr_t addr, uin
  */
 static int32_t stlink_write_option_bytes_l0(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     uint32_t flash_base = get_stm32l0_flash_base(sl);
-    uint32_t val;
+    uint32_t val = 0;
     uint32_t data;
     int32_t ret = 0;
 
@@ -719,7 +789,10 @@ static int32_t stlink_write_option_bytes_l0(stlink_t *sl, stm32_addr_t addr, uin
 
         WLOG("Writing option bytes %#10x to %#10x\n", data, addr);
         stlink_write_debug32(sl, addr, data);
-        wait_flash_busy(sl);
+
+        if(wait_flash_busy_checked(sl)) {
+            return (-1);
+        }
 
         if((ret = check_flash_error(sl))) {
             break;
@@ -731,7 +804,10 @@ static int32_t stlink_write_option_bytes_l0(stlink_t *sl, stm32_addr_t addr, uin
     }
 
     // Reload options
-    stlink_read_debug32(sl, flash_base + FLASH_PECR_OFF, &val);
+    if(stlink_read_debug32(sl, flash_base + FLASH_PECR_OFF, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_L0_OBL_LAUNCH);
     stlink_write_debug32(sl, flash_base + FLASH_PECR_OFF, val);
 
@@ -748,7 +824,7 @@ static int32_t stlink_write_option_bytes_l0(stlink_t *sl, stm32_addr_t addr, uin
  */
 static int32_t stlink_write_option_bytes_l4(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
 
-    uint32_t val;
+    uint32_t val = 0;
     int32_t ret = 0;
     (void)addr;
     (void)len;
@@ -763,15 +839,24 @@ static int32_t stlink_write_option_bytes_l4(stlink_t *sl, stm32_addr_t addr, uin
     stlink_write_debug32(sl, STM32_FLASH_L4_OPTR, data);
 
     // set options start bit
-    stlink_read_debug32(sl, STM32_FLASH_L4_CR, &val);
+    if(stlink_read_debug32(sl, STM32_FLASH_L4_CR, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_L4_CR_OPTSTRT);
     stlink_write_debug32(sl, STM32_FLASH_L4_CR, val);
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
+
     ret = check_flash_error(sl);
 
     // apply options bytes immediate
-    stlink_read_debug32(sl, STM32_FLASH_L4_CR, &val);
+    if(stlink_read_debug32(sl, STM32_FLASH_L4_CR, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_L4_CR_OBL_LAUNCH);
     stlink_write_debug32(sl, STM32_FLASH_L4_CR, val);
 
@@ -779,16 +864,20 @@ static int32_t stlink_write_option_bytes_l4(stlink_t *sl, stm32_addr_t addr, uin
 }
 
 /**
- * Write option bytes WB
- * @param sl
- * @param addr of the memory mapped option bytes
- * @param base option bytes
- * @param len  of option bytes
- * @return     0 on success, -ve on failure.
- */
+  * @brief  Private Helper Function
+  *         Write the option bytes of STM32WB/WL.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Address of the first option byte word
+  * @param  base Option bytes, 32 bit words
+  * @param  len  Number of bytes, a multiple of 4
+  * @retval 0 on success, -1 on failure
+  * @note   After a flash error of one of the words the programming is not
+  *         started (OPTSTRT) and the error is returned; the option bytes are
+  *         reloaded in every case.
+  */
 static int32_t stlink_write_option_bytes_wb(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     /* Write options bytes */
-    uint32_t val;
+    uint32_t val = 0;
     int32_t ret = 0;
     (void)len;
     uint32_t data;
@@ -800,7 +889,10 @@ static int32_t stlink_write_option_bytes_wb(stlink_t *sl, stm32_addr_t addr, uin
 
         WLOG("Writing option bytes %#10x to %#10x\n", data, addr);
         stlink_write_debug32(sl, addr, data);
-        wait_flash_busy(sl);
+
+        if(wait_flash_busy_checked(sl)) {
+            return (-1);
+        }
 
         if((ret = check_flash_error(sl))) {
             break;
@@ -811,17 +903,27 @@ static int32_t stlink_write_option_bytes_wb(stlink_t *sl, stm32_addr_t addr, uin
         base += 4;
     }
 
-    // Set Options Start bit
-    stlink_read_debug32(sl, STM32_FLASH_WB_CR, &val);
-    val |= (1 << STM32_FLASH_WB_CR_OPTSTRT);
-    stlink_write_debug32(sl, STM32_FLASH_WB_CR, val);
+    if(ret == 0) {
+        // Set Options Start bit
+        if(stlink_read_debug32(sl, STM32_FLASH_WB_CR, &val)) {
+            return (-1);
+        }
 
-    wait_flash_busy(sl);
+        val |= (1 << STM32_FLASH_WB_CR_OPTSTRT);
+        stlink_write_debug32(sl, STM32_FLASH_WB_CR, val);
 
-    ret = check_flash_error(sl);
+        if(wait_flash_busy_checked(sl)) {
+            return (-1);
+        }
+
+        ret = check_flash_error(sl);
+    }
 
     // Reload options
-    stlink_read_debug32(sl, STM32_FLASH_WB_CR, &val);
+    if(stlink_read_debug32(sl, STM32_FLASH_WB_CR, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_WB_CR_OBL_LAUNCH);
     stlink_write_debug32(sl, STM32_FLASH_WB_CR, val);
 
@@ -829,17 +931,21 @@ static int32_t stlink_write_option_bytes_wb(stlink_t *sl, stm32_addr_t addr, uin
 }
 
 /**
- * Write option bytes L5/U3/U5
- * @param sl
- * @param addr of the memory mapped option bytes
- * @param base option bytes
- * @param len  of option bytes
- * @return     0 on success, -ve on failure.
- */
+  * @brief  Private Helper Function
+  *         Write the option bytes of STM32L5/U3/U5.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Address of the first option byte word
+  * @param  base Option bytes, 32 bit words
+  * @param  len  Number of bytes, a multiple of 4
+  * @retval 0 on success, -1 on failure
+  * @note   After a flash error of one of the words the programming is not
+  *         started (OPTSTRT) and the error is returned; the option bytes are
+  *         reloaded in every case.
+  */
 static int32_t stlink_write_option_bytes_l5_u3_u5(stlink_t *sl, stm32_addr_t addr,
                                                   uint8_t *base, uint32_t len) {
     /* Write options bytes */
-    uint32_t val;
+    uint32_t val = 0;
     int32_t ret = 0;
     (void)len;
     uint32_t data;
@@ -852,7 +958,10 @@ static int32_t stlink_write_option_bytes_l5_u3_u5(stlink_t *sl, stm32_addr_t add
 
         WLOG("Writing option bytes %#10x to %#10x\n", data, addr);
         stlink_write_debug32(sl, addr, data);
-        wait_flash_busy(sl);
+
+        if(wait_flash_busy_checked(sl)) {
+            return (-1);
+        }
 
         if ((ret = check_flash_error(sl))) {
             break;
@@ -863,17 +972,27 @@ static int32_t stlink_write_option_bytes_l5_u3_u5(stlink_t *sl, stm32_addr_t add
         base += 4;
     }
 
-    // Set Options Start bit
-    stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, &val);
-    val |= (1 << STM32_FLASH_L5_U3_U5_NSCR_NSOPTSTRT);
-    stlink_write_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, val);
+    if(ret == 0) {
+        // Set Options Start bit
+        if(stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, &val)) {
+            return (-1);
+        }
 
-    wait_flash_busy(sl);
+        val |= (1 << STM32_FLASH_L5_U3_U5_NSCR_NSOPTSTRT);
+        stlink_write_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, val);
 
-    ret = check_flash_error(sl);
+        if(wait_flash_busy_checked(sl)) {
+            return (-1);
+        }
+
+        ret = check_flash_error(sl);
+    }
 
     // Reload options
-    stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, &val);
+    if(stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_L5_U3_U5_NSCR_OBL_LAUNCH);
     stlink_write_debug32(sl, STM32_FLASH_L5_U3_U5_NSCR, val);
 
@@ -931,19 +1050,23 @@ static int32_t stlink_write_option_control_register_wb(stlink_t *sl, uint32_t op
     // Clear errors
     clear_flash_error(sl);
 
-    ILOG("Asked to write option control register 1 %#10x to %#010x.\n",
+    ILOG("Asked to write option control register %#10x to %#010x.\n",
          option_cr, STM32_FLASH_WB_OPTR);
 
-    /* write option byte, ensuring we dont lock opt, and set strt bit */
+    /* write option byte */
     stlink_write_debug32(sl, STM32_FLASH_WB_OPTR, option_cr);
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     // Set Options Start bit
     uint32_t val = (1 << STM32_FLASH_WB_CR_OPTSTRT);
     stlink_write_debug32(sl, STM32_FLASH_WB_CR, val);
 
-    wait_flash_busy(sl);
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     ret = check_flash_error(sl);
     if(!ret) {
@@ -1029,9 +1152,8 @@ static int32_t stlink_write_option_bytes_h5_c5(stlink_t *sl, uint8_t *base) {
     }
 
     stlink_write_debug32(sl, optcr_reg, val | optstrt);
-    wait_flash_busy(sl);
 
-    if(check_flash_error(sl)) {
+    if(wait_flash_busy_checked(sl) || check_flash_error(sl)) {
         return (-1);
     }
 
@@ -1137,7 +1259,10 @@ static int32_t check_option_bytes_range(stlink_t *sl, stm32_addr_t addr, uint32_
   *         then (STLINK_ERR_FLASH).
   */
 static int32_t unlock_option_bytes(stlink_t *sl) {
-    wait_flash_busy(sl);
+    // the option bytes are not unlocked and programmed while the controller is busy
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
 
     if((sl->flash_type == STM32_FLASH_TYPE_U3 || sl->flash_type == STM32_FLASH_TYPE_U5) &&
        is_flash_waiting_for_data_write(sl)) {
@@ -1483,8 +1608,7 @@ int32_t stlink_write_option_control_register2_32(stlink_t *sl, uint32_t option_c
                              (option_cr & ~(1 << STM32_FLASH_F7_OPTCR_LOCK)) |
                                  (1 << STM32_FLASH_F7_OPTCR_START));
 
-        wait_flash_busy(sl);
-        ret = check_flash_error(sl);
+        ret = wait_flash_busy_checked(sl) ? -1 : check_flash_error(sl);
     }
 
     if(ret) {
@@ -1529,8 +1653,6 @@ int32_t stlink_read_option_bytes32(stlink_t *sl, uint32_t *option_byte) {
     case STM32_CHIPID_F4:
     case STM32_CHIPID_F446:
         return stlink_read_option_bytes_f4(sl, option_byte);
-    case STM32_CHIPID_F76xxx:
-        return stlink_read_option_bytes_f7(sl, option_byte);
     case STM32_CHIPID_G0_CAT1:
     case STM32_CHIPID_G0_CAT2:
     case STM32_CHIPID_G4_CAT2:

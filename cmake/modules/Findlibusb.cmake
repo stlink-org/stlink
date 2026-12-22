@@ -1,5 +1,5 @@
 # Findlibusb.cmake
-# Modern CMake 3.20+ Find module for libusb-1.0
+# Find module for libusb-1.0
 #
 # Defines:
 #   - Imported Target: libusb::libusb

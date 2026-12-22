@@ -109,9 +109,16 @@ static uint8_t pattern(uint32_t addr) {
   * @param  ref  0 for the emulated memory (ram, top), 1 for the expected content (ram_ref, top_ref)
   * @param  addr Target address
   * @retval Pointer to the byte, NULL if @p addr is not mapped
+  * @note   The offset into the SRAM region has a variable of its own. Written as
+  *         array + (addr - RAM_BASE), GCC 13 for 32 bit targets moves the
+  *         constant to the array (array - RAM_BASE, an address outside of it)
+  *         and reports that address with -Warray-bounds, although the offset
+  *         is checked.
   */
 static uint8_t *byte_at(int32_t ref, uint32_t addr) {
-    if(addr >= RAM_BASE && addr - RAM_BASE < RAM_SIZE) { return ((ref ? ram_ref : ram) + (addr - RAM_BASE)); }
+    uint32_t ram_offset = addr - RAM_BASE;
+
+    if(addr >= RAM_BASE && ram_offset < RAM_SIZE) { return ((ref ? ram_ref : ram) + ram_offset); }
 
     if(addr >= TOP_BASE) { return ((ref ? top_ref : top) + (addr - TOP_BASE)); }
 

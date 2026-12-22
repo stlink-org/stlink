@@ -93,6 +93,9 @@ extern "C" {
 
 // C0 Flash control register
 #define STM32_FLASH_C0_CR_PNB 3
+// PNB is 4 bits wide on STM32C011/C031, 6 bits on C071 and 7 bits on C051/C091/C092 and on
+// STM32U0 (FLASH_CR_PNB_Msk of the device headers of ST); the bits above the field of a device are reserved
+#define STM32_FLASH_C0_CR_PNB_MASK 0x7F
 #define STM32_FLASH_C0_CR_STRT 16
 #define STM32_FLASH_C0_CR_OPTSTRT 17
 #define STM32_FLASH_C0_CR_OBL_LAUNCH 27
@@ -217,7 +220,7 @@ extern "C" {
 #define STM32_FLASH_Gx_CR_MER1 (2)        /* Mass erase */
 #define STM32_FLASH_Gx_CR_PNB (3)         /* Page number */
 #define STM32_FLASH_G0_CR_PNB_LEN (10)    /* STM32G0: PNB[9:0] (RM0444) */
-#define STM32_FLASH_G4_CR_PNB_LEN (7)     /* STM32G4 Cat.2/Cat.3: PNB[6:0] (RM0440) */
+#define STM32_FLASH_G4_CR_PNB_LEN (7)     /* STM32G4 Cat.3: PNB[6:0] (RM0440); Cat.2: PNB[5:0], bit 9 stays 0 */
 #define STM32_FLASH_G4_CAT4_CR_PNB_LEN (8) /* STM32G4 Cat.4: PNB[7:0] (RM0440) */
 #define STM32_FLASH_G0_CR_BKER (13)       /* Bank selection for erase operation on G0*/
 #define STM32_FLASH_G4_CR_BKER (11)       /* Bank selection for erase operation on G4*/
@@ -519,10 +522,11 @@ extern "C" {
 #define STM32_FLASH_H5_NSCR_SER  2   /* Sector erase */
 #define STM32_FLASH_H5_NSCR_BER  3   /* Bank erase */
 #define STM32_FLASH_H5_NSCR_STRT 5   /* Start */
-// Sector number within the bank: [12:6] (7 bits, up to 128 sectors per bank)
-// on H56x/H57x/H52x/H53x (RM0481), [13:6] (8 bits, up to 256 sectors per bank)
-// on H5Ex/H5Fx. Bit 13 is reserved on the 7-bit parts and is never set there,
-// since their banks never hold more than 128 sectors.
+// Sector number within the bank, from bit 6: 3 bits on H503, 5 bits on H523/H533,
+// 6 bits on H543/H553, 7 bits on H562/H563/H573 and 8 bits (up to 256 sectors
+// per bank) on H5E4/H5E5/H5F4/H5F5 (FLASH_CR_SNB of the ST device headers). The
+// bits above the field of a part are reserved; they are never set, as a sector
+// number is refused unless it is below the number of sectors of a bank.
 #define STM32_FLASH_H5_NSCR_SNB  6
 #define STM32_FLASH_H5_NSCR_SNB_MASK (0xFFu << STM32_FLASH_H5_NSCR_SNB)
 #define STM32_FLASH_H5_NSCR_MER  15  /* Mass erase */

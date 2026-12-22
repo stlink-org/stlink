@@ -99,7 +99,7 @@ int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte);
  *
  * Supported families: STM32C0, U0 (as C0), C5, F0, F1, F2, F3, F4, F7, G0, G4, H5, H7, L0,
  * L1, L4, L5, U3, U5, WB, WL, if the chip description defines the option bytes
- * (stlink_t::option_base not 0; not the case for some F4 devices). The range
+ * (stlink_t::option_base not 0; not the case for some devices). The range
  * @p addr, @p len has to lie inside the option byte area, and its handling
  * differs per family: STM32C0/U0, F2, F4, G0, G4 and L4 write only the first 32 bit
  * word of @p base to the option register, so @p addr has to be
@@ -214,7 +214,7 @@ int32_t stlink_write_option_control_register2_32(stlink_t *sl, uint32_t option_c
  * Read the main option byte word.
  *
  * Selected by chip id: the option register for STM32C0, F2, F4 (chip ids 0x413
- * and 0x421), F76x/F77x, G0 (categories 1 and 2), G4 and U0, the 32 bit word at
+ * and 0x421), G0 (categories 1 and 2), G4 and U0, the 32 bit word at
  * stlink_t::option_base for all other devices.
  *
  * @param sl          device handle

@@ -374,7 +374,7 @@ int32_t stlink_load_device_params(stlink_t *sl) {
     DLOG("Loading device parameters....\n");
     const struct stlink_chipid_params *params = NULL;
     stlink_core_id(sl);
-    uint32_t flash_size;
+    uint32_t flash_size = 0;
 
     stlink_probe_ap(sl);
 
@@ -406,7 +406,13 @@ int32_t stlink_load_device_params(stlink_t *sl) {
     // These are fixed...
     sl->flash_base = STM32_FLASH_BASE;
     sl->sram_base = STM32_SRAM_BASE;
-    stlink_read_debug32(sl, (params->flash_size_reg) & ~3, &flash_size);
+
+    // A flash size register that cannot be read counts as 0: the flash size is unknown then (see
+    // the rules for 0 below), and the other parameters of the device are set nevertheless.
+    if(stlink_read_debug32(sl, (params->flash_size_reg) & ~3, &flash_size)) {
+        WLOG("Failed to read the flash size register at %#010x\n", params->flash_size_reg);
+        flash_size = 0;
+    }
 
     // On AP1 targets (e.g. STM32H5) the flash-size register lives in the
     // system-flash info region. Running firmware can leave that region
@@ -423,7 +429,10 @@ int32_t stlink_load_device_params(stlink_t *sl) {
             WLOG("Bogus flash size (0x%08x) on AP%d, retrying after reset-halt\n",
                  flash_size, sl->ap);
             if(!stlink_soft_reset(sl, 1 /* halt on reset */)) {
-                stlink_read_debug32(sl, (params->flash_size_reg) & ~3, &flash_size);
+                if(stlink_read_debug32(sl, (params->flash_size_reg) & ~3, &flash_size)) {
+                    flash_size = 0;
+                }
+
                 stlink_write_debug32(sl, STM32_REG_CM3_DEMCR, STM32_REG_CM3_DEMCR_TRCENA);
             }
         }
@@ -476,7 +485,8 @@ int32_t stlink_load_device_params(stlink_t *sl) {
 
     sl->flash_type = params->flash_type;
     sl->flash_pgsz = params->flash_pagesize;
-    if(params->flash_type != STM32_FLASH_TYPE_WB0) {
+    // STM32WB0x/WL3x: from the RAM size code above; WB05 has no such code
+    if(params->flash_type != STM32_FLASH_TYPE_WB0 || sl->chip_id == STM32_CHIPID_WB05) {
         sl->sram_size = params->sram_size;
     }
     sl->sys_base = params->bootrom_base;
@@ -508,11 +518,13 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         }
     }
 
+    // G47x/G48x in single-bank mode have 4 KB pages; without the option register the page size
+    // of the chip description stays
     if(sl->chip_id == STM32_CHIPID_G4_CAT3) {
-        uint32_t flash_optr;
-        stlink_read_debug32(sl, STM32_FLASH_Gx_OPTR, &flash_optr);
+        uint32_t flash_optr = 0;
 
-        if(!(flash_optr & (1 << STM32_FLASH_G4_OPTR_DBANK))) {
+        if(!stlink_read_debug32(sl, STM32_FLASH_Gx_OPTR, &flash_optr) &&
+            !(flash_optr & (1 << STM32_FLASH_G4_OPTR_DBANK))) {
             sl->flash_pgsz <<= 1;
         }
     }
@@ -533,11 +545,15 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         sl->flash_pgsz <<= 1;
     }
 
+    // L5 in dual-bank mode has 2 KB pages: DBANK (bit 22) with 512 KB, DB256K (bit 21) with
+    // 256 KB of flash (RM0438); without the option register the page size of the chip
+    // description stays
     if(sl->chip_id == STM32_CHIPID_L5x2xx) {
-        uint32_t flash_optr;
-        stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_OPTR, &flash_optr);
+        uint32_t flash_optr = 0;
 
-        if(sl->flash_size == 512*1024 && (flash_optr & (1 << 22)) != 0) {
+        if(!stlink_read_debug32(sl, STM32_FLASH_L5_U3_U5_OPTR, &flash_optr) &&
+            ((sl->flash_size == 512*1024 && (flash_optr & (1 << 22)) != 0) ||
+             (sl->flash_size == 256*1024 && (flash_optr & (1 << 21)) != 0))) {
             sl->flash_pgsz = 0x800;
         }
     }

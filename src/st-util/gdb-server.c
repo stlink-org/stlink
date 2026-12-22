@@ -19,8 +19,6 @@
 #include "semihosting.h"
 
 
-#define FLASH_BASE 0x08000000
-
 // Semihosting doesn't have a short option, we define a value to identify it
 #define SEMIHOSTING_OPTION 128
 #define SERIAL_OPTION 127
@@ -55,7 +53,7 @@ typedef struct _st_state_t {
     int32_t freq;
     char serialnumber[STLINK_SERIAL_BUFFER_SIZE];
     bool semihosting;
-    const char* current_memory_map;
+    char* current_memory_map; // of the GDB connection, set by serve() and freed by main()
     const char* remote; // --remote=host[:port]: drive an ST-LINK on another machine
 } st_state_t;
 
@@ -237,7 +235,8 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
   * @param  argc Number of command line arguments
   * @param  argv Command line arguments
   * @retval 0 after the last GDB connection, 1 if no ST-LINK can be opened, the
-  *         target is not supported or the debug output cannot be configured
+  *         target is not supported, the debug output cannot be configured or
+  *         (Windows) Winsock cannot be initialised
   * @note   The target description is read with the accessor functions of the
   *         library (stlink_get_chip_id(), stlink_get_core_id()).
   */
@@ -290,18 +289,24 @@ int32_t main(int32_t argc, char** argv) {
 #if defined(_WIN32)
     WSADATA wsadata;
 
-    if(WSAStartup(MAKEWORD(2, 2), &wsadata) != 0) { goto winsock_error; }
+    if(WSAStartup(MAKEWORD(2, 2), &wsadata) != 0) { // no WSACleanup(): it belongs to a successful WSAStartup()
+        ELOG("WSAStartup() failed\n");
+        stlink_exit_debug_mode(sl);
+        stlink_close(sl);
+        return (1);
+    }
 #endif
 
     do { // don't go beserk if serve() returns with error
         if(serve(sl, &state)) { usleep (1 * 1000); }
 
+        free(state.current_memory_map); // of the connection that has ended
+        state.current_memory_map = NULL;
         sl = connected_stlink;      // in case serve() changed the connection
         stlink_run(sl, RUN_NORMAL); // continue
     } while (state.persistent);
 
 #if defined(_WIN32)
-winsock_error:
     WSACleanup();
 #endif
 
@@ -382,12 +387,57 @@ static const char* const target_description =
     "   </feature>"
     "</target>";
 
+#define MEMORY_MAP_SIZE 4096 // buffer of make_memory_map(); the longest map has less than 2000 characters
+
 /**
   * @brief  Private Helper Function
-  *         Describe the flash memory as regions of a gdb memory map.
-  * @param  sl   Pointer to the stlink context
-  * @param  buf  Buffer that receives the <memory type="flash"> entries
-  * @param  size Size of buf in bytes
+  *         Append a region to a gdb memory map.
+  * @param  map    Memory map, a string in a buffer of MEMORY_MAP_SIZE bytes
+  * @param  type   "ram" or "rom"
+  * @param  start  Start address of the region
+  * @param  length Length of the region in bytes
+  * @retval None
+  */
+static void add_region(char *map, const char *type, uint32_t start, uint32_t length) {
+    size_t used = strlen(map);
+
+    snprintf(map + used, MEMORY_MAP_SIZE - used,
+             "  <memory type=\"%s\" start=\"0x%08x\" length=\"0x%x\"/>", type, start, length);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Append the regions of memory_map_regions[] of the connected chip that start
+  *         in an address range.
+  * @param  sl    Pointer to the stlink context
+  * @param  map   Memory map, a string in a buffer of MEMORY_MAP_SIZE bytes
+  * @param  first First address of the range
+  * @param  last  Last address of the range
+  * @retval Number of regions appended
+  */
+static uint32_t add_regions(stlink_t *sl, char *map, uint32_t first, uint32_t last) {
+    uint32_t count = 0;
+
+    for(size_t i = 0; i < sizeof(memory_map_regions) / sizeof(memory_map_regions[0]); i++) {
+        const struct memory_map_region *region = &memory_map_regions[i];
+
+        if(region->chip_id == stlink_get_chip_id(sl) && region->start >= first && region->start <= last) {
+            add_region(map, region->type, region->start,
+                       region->length ? region->length : stlink_get_flash_size(sl));
+            count++;
+        }
+    }
+
+    return (count);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Append a range of the flash memory as regions to a gdb memory map.
+  * @param  sl     Pointer to the stlink context
+  * @param  map    Memory map, a string in a buffer of MEMORY_MAP_SIZE bytes
+  * @param  addr   Start address of the range
+  * @param  length Length of the range in bytes
   * @retval None
   * @note   The block sizes come from stlink_calculate_pagesize(), so the regions
   *         follow the flash size and the bank mode of the connected chip instead
@@ -396,13 +446,10 @@ static const char* const target_description =
   *         stlink_t::flash_pgsz; the previous value is restored with
   *         stlink_set_flash_pagesize().
   */
-static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
+static void add_flash_regions(stlink_t *sl, char *map, uint32_t addr, uint32_t length) {
     uint32_t pgsz = stlink_get_flash_pagesize(sl); // stlink_calculate_pagesize() overwrites it
-    uint32_t end = stlink_get_flash_base(sl) + stlink_get_flash_size(sl);
-    uint32_t addr = stlink_get_flash_base(sl);
-    uint32_t used = 0;
-
-    buf[0] = '\0';
+    uint32_t end = addr + length;
+    uint32_t used = (uint32_t) strlen(map);
 
     while (addr < end) {
         uint32_t start = addr;
@@ -416,14 +463,14 @@ static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
 
         if(addr > end) { addr = end; }
 
-        int32_t len = snprintf(buf + used, size - used,
+        int32_t len = snprintf(map + used, MEMORY_MAP_SIZE - used,
                                "  <memory type=\"flash\" start=\"0x%08x\" length=\"0x%x\">"
                                "    <property name=\"blocksize\">0x%x</property>"
                                "  </memory>",
                                start, addr - start, blocksize);
 
-        if(len < 0 || (uint32_t) len >= size - used) {
-            buf[used] = '\0'; // drop the entry that did not fit
+        if(len < 0 || (uint32_t) len >= MEMORY_MAP_SIZE - used) {
+            map[used] = '\0'; // drop the entry that did not fit
             break;
         }
 
@@ -439,74 +486,60 @@ static void make_flash_regions(stlink_t *sl, char *buf, uint32_t size) {
 /**
   * @brief  Build the gdb memory map of the connected chip.
   * @param  sl Pointer to the stlink context
-  * @retval Memory map as XML string, allocated with malloc() and freed in serve()
-  * @note   F7 and F42x/F43x take their flash regions from make_flash_regions(),
-  *         because the sector layout of these chips depends on the flash size
-  *         and on the bank mode.
-  * @note   The target description is read with the accessor functions of the
-  *         library (stlink_get_chip_id(), stlink_get_flash_size(), ...).
+  * @retval Memory map as XML string, allocated with malloc() and freed by main()
+  *         when the GDB connection has ended; NULL if out of memory
+  * @note   Flash, SRAM and system memory come from the device parameters, read
+  *         with the accessor functions of the library, the option bytes as well
+  *         if they are a memory address below the SRAM and not a register. All
+  *         other regions of a chip are listed in memory_map_regions[]. The order
+  *         of the regions is the one of the former map templates.
+  * @note   The flash regions follow the sector layout, the flash size and the
+  *         bank mode of the connected chip (add_flash_regions()). STM32H74x/H75x
+  *         and STM32H7A3/H7B3 with two banks of less than 1 MiB have bank 2 at
+  *         STM32_H7_FLASH_BANK2_BASE, not behind bank 1.
   */
 char* make_memory_map(stlink_t *sl) {
-    // this will be freed in serve()
-    const uint32_t sz = 4096;
-    char* map = malloc(sz);
-    char flash_regions[1024];
+    char* map = malloc(MEMORY_MAP_SIZE);
     const uint32_t chip_id = stlink_get_chip_id(sl);
-    map[0] = '\0';
+    const stm32_addr_t flash_base = stlink_get_flash_base(sl);
+    const uint32_t flash_size = stlink_get_flash_size(sl);
+    const stm32_addr_t sram_base = stlink_get_sram_base(sl);
+    const stm32_addr_t option_base = stlink_get_option_base(sl);
 
-    if(chip_id == STM32_CHIPID_F4 ||
-        chip_id == STM32_CHIPID_F446 ||
-        chip_id == STM32_CHIPID_F411xx) {
-        snprintf(map, sz, memory_map_template_F4,
-                 stlink_get_sram_size(sl));
-    } else if(chip_id == STM32_CHIPID_F4_DE) {
-        snprintf(map, sz, "%s", memory_map_template_F4_DE);
-    } else if(stlink_get_core_id(sl) == STM32_CORE_ID_M7F_SWD) {
-        make_flash_regions(sl, flash_regions, sizeof(flash_regions));
-        snprintf(map, sz, memory_map_template_F7,
-                 stlink_get_flash_size(sl),
-                 stlink_get_sram_size(sl),
-                 flash_regions);
-    } else if(chip_id == STM32_CHIPID_H74xxx) {
-        snprintf(map, sz, memory_map_template_H7,
-                 stlink_get_flash_size(sl),
-                 stlink_get_flash_pagesize(sl));
-    } else if(chip_id == STM32_CHIPID_F4_HD) {
-        make_flash_regions(sl, flash_regions, sizeof(flash_regions));
-        snprintf(map, sz, memory_map_template_F4_HD,
-                 stlink_get_flash_size(sl),
-                 flash_regions);
-    } else if(chip_id == STM32_CHIPID_F2) {
-        snprintf(map, sz, memory_map_template_F2,
-                 stlink_get_flash_size(sl),
-                 stlink_get_sram_size(sl),
-                 stlink_get_flash_size(sl) - 0x20000,
-                 stlink_get_system_memory_base(sl),
-                 stlink_get_system_memory_size(sl));
-    } else if((chip_id == STM32_CHIPID_L4) ||
-               (chip_id == STM32_CHIPID_L43x_L44x) ||
-               (chip_id == STM32_CHIPID_L45x_L46x)) {
-        snprintf(map, sz, memory_map_template_L4,
-                 stlink_get_flash_size(sl),
-                 stlink_get_flash_size(sl));
-    } else if(chip_id == STM32_CHIPID_L496x_L4A6x) {
-        snprintf(map, sz, memory_map_template_L496,
-                 stlink_get_flash_size(sl),
-                 stlink_get_flash_size(sl));
-    } else if(chip_id == STM32_CHIPID_H72x) {
-        snprintf(map, sz, memory_map_template_H72x3x,
-                 stlink_get_flash_size(sl),
-                 stlink_get_flash_pagesize(sl));
+    if(map == NULL) { return (NULL); }
+
+    snprintf(map, MEMORY_MAP_SIZE,
+             "<?xml version=\"1.0\"?>"
+             "<!DOCTYPE memory-map PUBLIC \"+//IDN gnu.org//DTD GDB Memory Map V1.0//EN\""
+             "     \"http://sourceware.org/gdb/gdb-memory-map.dtd\">"
+             "<memory-map>");
+
+    // address 0: the region of the table, otherwise code = sram, bootrom or flash; flash is bigger
+    if(add_regions(sl, map, 0, 0) == 0) { add_region(map, "rom", 0, flash_size); }
+
+    add_regions(sl, map, 1, MEMORY_MAP_SYSTEM - 1);              // flash alias, CCM RAM, SRAM2
+    add_region(map, "ram", sram_base, stlink_get_sram_size(sl)); // SRAM
+    add_regions(sl, map, sram_base + 1, 0x3fffffff);             // further RAM
+
+    if((chip_id == STM32_CHIPID_H74xxx || chip_id == STM32_CHIPID_H7Ax) &&
+        (stlink_get_chip_flags(sl) & CHIP_F_HAS_DUAL_BANK) && flash_base + flash_size / 2 < STM32_H7_FLASH_BANK2_BASE) {
+        add_flash_regions(sl, map, flash_base, flash_size / 2); // bank 2 does not follow bank 1
+        add_flash_regions(sl, map, STM32_H7_FLASH_BANK2_BASE, flash_size / 2);
     } else {
-        snprintf(map, sz, memory_map_template,
-                 stlink_get_flash_size(sl),
-                 stlink_get_sram_size(sl),
-                 stlink_get_flash_size(sl),
-                 stlink_get_flash_pagesize(sl),
-                 stlink_get_system_memory_base(sl),
-                 stlink_get_system_memory_size(sl));
+        add_flash_regions(sl, map, flash_base, flash_size);
     }
 
+    add_region(map, "ram", 0x40000000, 0x1fffffff); // peripheral regs
+    add_regions(sl, map, 0x60000000, 0xdfffffff);   // external memory
+    add_region(map, "ram", 0xe0000000, 0x1fffffff); // cortex regs
+    add_region(map, "rom", stlink_get_system_memory_base(sl), stlink_get_system_memory_size(sl)); // bootrom
+
+    // OTP area and option bytes of the table, otherwise the option bytes of the device parameters
+    if(add_regions(sl, map, MEMORY_MAP_SYSTEM, sram_base - 1) == 0 && option_base != 0 && option_base < sram_base) {
+        add_region(map, "rom", option_base, stlink_get_option_size(sl));
+    }
+
+    snprintf(map + strlen(map), MEMORY_MAP_SIZE - strlen(map), "</memory-map>");
     return (map);
 }
 
@@ -733,15 +766,19 @@ static struct flash_block* flash_root;
   * @param  addr   Start address of the block, must be page aligned
   * @param  length Length of the block, a multiple of the page size
   * @param  sl     Pointer to the stlink context
-  * @retval 0 on success, -1 if the block is outside the flash or not page aligned
-  *         or the page size is unknown
-  * @note   The flash size is read with stlink_get_flash_size(), the page size
-  *         at @p addr with stlink_calculate_pagesize() (FLASH_PAGE). A page size
-  *         of 0 is rejected before the alignment check divides by it.
+  * @retval 0 on success, -1 if the block is outside the flash or not page aligned,
+  *         the page size is unknown or the block cannot be allocated
+  * @note   Base address and size of the flash are read with stlink_get_flash_base()
+  *         and stlink_get_flash_size(), the page size at @p addr with
+  *         stlink_calculate_pagesize() (FLASH_PAGE). A page size of 0 is rejected
+  *         before the alignment check divides by it. The bounds are compared as
+  *         offsets, so that a block whose end address exceeds 32 bit is rejected.
   */
 static int32_t flash_add_block(stm32_addr_t addr, uint32_t length, stlink_t *sl) {
+    const stm32_addr_t flash_base = stlink_get_flash_base(sl);
+    const uint32_t flash_size = stlink_get_flash_size(sl);
 
-    if(addr < FLASH_BASE || addr + length > FLASH_BASE + stlink_get_flash_size(sl)) {
+    if(addr < flash_base || addr - flash_base > flash_size || length > flash_size - (addr - flash_base)) {
         ELOG("flash_add_block: incorrect bounds\n");
         return (-1);
     }
@@ -759,10 +796,19 @@ static int32_t flash_add_block(stm32_addr_t addr, uint32_t length, stlink_t *sl)
     }
 
     struct flash_block* new = malloc(sizeof(struct flash_block));
+    uint8_t* data = malloc(length > 0 ? length : 1);
+
+    if(new == NULL || data == NULL) {
+        ELOG("flash_add_block: out of memory\n");
+        free(data);
+        free(new);
+        return (-1);
+    }
+
     new->next   = flash_root;
     new->addr   = addr;
     new->length = length;
-    new->data   = malloc(length);
+    new->data   = data;
     memset(new->data, stlink_get_erased_pattern(sl), length);
 
     flash_root = new;
@@ -1123,6 +1169,9 @@ static void binary_escape(char *out, const char *in, uint32_t len) {
   *         qXfer offset beyond the end of the data are answered with the error
   *         reply "E00" and do not access the target. Unsupported packets get the
   *         empty reply. The data of qXfer replies are escaped as binary data.
+  * @note   A buffer that cannot be allocated ends the packet with the error
+  *         reply "E00" (qXfer, vFlashErase, vFlashWrite, 'g', 'p', 'm', 'M') or
+  *         without a reply (name of a query, command of qRcmd).
   * @note   The reply to 'p' has two hex digits per byte of the register as given
   *         by target_description (control, faultmask, basepri, primask: 8 bit).
   */
@@ -1229,6 +1278,9 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
             uint32_t queryNameLength = (uint32_t) (separator - &packet[1]);
             char* queryName = calloc(1, queryNameLength + 1);
+
+            if(queryName == NULL) { break; } // out of memory: no reply, as for the Rcmd buffer below
+
             memcpy(queryName, &packet[1], queryNameLength);
 
             DLOG("query: %s;%s\n", queryName, params);
@@ -1277,8 +1329,13 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                             reply = strdup("l"); // offset at the end of the data
                         } else {
                             reply = calloc(1, 2 * (size_t) length + 2); // each byte may need an escape
-                            reply[0] = 'm';
-                            binary_escape(&reply[1], data + addr, length);
+
+                            if(reply == NULL) {
+                                reply = strdup("E00"); // out of memory
+                            } else {
+                                reply[0] = 'm';
+                                binary_escape(&reply[1], data + addr, length);
+                            }
                         }
                     }
                 }
@@ -1300,6 +1357,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
                 if(cmd == NULL) {
                     DLOG("Rcmd unhexify allocation error\n");
+                    free(queryName);
                     break;
                 }
 
@@ -1337,12 +1395,14 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                     ret = stlink_reset(sl, RESET_HARD);
                     if(ret) {
                         DLOG("Rcmd: jtag_reset failed with jtag_reset\n");
+                        free(reply);
                         reply = strdup("E00");
                     }
 
                     ret = stlink_force_debug(sl);
                     if(ret) {
                         DLOG("Rcmd: jtag_reset failed with force_debug\n");
+                        free(reply);
                         reply = strdup("E00");
                     }
 
@@ -1361,6 +1421,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                     ret = stlink_reset(sl, RESET_SOFT_AND_HALT);
                     if(ret) {
                         DLOG("Rcmd: reset failed with reset\n");
+                        free(reply);
                         reply = strdup("E00");
                     }
 
@@ -1437,6 +1498,11 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                 uint8_t *decoded = calloc(1, data_length + 1);
                 uint32_t dec_index = 0;
                 bool escape_error = false;
+
+                if(decoded == NULL) {
+                    reply = strdup("E00"); // out of memory
+                    break;
+                }
 
                 for(uint32_t i = 0; i < data_length; i++) {
                     if(data[i] == 0x7d) {
@@ -1598,6 +1664,11 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
             reply = calloc(1, 8 * 16 + 1);
 
+            if(reply == NULL) {
+                reply = strdup("E00"); // out of memory
+                break;
+            }
+
             for(int32_t i = 0; i < 16; i++) {
                 snprintf(&reply[i * 8], 9, "%08x", (uint32_t) htonl(regp.r[i]));
             }
@@ -1659,7 +1730,9 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                 // given by target_description (GDB copies the reply into a buffer of that size)
                 reply = calloc(1, 8 + 1);
 
-                if(reg_8bit) {
+                if(reply == NULL) {
+                    reply = strdup("E00"); // out of memory
+                } else if(reg_8bit) {
                     snprintf(reply, 3, "%02x", myreg & 0xFF);
                 } else {
                     snprintf(reply, 9, "%08x", myreg);

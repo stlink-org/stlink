@@ -16,6 +16,8 @@
  * of a target. SYS_WRITE writes a buffer of the target to a temporary file;
  * checked is that the file holds the whole buffer, also for a buffer of more
  * than 65535 bytes, which the 16 bit length of the target read truncated.
+ * SYS_OPEN: the modes 0 to 11 select the console stream of ":tt", mode 12 is
+ * rejected (it read behind the table of the open flags).
  */
 
 
@@ -43,6 +45,7 @@
 #define RAM_SIZE 0x20000U
 #define ARGS     RAM_BASE           // the three arguments of SYS_WRITE
 #define BUFFER   (RAM_BASE + 0x10)  // the buffer to write
+#define NAME     (RAM_BASE + 0x1f000) // the file name of SYS_OPEN
 
 
 /* === Private Structures === */
@@ -119,6 +122,45 @@ static void check_sys_write(stlink_t *sl, uint32_t len) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         SYS_OPEN of a file name of the target.
+  * @param  sl   Pointer to the stlink context with the mock backend
+  * @param  name File name, stored in the emulated SRAM
+  * @param  mode Mode of SYS_OPEN (0 to 11, the fopen() modes "r" to "a+b")
+  * @param  ret  Receives the result of the call (R0)
+  * @retval Return value of do_semihosting()
+  */
+static int32_t sys_open(stlink_t *sl, const char *name, uint32_t mode, uint32_t *ret) {
+    memcpy(&ram[NAME - RAM_BASE], name, strlen(name) + 1);
+    set_args(NAME, mode, (uint32_t)strlen(name));
+    *ret = 0x12345678;
+    return (do_semihosting(sl, SEMIHOST_SYS_OPEN, ARGS, ret));
+}
+
+/**
+  * @brief  Private Helper Function
+  *         SYS_OPEN: console streams of ":tt", mode 12 is rejected.
+  * @param  sl Pointer to the stlink context with the mock backend
+  * @retval None
+  */
+static void check_sys_open(stlink_t *sl) {
+    uint32_t ret;
+
+    // ":tt": stdin for the read modes, stdout for the write modes, stderr for the append modes
+    CHECK(sys_open(sl, ":tt", 0, &ret) == 0 && ret == STDIN_FILENO);
+    CHECK(sys_open(sl, ":tt", 3, &ret) == 0 && ret == STDIN_FILENO);
+    CHECK(sys_open(sl, ":tt", 4, &ret) == 0 && ret == STDOUT_FILENO);
+    CHECK(sys_open(sl, ":tt", 7, &ret) == 0 && ret == STDOUT_FILENO);
+    CHECK(sys_open(sl, ":tt", 8, &ret) == 0 && ret == STDERR_FILENO);
+    CHECK(sys_open(sl, ":tt", 11, &ret) == 0 && ret == STDERR_FILENO);
+
+    // there are 12 modes: mode 12 is no index of the table of the open flags
+    CHECK(sys_open(sl, ":tt", 12, &ret) == -1 && ret == (uint32_t)-1);
+    CHECK(sys_open(sl, "no-such-dir/file", 12, &ret) == -1 && ret == (uint32_t)-1);
+    CHECK(sys_open(sl, "no-such-dir/file", 13, &ret) == -1 && ret == (uint32_t)-1);
+}
+
+/**
   * @brief  Run the checks.
   * @param  None
   * @retval 0 if all checks passed, 1 otherwise
@@ -138,6 +180,7 @@ int32_t main(void) {
 
     check_sys_write(sl, 100);
     check_sys_write(sl, 70000); // more than 65535 bytes, less than the limit Q_BUF_LEN - 4
+    check_sys_open(sl);
 
     free(sl);
 

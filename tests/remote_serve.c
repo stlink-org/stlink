@@ -19,21 +19,32 @@
  * disconnected, and the replies are checked: every request for a backend
  * function is answered with the result -1 and the regular payload length, and
  * the server does not crash.
+ *
+ * stlink_version() on a handle from stlink_open_remote(): the server runs in a
+ * child process on a loopback socket and sends the version of its device in
+ * the handshake. The remote backend has no version reply, so stlink_version()
+ * fails with STLINK_ERR_UNSUPPORTED and leaves the version, the feature flags
+ * and the trace frequency of the handshake unchanged.
  */
 
 
 /* === Private Includes === */
 
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <stlink.h>
 #include <stlink_backend.h>
+#include <stlink_error.h>
 #include <logging.h>
 #include <read_write.h>
 #include <remote.h>
@@ -142,6 +153,89 @@ static int32_t read_all(int32_t fd, uint8_t *buf, uint32_t len) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         stlink_version() on a handle from stlink_open_remote() fails and keeps
+  *         the version of the handshake.
+  * @param  server Device of the server, its backend members are all NULL
+  * @retval None
+  * @note   The remote backend returned 0 without a version reply, and
+  *         stlink_version() decoded the data buffer of the handle instead: the
+  *         version, the feature flags and the trace frequency of the handshake
+  *         were lost.
+  * @note   Skipped with a message if the loopback socket cannot be set up.
+  */
+static void check_remote_version(stlink_t *server) {
+    // what a memory read of a vector table leaves in the data buffer of the handle
+    static const uint8_t mem[12] = { 0x00, 0x00, 0x02, 0x20, 0xc5, 0x01, 0x00, 0x08, 0x15, 0x02, 0x00, 0x08 };
+    struct sockaddr_in addr;
+    socklen_t addr_len = sizeof(addr);
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    if(lfd < 0 || bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 1) != 0 ||
+       getsockname(lfd, (struct sockaddr *)&addr, &addr_len) != 0) {
+        printf("test-remote-serve: no loopback socket, stlink_version() on a remote handle not checked\n");
+
+        if(lfd >= 0) { close(lfd); }
+
+        return;
+    }
+
+    // the version of an STLINK-V3, sent in the handshake
+    server->version.stlink_v = 3;
+    server->version.jtag_v = 13;
+    server->version.swim_v = 1;
+    server->version.st_vid = 0x0483;
+    server->version.stlink_pid = 0x374e;
+    server->version.jtag_api = STLINK_JTAG_API_V3;
+    server->version.flags = 0x07ff;
+    server->max_trace_freq = 24000000;
+
+    pid_t pid = fork();
+
+    if(pid == 0) {
+        int fd = accept(lfd, NULL, NULL);
+
+        if(fd >= 0) {
+            stlink_remote_serve(server, fd);
+            close(fd);
+        }
+
+        _exit(0);
+    }
+
+    stlink_t *sl = (pid > 0) ? stlink_open_remote(STLINK_LOG_ERROR, "127.0.0.1", ntohs(addr.sin_port),
+                                                  CONNECT_HOT_PLUG, 0) : NULL;
+    close(lfd);
+    CHECK(sl != NULL);
+
+    if(sl != NULL) {
+        const stlink_version_t v = sl->version;
+
+        CHECK(v.stlink_v == 3 && v.jtag_v == 13 && v.swim_v == 1 && v.st_vid == 0x0483 && v.stlink_pid == 0x374e);
+        CHECK(v.jtag_api == STLINK_JTAG_API_V3 && v.flags == 0x07ff && sl->max_trace_freq == 24000000);
+
+        memcpy(sl->q_buf, mem, sizeof(mem));
+        stlink_clear_error(sl);
+        CHECK(stlink_version(sl) == -1);
+        CHECK(stlink_last_error(sl) == STLINK_ERR_UNSUPPORTED);
+        CHECK(sl->version.stlink_v == v.stlink_v && sl->version.jtag_v == v.jtag_v && sl->version.swim_v == v.swim_v);
+        CHECK(sl->version.st_vid == v.st_vid && sl->version.stlink_pid == v.stlink_pid);
+        CHECK(sl->version.jtag_api == v.jtag_api && sl->version.flags == v.flags && sl->max_trace_freq == 24000000);
+        stlink_close(sl);
+    }
+
+    if(pid > 0) {
+        if(sl == NULL) { kill(pid, SIGKILL); } // the server still waits for its client
+
+        waitpid(pid, NULL, 0);
+    }
+}
+
+/**
   * @brief  Run the checks.
   * @param  None
   * @retval 0 if all checks passed, 1 otherwise
@@ -219,6 +313,7 @@ int32_t main(void) {
     }
 
     close(fds[1]);
+    check_remote_version(sl);
     free(sl);
 
     if(failures != 0) {

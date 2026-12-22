@@ -14,6 +14,10 @@ endif()
 # library does not export: link them against the static library.
 set(TESTEXEC_INTERNAL logging progress hw)
 
+# Manual tests, which need an ST-LINK and a target: built, but not run by ctest
+# (without hardware they end with exit code 0 and check nothing).
+set(TESTEXEC_MANUAL usb sg_legacy)
+
 foreach (test ${TESTEXEC})
     if (test IN_LIST TESTEXEC_INTERNAL)
         set(TEST_LIB ${STLINK_LIB_STATIC})
@@ -23,7 +27,9 @@ foreach (test ${TESTEXEC})
     add_executable(test-${test} ${test}.c)
     add_dependencies(test-${test} ${TEST_LIB})
     target_link_libraries(test-${test} ${TEST_LIB} ${SSP_LIB})
-    add_test(test-${test} ${CMAKE_BINARY_DIR}/bin/test-${test})
+    if (NOT test IN_LIST TESTEXEC_MANUAL)
+        add_test(test-${test} ${CMAKE_BINARY_DIR}/bin/test-${test})
+    endif()
 endforeach ()
 
 # test-aliases compares the deprecated arg_parse_freq() of the library with the
@@ -135,6 +141,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_dependencies(test-st-flash ${STLINK_LIB_SHARED})
     target_link_libraries(test-st-flash ${STLINK_LIB_SHARED} ${SSP_LIB})
     target_link_options(test-st-flash PRIVATE "LINKER:--wrap=stlink_open_usb")
+    # the chip descriptions of the source tree, for the checks that use them
+    target_compile_definitions(test-st-flash PRIVATE TEST_CHIPS_DIR="${CMAKE_SOURCE_DIR}/config/chips")
     add_test(test-st-flash ${CMAKE_BINARY_DIR}/bin/test-st-flash)
 endif ()
 
@@ -160,3 +168,11 @@ foreach (tool st-info st-flash st-util st-trace st-server)
         PASS_REGULAR_EXPRESSION "^v[0-9]+\\.[0-9]+\\.[0-9]+"
         FAIL_REGULAR_EXPRESSION "ERROR|WARN|unrecognized")
 endforeach ()
+
+# Hardware-free tests of the frequency options of st-server and st-trace: the value is parsed
+# before an ST-LINK is opened, so an invalid value ends the tool with a message of the parser
+# (st-server --freq took any text and multiplied the number by 1000, st-trace did not know -t).
+add_test(NAME test-st-server-freq COMMAND st-server --freq=1x)
+set_tests_properties(test-st-server-freq PROPERTIES PASS_REGULAR_EXPRESSION "Invalid frequency: 1x")
+add_test(NAME test-st-trace-freq COMMAND st-trace -t 1x)
+set_tests_properties(test-st-trace-freq PROPERTIES PASS_REGULAR_EXPRESSION "Unknown frequency suffix 'x'")

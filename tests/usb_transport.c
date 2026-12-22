@@ -24,6 +24,9 @@
  *  - the error categories of the trace read: reply of wrong length, buffer too
  *    small, failed transfer of the trace data
  *  - the error category of INIT_AP on firmware without STLINK_F_HAS_AP_INIT
+ *  - the SWD frequency of the STLINK-V3: one of the frequencies the adapter
+ *    reports is set; an adapter that reports none fails the call and no
+ *    frequency is set
  */
 
 
@@ -53,6 +56,8 @@
 #define EP_TRACE        (0x03 | LIBUSB_ENDPOINT_IN)
 #define CSW_LEN         13                           // USB mass storage command status wrapper
 #define MAX_REPLY       64
+#define COM_FREQ_REPLY  52                           // GET_COM_FREQ: status, count at 8, frequencies from 12
+#define COM_FREQ_MAX    10
 
 
 /* === Private Structures === */
@@ -81,6 +86,10 @@ static uint32_t csw_signature = 0x53425355; // signature of the status block, "U
 static uint8_t csw_status = 0;             // status of the status block, 0: command passed
 static uint32_t trace_len = 0;             // bytes waiting in the trace buffer
 static bool trace_error = false;           // the transfer of the trace data fails
+static uint8_t com_freq_count = 0;         // STLINK-V3: number of SWD frequencies reported by GET_COM_FREQ
+static uint32_t com_freqs[COM_FREQ_MAX];   // STLINK-V3: the frequencies in kHz
+static uint32_t set_com_freq_cmds = 0;     // STLINK-V3: SET_COM_FREQ commands received
+static uint32_t set_com_freq_khz = 0;      // STLINK-V3: frequency of the last SET_COM_FREQ
 static char handle_tag;                    // its address is the libusb_device_handle
 
 
@@ -118,9 +127,10 @@ int __wrap_libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endp
   *         length and direction of the data; data to the device is accepted;
   *         the reply (if any) is followed by the status block (CSW, "USBS").
   *         Without the framing a command is answered by its reply only: the
-  *         status STLINK_DEBUG_ERR_OK and 0, for GET_TRACE_NB trace_len. The
-  *         reply has the requested length (2 bytes without the framing) unless
-  *         reply_len_override is set.
+  *         status STLINK_DEBUG_ERR_OK and 0, for GET_TRACE_NB trace_len, for
+  *         GET_COM_FREQ the frequencies of com_freqs. The reply has the
+  *         requested length (2 bytes without the framing, 52 bytes for
+  *         GET_COM_FREQ) unless reply_len_override is set.
   */
 int __wrap_libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, unsigned char *data,
                                 int length, int *transferred, unsigned int timeout) {
@@ -185,7 +195,19 @@ int __wrap_libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endp
     if(data[0] == STLINK_DEBUG_COMMAND && data[1] == STLINK_DEBUG_APIV2_GET_TRACE_NB) {
         reply[0] = (unsigned char)(trace_len & 0xff);
         reply[1] = (unsigned char)((trace_len >> 8) & 0xff);
+    } else if(data[0] == STLINK_DEBUG_COMMAND && data[1] == STLINK_DEBUG_APIV3_GET_COM_FREQ) {
+        reply[0] = STLINK_DEBUG_ERR_OK;
+        reply[8] = com_freq_count;
+
+        for(uint32_t i = 0; i < COM_FREQ_MAX; i++) { stlink_buf_write_u32(&reply[12 + 4 * i], com_freqs[i]); }
+
+        reply_len = COM_FREQ_REPLY;
     } else {
+        if(data[0] == STLINK_DEBUG_COMMAND && data[1] == STLINK_DEBUG_APIV3_SET_COM_FREQ) {
+            set_com_freq_cmds++;
+            set_com_freq_khz = stlink_buf_read_u32(data, 4);
+        }
+
         reply[0] = STLINK_DEBUG_ERR_OK; // status of the command
     }
 
@@ -211,6 +233,10 @@ static void setup(stlink_t *sl) {
     csw_reads = 0;
     trace_len = 0;
     trace_error = false;
+    com_freq_count = 0;
+    memset(com_freqs, 0, sizeof(com_freqs));
+    set_com_freq_cmds = 0;
+    set_com_freq_khz = 0;
     csw_len = CSW_LEN;
     csw_signature = 0x53425355;
     csw_status = 0;
@@ -345,6 +371,49 @@ static void check_trace_and_init_ap(stlink_t *sl) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         SWD frequency of the STLINK-V3: one of the frequencies the adapter reports.
+  * @param  sl The handle
+  * @retval None
+  * @note   For an adapter that reports no frequency the entry before the list
+  *         was taken (index -1) and sent with SET_COM_FREQ.
+  */
+static void check_v3_swd_freq(stlink_t *sl) {
+    sl->version.stlink_v = 3;
+    sl->version.jtag_api = STLINK_JTAG_API_V3;
+    sl->version.flags = STLINK_F_HAS_SWD_SET_FREQ;
+
+    // the requested frequency is one of the reported ones
+    setup(sl);
+    com_freq_count = 4;
+    com_freqs[0] = 8000; com_freqs[1] = 4000; com_freqs[2] = 1000; com_freqs[3] = 200;
+    CHECK(_stlink_usb_set_swdclk(sl, 1000) == 0);
+    CHECK(commands == 2 && set_com_freq_cmds == 1 && set_com_freq_khz == 1000);
+    CHECK(stlink_last_error(sl) == STLINK_ERR_NONE);
+
+    // the default (1000 kHz) is not reported: the closest frequency is set
+    setup(sl);
+    com_freq_count = 2;
+    com_freqs[0] = 8000; com_freqs[1] = 1800;
+    CHECK(_stlink_usb_set_swdclk(sl, 0) == 0);
+    CHECK(commands == 2 && set_com_freq_cmds == 1 && set_com_freq_khz == 1800);
+    CHECK(stlink_last_error(sl) == STLINK_ERR_NONE);
+
+    // no frequency reported: the call fails, no frequency is set
+    setup(sl);
+    CHECK(_stlink_usb_set_swdclk(sl, 1000) == -1);
+    CHECK(stlink_last_error(sl) == STLINK_ERR_UNSUPPORTED);
+    CHECK(commands == 1 && set_com_freq_cmds == 0);
+
+    // a count, but only unused entries (0)
+    setup(sl);
+    com_freq_count = 3;
+    CHECK(_stlink_usb_set_swdclk(sl, 0) == -1);
+    CHECK(stlink_last_error(sl) == STLINK_ERR_UNSUPPORTED);
+    CHECK(commands == 1 && set_com_freq_cmds == 0);
+}
+
+/**
   * @brief  Run the checks.
   * @param  None
   * @retval 0 if all checks passed, 1 otherwise
@@ -368,6 +437,7 @@ int32_t main(void) {
 
     check_msc_framing(sl, &slu);
     check_trace_and_init_ap(sl);
+    check_v3_swd_freq(sl);
 
     free(sl);
 

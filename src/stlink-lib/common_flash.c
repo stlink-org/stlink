@@ -15,6 +15,7 @@
 #include "common_flash.h"
 
 #include "calculate.h"
+#include "common_flash_internal.h"
 #include "flash_loader.h"
 #include "helper.h"
 #include "logging.h"
@@ -419,7 +420,11 @@ uint32_t read_flash_cr(stlink_t *sl, uint32_t bank) {
         reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
     }
 
-    stlink_read_debug32(sl, reg, &res);
+    // The callers set or clear single bits of the value and write it back: after a failed read
+    // they get a register without any bit set, so no bit of an undefined value is written.
+    if(stlink_read_debug32(sl, reg, &res)) {
+        res = 0;
+    }
 
 #if DEBUG_FLASH
     DLOG("CR:0x%x\n", res);
@@ -608,6 +613,9 @@ void clear_flash_error(stlink_t *sl) {
     }
 }
 
+// Value of read_flash_sr() for a status register that cannot be read or does not exist
+#define FLASH_SR_UNREADABLE ((uint32_t) -1)
+
 uint32_t read_flash_sr(stlink_t *sl, uint32_t bank) {
     uint32_t res, sr_reg;
 
@@ -642,10 +650,15 @@ uint32_t read_flash_sr(stlink_t *sl, uint32_t bank) {
         sr_reg = STM32_FLASH_C5_SR;
     } else {
         ELOG("method 'read_flash_sr' is unsupported\n");
-        return (-1);
+        return (FLASH_SR_UNREADABLE);
     }
 
-    stlink_read_debug32(sl, sr_reg, &res);
+    // A status register that cannot be read reads as busy and with every error flag set, so
+    // that no operation counts as finished without an error.
+    if(stlink_read_debug32(sl, sr_reg, &res)) {
+        return (FLASH_SR_UNREADABLE);
+    }
+
     return (res);
 }
 
@@ -692,6 +705,11 @@ uint32_t is_flash_busy(stlink_t *sl) {
                 (1u << STM32_FLASH_C5_SR_DBNE));
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB0) {
         res = read_flash_sr(sl, BANK_1);
+
+        if(res == FLASH_SR_UNREADABLE) {
+            return (res); // not readable: busy, as for the other families
+        }
+
         uint32_t has_errors = res & STM32_FLASH_WB0_IRQ_ERR_MASK;
         return !has_errors && ((~res) & STM32_FLASH_WB0_IRQ_CMDDONE);
     } else {
@@ -711,25 +729,45 @@ uint32_t is_flash_busy(stlink_t *sl) {
 }
 
 /**
-  * @brief  Wait until the flash controller is idle.
+  * @brief  Wait until the flash controller is idle and tell whether it is.
   * @param  sl Pointer to the stlink context
-  * @retval None
-  * @note   Gives up after FLASH_BUSY_TIMEOUT_MS (logged, recorded as
-  *         STLINK_ERR_TIMEOUT, see stlink_last_error()). The callers check
-  *         the result of the operation afterwards, e.g. with
-  *         check_flash_error().
+  * @retval 0 if the flash controller is idle, -1 if it is still busy after
+  *         FLASH_BUSY_TIMEOUT_MS (logged, recorded as STLINK_ERR_TIMEOUT, see
+  *         stlink_last_error()) or if its status register cannot be read
+  * @note   A status register that cannot be read reads as busy, see
+  *         read_flash_sr(). It is read once more while the controller is busy,
+  *         to tell the two apart and to end the wait at once.
   */
-void wait_flash_busy(stlink_t *sl) {
+int32_t wait_flash_busy_checked(stlink_t *sl) {
     uint32_t start = time_ms();
 
     while (is_flash_busy(sl)) {
+        uint32_t sr = read_flash_sr(sl, BANK_1);
+
+        if(sr == FLASH_SR_UNREADABLE) {
+            ELOG("Failed to read the status of the flash controller\n");
+            return (-1);
+        }
+
         if((uint32_t)(time_ms() - start) > FLASH_BUSY_TIMEOUT_MS) {
-            ELOG("Timeout while waiting for the flash controller (SR: %#010x)\n",
-                 read_flash_sr(sl, BANK_1));
+            ELOG("Timeout while waiting for the flash controller (SR: %#010x)\n", sr);
             stlink_set_error(sl, STLINK_ERR_TIMEOUT);
-            return;
+            return (-1);
         }
     }
+
+    return (0);
+}
+
+/**
+  * @brief  Wait until the flash controller is idle.
+  * @param  sl Pointer to the stlink context
+  * @retval None
+  * @note   wait_flash_busy_checked() without its result: the signature is part
+  *         of the ABI of libstlink.so.1 and stays void.
+  */
+void wait_flash_busy(stlink_t *sl) {
+    (void) wait_flash_busy_checked(sl);
 }
 
 uint32_t is_flash_waiting_for_data_write(stlink_t *sl) {
@@ -945,7 +983,12 @@ static inline uint32_t is_flash_locked(stlink_t *sl) {
         return (-1);
     }
 
-    stlink_read_debug32(sl, cr_reg, &n);
+    // a failed read leaves the state unknown: reported as locked, so that unlock_flash_if() fails
+    if(stlink_read_debug32(sl, cr_reg, &n)) {
+        ELOG("Failed to read the flash control register\n");
+        return (1);
+    }
+
     return (n & (1u << cr_lock_shift));
 }
 
@@ -1373,11 +1416,27 @@ void clear_flash_cr_pg(stlink_t *sl, uint32_t bank) {
 
 /* ------------------------------------------------------------------------ */
 
-static void wait_flash_busy_progress(stlink_t *sl) {
+/**
+  * @brief  Private Helper Function
+  *         Wait until the flash controller has finished a mass erase and report
+  *         the progress.
+  * @param  sl Pointer to the stlink context
+  * @retval 0 if the flash controller is idle, -1 if its status register cannot
+  *         be read
+  * @note   There is no timeout: the duration of a mass erase depends on the
+  *         device and its flash size. A status register that cannot be read
+  *         reads as busy (see read_flash_sr()) and ends the wait.
+  */
+static int32_t wait_flash_busy_progress(stlink_t *sl) {
     int32_t i = 0;
     stlink_progress_event(sl, STLINK_PROGRESS_MASS_ERASE_START, false);
 
     while (is_flash_busy(sl)) {
+        if(read_flash_sr(sl, BANK_1) == FLASH_SR_UNREADABLE) {
+            ELOG("Failed to read the status of the flash controller\n");
+            return (-1);
+        }
+
         usleep(10000);
         i++;
 
@@ -1387,6 +1446,7 @@ static void wait_flash_busy_progress(stlink_t *sl) {
     }
 
     stlink_progress_event(sl, STLINK_PROGRESS_MASS_ERASE_DONE, false);
+    return (0);
 }
 
 static inline void write_flash_ar(stlink_t *sl, uint32_t n, uint32_t bank) {
@@ -1639,14 +1699,19 @@ static bool stlink_h5_bank_swapped(stlink_t *sl) {
   *         below are offsets divided by the page size, a division by 0.
   */
 int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
+    int32_t ret = 0; // result of the wait for the erase operation
+
     if(sl->flash_pgsz == 0) {
         ELOG("Flash page size unknown, page erase failed\n");
         stlink_set_error(sl, STLINK_ERR_PARAM);
         return (-1);
     }
 
-    // wait for ongoing op to finish
-    wait_flash_busy(sl);
+    // wait for ongoing op to finish, no erase is started while the controller is busy
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
+
     // clear flash IO errors
     clear_flash_error(sl);
 
@@ -1701,9 +1766,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             write_flash_cr_snb(sl, sector, BANK_1);
         }
 
-        set_flash_cr_strt(sl, BANK_1); // start erase operation
-        wait_flash_busy(sl);           // wait for completion
-        lock_flash(sl);                // TODO: fails to program if this is in
+        set_flash_cr_strt(sl, BANK_1);     // start erase operation
+        ret = wait_flash_busy_checked(sl); // wait for completion
+        lock_flash(sl);                    // TODO: fails to program if this is in
 #if DEBUG_FLASH
         DLOG("Erase Final CR:0x%x\n", read_flash_cr(sl, BANK_1));
 #endif
@@ -1756,7 +1821,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
          * Test shows that a few iterations is performed in the following loop
          * before busy bit is cleared.
          */
-        wait_flash_busy(sl);
+        ret = wait_flash_busy_checked(sl);
 
         // reset lock bits
         stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
@@ -1882,8 +1947,8 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             uint32_t flash_page = ((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz);
             stlink_read_debug32(sl, STM32_FLASH_C0_CR, &val);
 
-            val &= ~(0xF << STM32_FLASH_C0_CR_PNB);
-            val |= ((flash_page & 0xF) << STM32_FLASH_C0_CR_PNB);
+            val &= ~(STM32_FLASH_C0_CR_PNB_MASK << STM32_FLASH_C0_CR_PNB);
+            val |= ((flash_page & STM32_FLASH_C0_CR_PNB_MASK) << STM32_FLASH_C0_CR_PNB);
 
             stlink_write_debug32(sl, STM32_FLASH_C0_CR, val);
 
@@ -1923,9 +1988,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             stlink_write_debug32(sl, STM32_FLASH_C5_CR, val);
         }
 
-        set_flash_cr_strt(sl, BANK_1);  // set the 'start operation' bit
-        wait_flash_busy(sl);            // wait for the 'busy' bit to clear
-        clear_flash_cr_per(sl, BANK_1); // clear the 'enable page erase' bit
+        set_flash_cr_strt(sl, BANK_1);     // set the 'start operation' bit
+        ret = wait_flash_busy_checked(sl); // wait for the 'busy' bit to clear
+        clear_flash_cr_per(sl, BANK_1);    // clear the 'enable page erase' bit
         lock_flash(sl);
 
         // STM32H5
@@ -1968,7 +2033,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         stlink_write_debug32(sl, STM32_FLASH_H5_NSCR, val);
 
         set_flash_cr_strt(sl, BANK_1); // start the sector erase
-        wait_flash_busy(sl);
+        ret = wait_flash_busy_checked(sl);
 
         stlink_read_debug32(sl, STM32_FLASH_H5_NSCR, &val);
         val &= ~(1u << STM32_FLASH_H5_NSCR_SER);
@@ -1981,7 +2046,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         stlink_write_debug32(sl, STM32_FLASH_WB0_IRQRAW, STM32_FLASH_WB0_IRQ_ALL);
         stlink_write_debug32(sl, STM32_FLASH_WB0_ADDRESS, (flash_page * sl->flash_pgsz) >> 2);
         stlink_write_debug32(sl, STM32_FLASH_WB0_COMMAND, STM32_FLASH_WB0_CMD_ERASE_PAGE);
-        wait_flash_busy(sl);
+        ret = wait_flash_busy_checked(sl);
 
         // STM32Fx
     } else if(sl->flash_type == STM32_FLASH_TYPE_F0_F1_F3 ||
@@ -1992,7 +2057,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         set_flash_cr_per(sl, bank);          // set the page erase bit
         write_flash_ar(sl, flashaddr, bank); // select the page to erase
         set_flash_cr_strt(sl, bank); // start erase operation, reset by hw with busy bit
-        wait_flash_busy(sl);
+        ret = wait_flash_busy_checked(sl);
         clear_flash_cr_per(sl, bank); // clear the page erase bit
         lock_flash(sl);
 
@@ -2003,7 +2068,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         uint32_t sector = calculate_H7_sectornum(sl, flashaddr, bank); // calculate the actual page from the address
         write_flash_cr_snb(sl, sector, bank); // select the page to erase
         set_flash_cr_strt(sl, bank);          // start erase operation
-        wait_flash_busy(sl);                  // wait for completion
+        ret = wait_flash_busy_checked(sl);    // wait for completion
         lock_flash(sl);
 
         // Unknown Core-ID
@@ -2012,7 +2077,12 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         return (-1);
     }
 
-    return check_flash_error(sl);
+    // an erase operation that did not end is an error, also without an error flag
+    if(check_flash_error(sl)) {
+        return (-1);
+    }
+
+    return (ret);
 }
 
 /**
@@ -2091,14 +2161,20 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
         if(sl->chip_id == STM32_CHIPID_WB06_WB07 || sl->chip_id == STM32_CHIPID_WB09) {
             stlink_write_debug32(sl, STM32_FLASH_WB0_IRQRAW, STM32_FLASH_WB0_IRQ_ALL);
             stlink_write_debug32(sl, STM32_FLASH_WB0_COMMAND, STM32_FLASH_WB0_CMD_MASS_ERASE);
-            wait_flash_busy_progress(sl);
+            err = wait_flash_busy_progress(sl);
         } else {
             // WB05 & WL3x do not support mass erase
             err = stlink_erase_flash_section(sl, sl->flash_base, sl->flash_size, false);
         }
 
     } else {
-        wait_flash_busy(sl);
+        int32_t wait_err;
+
+        // no erase is started while the controller is busy
+        if(wait_flash_busy_checked(sl)) {
+            return (-1);
+        }
+
         clear_flash_error(sl);
         unlock_flash_if(sl);
 
@@ -2119,7 +2195,7 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
             set_flash_cr_strt(sl, BANK_2);   // start erase operation in bank 2
         }
 
-        wait_flash_busy_progress(sl);
+        wait_err = wait_flash_busy_progress(sl);
 
         // reset the mass erase bit (must happen before locking, as FLASH_CR is
         // write protected once locked and a stale MERx bit causes PGSERR on the
@@ -2132,6 +2208,10 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
         lock_flash(sl);
 
         err = check_flash_error(sl);
+
+        if(wait_err) {
+            err = -1; // the end of the erase operation is not known
+        }
     }
 
     return (err);
@@ -2539,6 +2619,8 @@ int32_t stlink_write_flash(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
 
     ret = stlink_flashloader_start(sl, &fl);
     if(ret) {
+        // a failed start has changed the state as well (DMA clock, interrupt masking, lock, PG)
+        stlink_flashloader_stop(sl, &fl);
         return ret;
     }
     ret = stlink_flashloader_write(sl, &fl, addr, base, len);
@@ -2556,6 +2638,18 @@ int32_t stlink_write_flash(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
     return (stlink_verify_write_flash(sl, addr, base, len));
 }
 
+/**
+  * @brief  Program and verify the OTP area.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Destination inside the OTP area
+  * @param  base Data to write, @p len bytes
+  * @param  len  Number of bytes
+  * @retval 0 on success, -1 on error
+  * @note   After a failed start or write stlink_flashloader_stop() is called
+  *         as in stlink_write_flash(): it ends the programming mode of the
+  *         flash controller and restores the interrupt masking and the DMA
+  *         state of the target.
+  */
 int32_t stlink_write_otp(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     int32_t ret;
     flash_loader_t fl;
@@ -2571,10 +2665,12 @@ int32_t stlink_write_otp(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_
 
     ret = stlink_flashloader_start(sl, &fl);
     if(ret) {
+        stlink_flashloader_stop(sl, &fl);
         return ret;
     }
     ret = stlink_flashloader_write(sl, &fl, addr, base, len);
     if(ret) {
+        stlink_flashloader_stop(sl, &fl);
         return ret;
     }
     ret = stlink_flashloader_stop(sl, &fl);

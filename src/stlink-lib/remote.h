@@ -142,7 +142,8 @@ enum stlink_remote_op {
  * the handshake. All high-level logic (chip identification, flash loaders,
  * erase and programming) runs on this side, only the backend operations
  * (stlink_backend_t) are sent over the network. The connection is not
- * encrypted or authenticated.
+ * encrypted or authenticated. On Windows the function initialises Winsock
+ * (WSAStartup()) and releases it (WSACleanup()) when the handle is closed.
  *
  * @param verbose log level, see stlink_open_usb()
  * @param host    host name or IPv4 address of the server

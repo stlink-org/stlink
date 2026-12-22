@@ -100,10 +100,10 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
 /**
  * Prepare the flash for programming.
  *
- * Disables the DMA of the target (except on STM32H5), waits for the flash
+ * Disables the DMA of the target, waits for the flash
  * controller, clears its error flags and unlocks the flash. Depending on the
  * device it halts the core with interrupts masked and loads a flash loader into
- * SRAM (STM32F0/F1/F3, F2/F4/F7, L0/L1, L4, H5, WB0), and sets the controller up
+ * SRAM (STM32F0/F1/F3, F2/F4/F7, L0/L1, L4, L5, H5, U3, U5, WB0), and sets the controller up
  * for programming (e.g. the programming parallelism from the target voltage on
  * STM32F2/F4/F7). On the other devices a running core keeps running: halt it
  * before with stlink_force_debug().

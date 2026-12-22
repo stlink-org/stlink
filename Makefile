@@ -16,7 +16,6 @@ help:
 		@echo "      install: Install release build"
 		@echo "    uninstall: Uninstall release build"
 		@echo "      package: Package release build"
-		@echo "         lint: Lint check all source-code"
 		@echo "         test: Build and run tests"
 		@echo "        clean: Clean all build output"
 		@echo "rebuild_cache: Rebuild all CMake caches"

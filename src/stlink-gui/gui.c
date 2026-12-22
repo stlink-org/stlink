@@ -165,26 +165,39 @@ static void mem_view_add_as_hex(GtkListStore *store,
     g_free(hex_str);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Append a buffer to a memory view as rows of four 32 bit words.
+  * @param  store   List store of the view
+  * @param  iter    Receives the last row added
+  * @param  address Address shown for the first byte
+  * @param  buffer  The bytes
+  * @param  len     Number of bytes in @p buffer
+  * @retval None
+  * @note   If @p len is no multiple of 4, the last word is shown with the missing
+  *         bytes as 0; it was read up to 3 bytes behind the buffer.
+  */
 static void mem_view_add_buffer(GtkListStore *store,
                                 GtkTreeIter *iter,
                                 guint32 address,
                                 guchar *buffer,
                                 gint len) {
-    guint32 *word;
+    guint32 word;
     gint i, step;
     gint column = 0;
 
-    step = sizeof(*word);
+    step = sizeof(word);
 
     for(i = 0; i < len; i += step) {
-        word = (guint *)&buffer[i];
+        word = 0;
+        memcpy(&word, &buffer[i], MIN(step, len - i));
 
         if(column == 0) {
             gtk_list_store_append(store, iter); // new row
             mem_view_add_as_hex(store, iter, column, (address + i)); // add address
         }
 
-        mem_view_add_as_hex(store, iter, (column + 1), *word);
+        mem_view_add_as_hex(store, iter, (column + 1), word);
         column = (column + 1) % step;
     }
 }
@@ -353,6 +366,11 @@ static gboolean stlink_gui_update_filemem_view(STlinkGUI *gui) {
   * @note   If the file cannot be loaded, file_mem is left empty (the previous
   *         file is dropped), which stlink_gui_update_filemem_view() shows as
   *         no file.
+  * @note   The file is loaded into a buffer of its own, which replaces the
+  *         content of file_mem at the end. file_mem is not accessed between
+  *         the release of the previous content and that replacement.
+  * @note   A binary file of more than G_MAXINT - MEM_READ_SIZE bytes is rejected
+  *         as too large: the read loop counts its offset in a gint.
   */
 static gpointer stlink_gui_populate_filemem_view(gpointer data) {
     guchar buffer[MEM_READ_SIZE];
@@ -361,7 +379,9 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
     GInputStream *input_stream;
     gint off;
     GError *err = NULL;
-    gboolean loaded = FALSE;
+    guchar *memory = NULL; // content of the new file, NULL if it cannot be loaded
+    gsize size = 0;
+    guint32 base = 0;
 
     g_return_val_if_fail(STLINK_IS_GUI(data), NULL);
     STlinkGUI *gui = (STlinkGUI *)data;
@@ -377,18 +397,16 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
          */
 
         uint8_t* mem   = NULL;
-        uint32_t size    = 0;
+        uint32_t ihex_size = 0;
         uint32_t begin = 0;
-        int32_t res = stlink_parse_ihex(gui->filename, 0, &mem, &size, &begin);
+        int32_t res = stlink_parse_ihex(gui->filename, 0, &mem, &ihex_size, &begin);
 
         if(res == 0) {
-            if(gui->file_mem.memory) { g_free(gui->file_mem.memory); }
-            gui->file_mem.size   = size;
-            gui->file_mem.memory = g_malloc(size);
-            gui->file_mem.base   = begin;
+            size   = ihex_size;
+            base   = begin;
+            memory = g_malloc(size);
 
-            memcpy(gui->file_mem.memory, mem, size);
-            loaded = TRUE;
+            memcpy(memory, mem, size);
         } else {
             stlink_gui_set_info_error_message(gui, "Cannot interpret the file as Intel-HEX");
         }
@@ -413,51 +431,47 @@ static gpointer stlink_gui_populate_filemem_view(gpointer data) {
             goto out_input;
         }
 
-        g_free(gui->file_mem.memory);
-        gui->file_mem.memory = NULL;
-        gui->file_mem.size = 0;
-        gui->file_mem.base = 0; // a binary file has no address, its view shows offsets
-
         goffset file_size = g_file_info_get_size(file_info);
+        g_object_unref(file_info);
 
-        if((0 > file_size) && ((goffset)G_MAXSIZE <= file_size)) {
+        // the loop below counts the offset in a gint and adds MEM_READ_SIZE to it
+        if((file_size < 0) || (file_size > G_MAXINT - MEM_READ_SIZE)) {
             stlink_gui_set_info_error_message(gui, "File too large.");
             goto out_input;
         }
 
-        gui->file_mem.size   = file_size;
-        gui->file_mem.memory = g_malloc(gui->file_mem.size);
+        size   = file_size; // a binary file has no address (base 0), its view shows offsets
+        memory = g_malloc(size);
 
-        for(off = 0; off < (gint)gui->file_mem.size; off += MEM_READ_SIZE) {
+        for(off = 0; off < (gint)size; off += MEM_READ_SIZE) {
             guint n_read = MEM_READ_SIZE;
 
-            if(off + MEM_READ_SIZE > (gint)gui->file_mem.size) {
-                n_read = (guint)gui->file_mem.size - off;
+            if(off + MEM_READ_SIZE > (gint)size) {
+                n_read = (guint)size - off;
             }
 
             if(g_input_stream_read(
                     G_INPUT_STREAM(input_stream), &buffer, n_read, NULL, &err) == -1) {
                 stlink_gui_set_info_error_message(gui, err->message);
                 g_error_free(err);
+                g_free(memory);
+                memory = NULL;
+                size   = 0;
                 goto out_input;
             }
 
-            memcpy(gui->file_mem.memory + off, buffer, n_read);
-            gui->progress.fraction = (gdouble)(off + n_read) / gui->file_mem.size;
+            memcpy(memory + off, buffer, n_read);
+            gui->progress.fraction = (gdouble)(off + n_read) / size;
         }
-
-        loaded = TRUE;
 
 out_input: g_object_unref(input_stream);
 out:       g_object_unref(file);
     }
 
-    if(!loaded) {
-        g_free(gui->file_mem.memory);
-        gui->file_mem.memory = NULL;
-        gui->file_mem.size   = 0;
-        gui->file_mem.base   = 0;
-    }
+    g_free(gui->file_mem.memory);
+    gui->file_mem.memory = memory;
+    gui->file_mem.size   = size;
+    gui->file_mem.base   = base;
 
     g_idle_add((GSourceFunc)stlink_gui_update_filemem_view, gui);
     return (NULL);

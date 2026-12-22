@@ -33,16 +33,17 @@ enum stm32_core_id {
                                                            // (RM0038 Section 30.8.3) L1 SW-DP
     STM32_CORE_ID_M3_r2p0_JTAG  = ((uint32_t) 0x0ba00477), // (RM0033 Section 32.6.3) F2 JTAG
                                                            // (RM0038 Section 30.6.2) L1 JTAG
-    STM32_CORE_ID_M4_r0p1_SWD   = ((uint32_t) 0x1ba01477), // (RM0316 Section 33.8.3) F3 SW-DP
-                                                           // (RM0351 Section 48.8.3) L4 SW-DP
-                                                           // (RM0432 Section 57.8.3) L4+ SW-DP
+    STM32_CORE_ID_M4_r0p1_SWD   = ((uint32_t) 0x1ba01477), // text of (RM0316 Section 33.8.3) F3, (RM0351 Section
+                                                           // 48.8.3) L4 and (RM0432 Section 57.8.3) L4+ SW-DP; the
+                                                           // tables "SW-DP registers" of RM0351 and RM0432 give
+                                                           // 0x2ba01477 as IDCODE of the SW-DP
     STM32_CORE_ID_M4_r0p1_JTAG  = ((uint32_t) 0x4ba00477), // (RM0316 Section 33.6.3) F3 JTAG
                                                            // (RM0351 Section 48.6.3) L4 JTAG
                                                            // (RM0432 Section 57.6.3) L4+ JTAG
     STM32_CORE_ID_M4F_r0p1_SWD  = ((uint32_t) 0x2ba01477), // (RM0090 Section 38.8.3) F4 SW-DP
-                                                           // (RM0090 Section 47.8.3) G4 SW-DP
+                                                           // (RM0440 chapter "Debug support (DBG)") G4 SW-DP
     STM32_CORE_ID_M4F_r0p1_JTAG = ((uint32_t) 0x4ba00477), // (RM0090 Section 38.6.3) F4 JTAG
-                                                           // (RM0090 Section 47.6.3) G4 JTAG
+                                                           // (RM0440 chapter "Debug support (DBG)") G4 JTAG
     STM32_CORE_ID_M7F_SWD       = ((uint32_t) 0x5ba02477), // (RM0385 Section 40.8.3) F7 SW-DP
                                                            // (RM0473 Section 33.4.4) WB SW-DP
                                                            // (RM0453 Section 38.4.1) WL SW-DP

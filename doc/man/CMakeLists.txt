@@ -2,7 +2,7 @@
 # Generate manpages
 ###
 
-set(MANPAGES st-info st-flash st-util st-server)
+set(MANPAGES st-info st-flash st-util st-trace st-server)
 
 # Generate the manpages with pandoc (STLINK_GENERATE_MANPAGES) into this directory of the build tree;
 # no copy is exported elsewhere (NO_EXPORT_PRODUCT)

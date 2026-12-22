@@ -32,17 +32,19 @@ static void cleanup(int32_t signum) {
 
 static void usage(void) {
     puts("usage: st-flash [options] read [file] [addr] [size]");
-    puts("       st-flash [options] write <file> [addr] [size]");
+    puts("       st-flash [options] write <file> [addr]");
     puts("       st-flash [options] write <value>");
-    puts("       st-flash [options] erase <addr> <size>");
+    puts("       st-flash [options] erase [<addr> <size>]");
     puts("       st-flash [options] reset");
     puts("");
-    puts("options:");
-    puts("  --freq <kHz>           Frequency of JTAG/SWD, default 1800kHz.");
+    puts("options (a value can also be given as --option=<value>):");
+    puts("  --freq <kHz>           Frequency of JTAG/SWD in kHz, or in MHz with the");
+    puts("                         suffix M. Default: 1800 (ST-LINK/V2), 1000 (V3).");
     puts("  --serial <serial>      STLink device to use.");
+    puts("  --remote <host[:port]> Drive an ST-LINK served by st-server.");
     puts("  --connect-under-reset  Pull reset low while connecting.");
     puts("  --hot-plug             Connect without reset.");
-    puts("  --reset                Reset after writing.");
+    puts("  --reset                Reset after the command.");
     puts("  --mass-erase           Mass erase before writing");
     puts("  --format {binary|ihex} Format of file to read or write. When writing");
     puts("                         with ihex specifying addr is not needed.");
@@ -53,10 +55,10 @@ static void usage(void) {
     puts("  --opt                  Skip writing empty bytes at the tail end.");
     puts("  --debug                Output extra debug information.");
     puts("  --version              Print version information.");
-    puts("  --help                 Show this help.");
+    puts("  --help, -h             Show this help.");
     puts("");
     puts("examples:");
-    puts("  st-flash --area=option read [file] [size]");
+    puts("  st-flash --area=option read [file]");
     puts("  st-flash --area=option write 0xXXXXXXXX");
     puts("  st-flash --area=option_boot_add read");
     puts("  st-flash --area=option_boot_add write 0xXXXXXXXX");
@@ -278,7 +280,8 @@ int32_t main(int32_t ac, char** av) {
             }
 
             if(err == -1) {
-                printf("stlink_fwrite_flash() == -1\n");
+                printf("%s() == -1\n",
+                       (o.format == FLASH_FORMAT_IHEX) ? "stlink_mwrite_flash" : "stlink_fwrite_flash");
                 goto on_error;
             }
         } else if((o.addr >= sram_base) && (o.addr < sram_base + sram_size)) {
@@ -289,7 +292,8 @@ int32_t main(int32_t ac, char** av) {
             }
 
             if(err == -1) {
-                printf("stlink_fwrite_sram() == -1\n");
+                printf("%s() == -1\n",
+                       (o.format == FLASH_FORMAT_IHEX) ? "stlink_mwrite_sram" : "stlink_fwrite_sram");
                 goto on_error;
             }
         } else if((o.addr >= option_base) && (o.addr < option_base + option_size)) {
@@ -306,7 +310,8 @@ int32_t main(int32_t ac, char** av) {
             }
 
             if(err == -1) {
-                printf("stlink_fwrite_option_bytes() == -1\n");
+                printf("%s() == -1\n",
+                       (o.format == FLASH_FORMAT_IHEX) ? "stlink_write_option_bytes" : "stlink_fwrite_option_bytes");
                 goto on_error;
             }
 
@@ -386,7 +391,8 @@ int32_t main(int32_t ac, char** av) {
             }
 
             if(err == -1) {
-                printf("stlink_fwrite_flash() == -1\n");
+                printf("%s() == -1\n",
+                       (o.format == FLASH_FORMAT_IHEX) ? "stlink_mwrite_flash" : "stlink_fwrite_flash");
                 goto on_error;
             }
 
@@ -488,14 +494,15 @@ int32_t main(int32_t ac, char** av) {
                 int32_t fd = open(o.filename, O_RDWR | O_TRUNC | O_CREAT | O_BINARY, 00700);
                 if(fd == -1) {
                     fprintf(stderr, "open(%s) == -1\n", o.filename);
+                    err = -1; // 0 from the read above
                     goto on_error;
                 }
-                err = (uint32_t) write(fd, &option_byte, 4);
+                err = (write(fd, &option_byte, 4) == 4) ? 0 : -1; // fewer bytes: the file is incomplete
+                close(fd);
                 if(err == -1) {
                     printf("could not write buffer to file (%d)\n", err);
                     goto on_error;
                 }
-                close(fd);
             } else {
                 printf("%08x\n", option_byte);
             }

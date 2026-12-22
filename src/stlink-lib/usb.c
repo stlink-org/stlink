@@ -62,6 +62,8 @@ static int32_t _stlink_match_speed_map(const uint32_t *map, uint32_t map_size, u
         match = false;
     }
 
+    if(speed_index == -1) { return (-1); } // the map holds no frequency at all
+
     if(!match) {
         ILOG("Unable to match requested speed %d kHz, using %d kHz\n", khz, map[speed_index]);
     }
@@ -1088,10 +1090,11 @@ int32_t _stlink_usb_run(stlink_t* sl, enum run_type type) {
   * @param  sl       Pointer to the stlink context
   * @param  clk_freq Frequency in kHz, 0 selects the default (1800 kHz on
   *                  ST-LINK/V2, 1000 kHz on STLINK-V3)
-  * @retval 0 on success, -1 on error or if the ST-LINK has no
-  *         STLINK_F_HAS_SWD_SET_FREQ
-  * @note   Without STLINK_F_HAS_SWD_SET_FREQ STLINK_ERR_UNSUPPORTED is
-  *         recorded (see stlink_last_error()). stlink_open_usb() sets the
+  * @retval 0 on success, -1 on error, if the ST-LINK has no
+  *         STLINK_F_HAS_SWD_SET_FREQ or if an STLINK-V3 reports no frequency
+  * @note   Without STLINK_F_HAS_SWD_SET_FREQ and for an STLINK-V3 that reports
+  *         no SWD frequency (no frequency is set then) STLINK_ERR_UNSUPPORTED
+  *         is recorded (see stlink_last_error()). stlink_open_usb() sets the
   *         default frequency and ignores the result; it resets the category
   *         before it returns the handle.
   * @note   A failed transfer or an error status of the ST-LINK is recorded
@@ -1168,6 +1171,12 @@ int32_t _stlink_usb_set_swdclk(stlink_t* sl, int32_t clk_freq) {
 
         if(!clk_freq) { clk_freq = 1000; } // set default frequency
         speed_index = _stlink_match_speed_map(map, STLINK_ARRAY_SIZE(map), clk_freq);
+
+        if(speed_index < 0) {
+            ELOG("GET_COM_FREQ: the ST-LINK reports no SWD frequency\n");
+            stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
+            return (-1);
+        }
 
         i = fill_command(sl, SG_DXFER_FROM_DEV, 16);
 
@@ -2007,7 +2016,7 @@ static uint32_t stlink_usb_read_serial(libusb_device *dev, struct libusb_device_
  *        Open a stlink, by serial or by its place on the bus
  * @param verbose Verbosity loglevel
  * @param connect Type of connect to target
- * @param serial  Serial number to search for, when NULL the first stlink found is opened (binary format)
+ * @param serial  Serial number to search for, when NULL the first stlink found is opened (hex string)
  * @param bus     Bus of the device to open, or (-1) to search by serial
  * @param addr    Address of the device on that bus, unused when bus is negative
  * @param freq    SWD frequency in kHz, 0 for the default
@@ -2073,7 +2082,7 @@ static stlink_t *stlink_usb_open_device(enum ugly_loglevel verbose, enum connect
             if(stlink_usb_read_serial(list[cnt], &desc, sl->serial) != STLINK_SERIAL_LENGTH) { continue; }
 
             // no serial provided, or the serial matches this device
-            match = ((serial == NULL) || (*serial == 0)) || (memcmp(serial, &sl->serial, STLINK_SERIAL_LENGTH) == 0);
+            match = ((serial == NULL) || (*serial == 0)) || (strncmp(serial, sl->serial, STLINK_SERIAL_LENGTH) == 0);
         }
 
         // fixup version and protocol from the ST-LINK variant
@@ -2210,7 +2219,7 @@ on_malloc_error:
  * Open a stlink
  * @param verbose Verbosity loglevel
  * @param connect Type of connect to target
- * @param serial  Serial number to search for, when NULL the first stlink found is opened (binary format)
+ * @param serial  Serial number to search for, when NULL the first stlink found is opened (hex string)
  * @retval NULL   Error while opening the stlink
  * @retval !NULL  Stlink found and ready to use
  */

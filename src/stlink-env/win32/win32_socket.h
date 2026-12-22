@@ -78,6 +78,7 @@ struct pollfd {
 #define shutdown(x, y)    win32_shutdown(x, y)
 #define read(x, y, z)     win32_read_socket(x, y, z)
 #define write(x, y, z)    win32_write_socket(x, y, z)
+#define close(x)          win32_close_socket(x) /* closesocket(): close() of the C runtime takes no sockets */
 
 /* Winsock uses int32_t instead of the usual socklen_t */
 typedef int32_t socklen_t;

@@ -139,7 +139,7 @@ bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
     settings->remote = NULL;
     stlink_log_set_level(settings->logging_level);
 
-    while ((c = getopt_long(argc, argv, "hVv::c:ns:f", long_options, &option_index)) != -1) {
+    while ((c = getopt_long(argc, argv, "hVv::c:t:ns:f", long_options, &option_index)) != -1) {
         switch (c) {
         case 'h':
             settings->show_help = true;
@@ -195,11 +195,25 @@ bool parse_options(int32_t argc, char **argv, st_settings_t *settings) {
     return true;
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Open the ST-LINK selected on the command line.
+  * @param  settings Command line settings (remote, serial_number, logging_level)
+  * @retval The device handle, NULL if no ST-LINK could be opened
+  * @note   stlink_open_usb() takes the serial as a buffer of STLINK_SERIAL_BUFFER_SIZE
+  *         bytes and compares STLINK_SERIAL_LENGTH of them, so the argument is copied
+  *         into a zeroed buffer of that size (it may be shorter than a serial).
+  */
 static stlink_t *stlink_connect(const st_settings_t *settings) {
+    char serial[STLINK_SERIAL_BUFFER_SIZE] = "";
+
     if(settings->remote) {
         return stlink_open_remote_str(settings->logging_level, settings->remote, CONNECT_HOT_PLUG, 0);
     }
-    return stlink_open_usb(settings->logging_level, false, settings->serial_number, 0);
+
+    if(settings->serial_number) { snprintf(serial, sizeof(serial), "%s", settings->serial_number); }
+
+    return stlink_open_usb(settings->logging_level, false, serial, 0);
 }
 
 /**
@@ -295,10 +309,10 @@ static trace_state update_trace_idle(st_trace_t *trace, uint8_t c) {
         uint8_t size = TRACE_OP_GET_SOURCE_SIZE(c);
         if(TRACE_OP_IS_SW_SOURCE(c)) {
             uint8_t addr = TRACE_OP_GET_SW_SOURCE_ADDR(c);
-            if(!(trace->unknown_sources & (1 << addr))) {
+            if(!(trace->unknown_sources & (1U << addr))) {
                 WLOG("Unsupported source 0x%x size %d\n", addr, size);
             }
-            trace->unknown_sources |= (1 << addr);
+            trace->unknown_sources |= (1U << addr);
         }
         if(size == 1) { return TRACE_STATE_SKIP_1; }
         if(size == 2) { return TRACE_STATE_SKIP_2; }
@@ -472,7 +486,7 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
     memset(buffer, 0, sizeof(buffer));
     offset = 0;
     for(uint32_t i = 0; i < 32; i++) {
-        if(trace->unknown_sources & (1 << i)) {
+        if(trace->unknown_sources & (1U << i)) {
             uint32_t n = snprintf(buffer + offset, sizeof(buffer) - offset, "%d, ", i);
             if(n >= sizeof(buffer) - offset) { break; }
             offset += n;
@@ -493,6 +507,8 @@ static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, u
   *         (most errors are ignored with --force)
   * @note   The target and ST-LINK description is read with the accessor
   *         functions of the library (stlink_get_chip_id(), stlink_get_version(), ...).
+  * @note   Every return behind the open closes the ST-LINK; once enable_trace()
+  *         was called, the capture is stopped before, as at the end of the trace.
   */
 int32_t main(int32_t argc, char **argv) {
 #if defined(_WIN32)
@@ -541,25 +557,35 @@ int32_t main(int32_t argc, char **argv) {
 
     if(stlink_set_verbose(stlink, settings.logging_level)) {
         ELOG("Unable to set the debug output of the stlink\n");
+        stlink_close(stlink);
         return APP_RESULT_STLINK_STATE_ERROR;
     }
 
     if(stlink_get_chip_id(stlink) == STM32_CHIPID_UNKNOWN) {
         ELOG("Your stlink is not connected to a device\n");
-        if(!settings.force) { return APP_RESULT_STLINK_MISSING_DEVICE; }
+        if(!settings.force) {
+            stlink_close(stlink);
+            return APP_RESULT_STLINK_MISSING_DEVICE;
+        }
     }
 
     stlink_version_t version;
     stlink_get_version(stlink, &version); // all fields 0 on failure: no trace support
     if(!(version.flags & STLINK_F_HAS_TRACE)) {
         ELOG("Your stlink does not support tracing\n");
-        if(!settings.force) { return APP_RESULT_STLINK_UNSUPPORTED_LINK; }
+        if(!settings.force) {
+            stlink_close(stlink);
+            return APP_RESULT_STLINK_UNSUPPORTED_LINK;
+        }
     }
 
     if(!(stlink_get_chip_flags(stlink) & CHIP_F_HAS_SWO_TRACING)) {
         const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink_get_chip_id(stlink));
         ELOG("We do not support SWO output for device '%s'\n", params ? params->dev_type : "");
-        if(!settings.force) { return APP_RESULT_STLINK_UNSUPPORTED_DEVICE; }
+        if(!settings.force) {
+            stlink_close(stlink);
+            return APP_RESULT_STLINK_UNSUPPORTED_DEVICE;
+        }
     }
 
     uint32_t trace_frequency = settings.trace_frequency;
@@ -574,12 +600,19 @@ int32_t main(int32_t argc, char **argv) {
     if(trace_frequency > max_trace_freq || trace_frequency < min_trace_freq) {
         ELOG("Invalid trace frequency %d (min %d max %d)\n", trace_frequency, min_trace_freq,
             max_trace_freq);
-        if(!settings.force) { return APP_RESULT_UNSUPPORTED_TRACE_FREQUENCY; }
+        if(!settings.force) {
+            stlink_close(stlink);
+            return APP_RESULT_UNSUPPORTED_TRACE_FREQUENCY;
+        }
     }
 
     if(!enable_trace(stlink, &settings, trace_frequency)) {
         ELOG("Unable to enable trace mode\n");
-        if(!settings.force) { return APP_RESULT_STLINK_STATE_ERROR; }
+        if(!settings.force) {
+            stlink_trace_disable(stlink); // as at the end: the capture may have been started
+            stlink_close(stlink);
+            return APP_RESULT_STLINK_STATE_ERROR;
+        }
     }
 
     ILOG("Reading Trace\n");
@@ -589,7 +622,11 @@ int32_t main(int32_t argc, char **argv) {
 
     if(stlink_run(stlink, RUN_NORMAL)) {
         ELOG("Unable to run device\n");
-        if(!settings.force) { return APP_RESULT_STLINK_STATE_ERROR; }
+        if(!settings.force) {
+            stlink_trace_disable(stlink);
+            stlink_close(stlink);
+            return APP_RESULT_STLINK_STATE_ERROR;
+        }
     }
 
     while (!g_abort_trace && read_trace(stlink, &trace)) {

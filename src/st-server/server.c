@@ -37,6 +37,7 @@
 
 #include <stlink.h>
 
+#include <cmdline.h>
 #include <logging.h>
 #include <remote.h>
 #include <usb.h>
@@ -64,10 +65,30 @@ static void setup_signal_handlers(void) {
 #endif
 }
 
+#if defined(_WIN32)
+/**
+  * @brief  Private Helper Function
+  *         Release Winsock when the program ends.
+  * @param  None
+  * @retval None
+  * @note   Registered with atexit() after WSAStartup(): every successful
+  *         WSAStartup() needs one WSACleanup(), whichever way main() is left.
+  */
+static void winsock_cleanup(void) {
+    WSACleanup();
+}
+#endif
+
 static void usage(void) {
-    puts("st-server - serve a local ST-LINK over TCP for st-flash/st-info --remote");
-    puts("Usage: st-server [--bind=<address>[:port]] [--port=<port>] [--serial=<serial>] [--freq=<kHz>] [--verbose[=n]]");
-    puts("       st-server --version");
+    puts("st-server - serve a local ST-LINK over TCP for --remote of st-flash, st-info, st-util and st-trace");
+    puts("Usage: st-server [options]");
+    puts("  -b, --bind=<address>[:port]  Address and port to listen on");
+    puts("  -p, --port=<port>            Port to listen on");
+    puts("  -s, --serial=<serial>        Serial number of the ST-LINK to serve");
+    puts("  -f, --freq=<kHz>             Frequency of JTAG/SWD in kHz, or in MHz with the suffix M");
+    puts("  -v[n], --verbose[=n]         Log level n, debug output without n");
+    puts("  -h, --help                   Print this help");
+    puts("  -V, --version                Print the version");
     printf("  default bind: 127.0.0.1:%d\n", STLINK_REMOTE_DEFAULT_PORT);
     puts("  use --bind=0.0.0.0 or --bind=:4500 to listen on all IPv4 interfaces");
 }
@@ -109,7 +130,7 @@ int32_t main(int32_t argc, char **argv) {
     int32_t port = STLINK_REMOTE_DEFAULT_PORT;
     int32_t freq = 0;
     int32_t verbose = UINFO;
-    char *serial = NULL;
+    char serial[STLINK_SERIAL_BUFFER_SIZE] = ""; // zeroed: stlink_open_usb() compares STLINK_SERIAL_LENGTH bytes
     char bind_addr[64] = "127.0.0.1";
 
     static struct option long_options[] = {
@@ -144,8 +165,15 @@ int32_t main(int32_t argc, char **argv) {
             port = (int32_t)parsed;
             break;
         }
-        case 's': serial = optarg; break;
-        case 'f': freq = (int32_t)strtol(optarg, NULL, 0) * 1000; break;
+        case 's': snprintf(serial, sizeof(serial), "%s", optarg); break;
+        case 'f':
+            freq = cmdline_parse_freq(optarg); // kHz, as stlink_open_usb() expects
+            if (freq < 0) {
+                ELOG("Invalid frequency: %s\n", optarg);
+                usage();
+                return (1);
+            }
+            break;
         case 'v': verbose = optarg ? atoi(optarg) : UDEBUG; break;
         case 'h': usage(); return (0);
         case 'V': printf("v%s\n", STLINK_VERSION); return (0);
@@ -170,6 +198,17 @@ int32_t main(int32_t argc, char **argv) {
         return (1);
     }
     ILOG("Serving ST-LINK (chip discovery is done by the client)\n");
+
+#if defined(_WIN32)
+    WSADATA wsadata; // Winsock has to be initialised before its first function (socket()) is called
+
+    if (WSAStartup(MAKEWORD(2, 2), &wsadata) != 0) {
+        ELOG("WSAStartup() failed\n");
+        stlink_close(sl);
+        return (1);
+    }
+    atexit(winsock_cleanup);
+#endif
 
     int32_t srv = (int32_t)socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) {

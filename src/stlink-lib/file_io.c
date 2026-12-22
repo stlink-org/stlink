@@ -301,13 +301,14 @@ static bool stlink_fread_worker(void *arg, uint8_t *block, ssize_t len) {
 }
 
 /**
-  * @brief  Write a buffer into SRAM and start it.
+  * @brief  Write a buffer into SRAM, verify it and start it.
   * @param  sl     Pointer to the stlink context
   * @param  data   Data to write
   * @param  length Number of bytes
   * @param  addr   Destination address in SRAM, word aligned
   * @retval 0 on success, -1 if the range is not inside the SRAM, @p addr is
-  *         unaligned or a write to the target failed
+  *         unaligned, a write to the target failed or the SRAM does not read
+  *         back as written (check_file(), as in stlink_fwrite_sram())
   * @note   The results of stlink_write_mem32() and stlink_write_mem8() were
   *         ignored, so a broken transfer was reported as success. The function
   *         now stops at the first failed block, and the core is not started
@@ -321,6 +322,7 @@ int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t *data, uint32_t length, stm32_a
     int32_t error = -1;
     uint32_t off;
     uint32_t len;
+    mapped_file_t mf = {data, length}; // the buffer, for check_file()
 
     // check addr range is inside the sram
     if(addr < sl->sram_base) {
@@ -369,6 +371,12 @@ int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t *data, uint32_t length, stm32_a
             ELOG("Failed to write SRAM at %#010x\n", addr + len);
             goto on_error;
         }
+    }
+
+    // check the data has been written
+    if(check_file(sl, &mf, addr) == -1) {
+        ELOG("check_file() == -1\n");
+        goto on_error;
     }
 
     error = 0; // success

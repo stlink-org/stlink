@@ -134,7 +134,7 @@ int32_t stlink_flash_secure_enable(stlink_t *sl);
  * Read the flash control register.
  * @param sl   device handle
  * @param bank BANK_1 or BANK_2
- * @return     the register value
+ * @return     the register value, 0 if the register cannot be read
  */
 uint32_t read_flash_cr(stlink_t *sl, uint32_t bank);
 
@@ -155,7 +155,8 @@ void clear_flash_error(stlink_t *sl);
  * Read the flash status register.
  * @param sl   device handle
  * @param bank BANK_1 or BANK_2
- * @return     the register value
+ * @return     the register value, 0xffffffff (busy, every error flag set) if the
+ *             register cannot be read or the flash type has none
  */
 uint32_t read_flash_sr(stlink_t *sl, uint32_t bank);
 
@@ -167,7 +168,8 @@ uint32_t read_flash_sr(stlink_t *sl, uint32_t bank);
 uint32_t is_flash_busy(stlink_t *sl);
 
 /**
- * Wait until the flash controller is idle; gives up after 30 s (logged).
+ * Wait until the flash controller is idle; gives up after 30 s (logged) and if
+ * the status register cannot be read. The result is not returned.
  * @param sl device handle
  */
 void wait_flash_busy(stlink_t *sl);
@@ -405,7 +407,7 @@ int32_t stlink_check_address_alignment(stlink_t *sl, stm32_addr_t addr);
  * data with the flash loader (stlink_flashloader_start(), stlink_flashloader_write(),
  * stlink_flashloader_stop()) and verifies it with stlink_verify_write_flash().
  * The core is not resumed. It is halted only on devices programmed through a
- * flash loader in SRAM (STM32F0/F1/F3, F2/F4/F7, L0/L1, L4, H5, WB0); halt it
+ * flash loader in SRAM (STM32F0/F1/F3, F2/F4/F7, L0/L1, L4, L5, H5, U3, U5, WB0); halt it
  * with stlink_force_debug() before, as st-flash does.
  *
  * @param sl         device handle

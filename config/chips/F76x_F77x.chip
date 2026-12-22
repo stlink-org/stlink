@@ -7,7 +7,7 @@ flash_type F7
 flash_size_reg 0x1ff0f442
 flash_pagesize 0x800         // 2 KB
 sram_size 0x80000            // 512 KB
-bootrom_base 0x200000
+bootrom_base 0x100000
 bootrom_size 0xedc0          // 59.4375 KB
 option_base 0x1fff0000       // STM32_OPTION_BYTES_BASE_F7 /* Used for reading back option bytes, writing uses STM32_FLASH_F7_OPTCR and STM32_FLASH_F7_OPTCR1 */
 option_size 0x20             // 32 B

@@ -17,14 +17,14 @@
 
 static void usage(void) {
     puts("st-info --version");
-    puts("st-info --probe [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --serial");
-    puts("st-info --flash  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --pagesize  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --sram  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --chipid  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --descr  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --voltage  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
+    puts("st-info --probe [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --serial [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --flash  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --pagesize  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --sram  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --chipid  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --descr  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --voltage  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
 }
 
 /**
@@ -177,6 +177,8 @@ static int32_t print_data(int32_t ac, char **av) {
 
     // probe needs all devices unclaimed (local only; a remote serves one device)
     if(strcmp(cmd, "--probe") == 0 && remote == NULL) {
+        // stlink_probe_usb() takes no log level: set the one the other commands pass to the open functions below
+        stlink_log_set_level(0);
         stlink_probe(connect, freq);
         return (0);
     }

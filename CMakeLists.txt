@@ -85,10 +85,11 @@ add_compile_options(${STLINK_COMPILE_OPTIONS})
 ###
 
 # Set system-specific installation directory for header files
+# (type STRING: a relative path given with -D would be made absolute for the type PATH)
 if (WIN32)
-    set(STLINK_INCLUDE_PATH ${CMAKE_INSTALL_INCLUDEDIR} CACHE PATH "Main include install directory")
+    set(STLINK_INCLUDE_PATH ${CMAKE_INSTALL_INCLUDEDIR} CACHE STRING "Main include install directory")
 else ()
-    set(STLINK_INCLUDE_PATH ${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME} CACHE PATH "Main include install directory")
+    set(STLINK_INCLUDE_PATH ${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME} CACHE STRING "Main include install directory")
 endif()
 
 # Define include directories to avoid absolute paths for header defines
@@ -136,6 +137,7 @@ set(STLINK_LIB_HEADERS
     "${CMAKE_BINARY_DIR}/inc/version.h")
 # Internal header files, not installed
 set(STLINK_LIB_PRIVATE_HEADERS
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash_internal.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_error_internal.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_hw.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/target_internal.h")
@@ -385,7 +387,7 @@ install(FILES "${CMAKE_BINARY_DIR}/cmake/stlinkConfig.cmake"
 # library; compiled into each tool that uses them, like getopt below
 set(ST-INFO_SOURCES src/st-info/info.c src/st-common/cmdline.c)
 set(ST-TRACE_SOURCES src/st-trace/trace.c)
-set(ST-SERVER_SOURCES src/st-server/server.c)
+set(ST-SERVER_SOURCES src/st-server/server.c src/st-common/cmdline.c)
 
 set(ST-FLASH_SOURCES
     src/st-flash/flash.c
@@ -422,6 +424,7 @@ target_include_directories(st-server PRIVATE src/st-server)
 target_include_directories(st-flash PRIVATE src/st-flash)
 target_include_directories(st-util PRIVATE src/st-util)
 target_include_directories(st-info PRIVATE src/st-common)  # shared helpers of the tools
+target_include_directories(st-server PRIVATE src/st-common)
 target_include_directories(st-flash PRIVATE src/st-common)
 target_include_directories(st-util PRIVATE src/st-common)
 

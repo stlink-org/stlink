@@ -15,6 +15,7 @@
 #include "flash_loader.h"
 
 #include "common_flash.h"
+#include "common_flash_internal.h"
 #include "helper.h"
 #include "logging.h"
 #include "progress.h"
@@ -56,7 +57,7 @@ static const uint8_t loader_code_stm32vl[] = {
     0x0c, 0x00, 0x00, 0x00
 };
 
-// flashloaders/stm32f0.s -- thumb1 only, same sequence as for STM32VL, bank ignored
+// flashloaders/stm32f0.s -- thumb1 only, same sequence as for STM32VL, the bank offset in r3 is added
 static const uint8_t loader_code_stm32f0[] = {
     0xc0, 0x46, 0xc0, 0x46,
     0x08, 0x4f, 0x1f, 0x44,
@@ -349,7 +350,7 @@ static const uint8_t loader_code_stm32u5[] = {
     0x14, 0xea, 0x08, 0x0f,
     0xfa, 0xd1, 0x14, 0xea,
     0x09, 0x0f, 0x01, 0xd1,
-    0x08, 0x3a, 0xaa, 0xdc,
+    0x10, 0x3a, 0xaa, 0xdc,
     0x00, 0xbe, 0x00, 0xbf,
     0xaf, 0xf3, 0x00, 0x80,
     0xaf, 0xf3, 0x00, 0x80,
@@ -455,8 +456,7 @@ int32_t stlink_flash_loader_write_to_sram(stlink_t *sl, stm32_addr_t* addr, uint
         sl->chip_id == STM32_CHIPID_L0_CAT5) {
         loader_code = loader_code_stm32lx;
         loader_size = sizeof(loader_code_stm32lx);
-    } else if(sl->core_id == STM32_CORE_ID_M3_r1p1_SWD ||
-               sl->chip_id == STM32_CHIPID_F1_MD ||
+    } else if(sl->chip_id == STM32_CHIPID_F1_MD ||
                sl->chip_id == STM32_CHIPID_F1_HD ||
                sl->chip_id == STM32_CHIPID_F1_LD ||
                sl->chip_id == STM32_CHIPID_F1_VL_MD_LD ||
@@ -488,8 +488,7 @@ int32_t stlink_flash_loader_write_to_sram(stlink_t *sl, stm32_addr_t* addr, uint
                                                loader_code_stm32f4_lv, sizeof(loader_code_stm32f4_lv));
 
         if(retval == -1) { return (retval); }
-    } else if(sl->core_id == STM32_CORE_ID_M7F_SWD ||
-               sl->chip_id == STM32_CHIPID_F7 ||
+    } else if(sl->chip_id == STM32_CHIPID_F7 ||
                sl->chip_id == STM32_CHIPID_F76xxx ||
                sl->chip_id == STM32_CHIPID_F72xxx) {
         int32_t retval;
@@ -535,6 +534,19 @@ int32_t stlink_flash_loader_write_to_sram(stlink_t *sl, stm32_addr_t* addr, uint
                sl->chip_id == STM32_CHIPID_U5Fx_U5Gx) {
         loader_code = loader_code_stm32u5;
         loader_size = sizeof(loader_code_stm32u5);
+    } else if(sl->core_id == STM32_CORE_ID_M3_r1p1_SWD) {
+        // A device that is in none of the chip id lists above, e.g. of a chip description added by
+        // the application (stlink_register_chipid()), gets the loader by its core id as before:
+        // the one of STM32F1 for a Cortex-M3 r1p1, the one of STM32F7 for a Cortex-M7. The core id
+        // comes last, so that it does not replace the loader of a device of the lists.
+        loader_code = loader_code_stm32vl;
+        loader_size = sizeof(loader_code_stm32vl);
+    } else if(sl->core_id == STM32_CORE_ID_M7F_SWD) {
+        if(loader_v_dependent_assignment(sl, &loader_code, &loader_size,
+                                         loader_code_stm32f7, sizeof(loader_code_stm32f7),
+                                         loader_code_stm32f7_lv, sizeof(loader_code_stm32f7_lv)) == -1) {
+            return (-1);
+        }
     } else {
         ELOG("unknown coreid, not sure what flash loader to use, aborting! coreid: %x, chipid: %x\n",
             sl->core_id, sl->chip_id);
@@ -784,9 +796,10 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     val |= (1 << STM32_FLASH_L1_PROG);
     stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
 
-    wait_flash_busy(sl);
+    // no half page is written while the controller is busy
+    ret = wait_flash_busy_checked(sl);
 
-    for(count = 0; count < num_half_pages; count++) {
+    for(count = 0; ret == 0 && count < num_half_pages; count++) {
         if(use_loader) {
             ret = stlink_flash_loader_run(sl, fl, addr + count * pagesize, base + count * pagesize, pagesize);
             if(ret && count == 0) {
@@ -813,7 +826,7 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
         stlink_progress_write(sl, STLINK_PROGRESS_UNIT_HALFPAGES, count + 1, num_half_pages, true);
 
         // wait for sr.busy to be cleared
-        wait_flash_busy(sl);
+        ret = wait_flash_busy_checked(sl);
     }
 
     // disable half page write
@@ -982,8 +995,11 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
     // disable DMA
     set_dma_state(sl, fl, 0);
 
-    // wait for ongoing op to finish
-    wait_flash_busy(sl);
+    // wait for ongoing op to finish, programming is not started while the controller is busy
+    if(wait_flash_busy_checked(sl)) {
+        return (-1);
+    }
+
     // Clear errors
     clear_flash_error(sl);
 
@@ -1218,9 +1234,7 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
                 return (-1);
             }
 
-            wait_flash_busy(sl);
-
-            if(check_flash_error(sl)) {
+            if(wait_flash_busy_checked(sl) || check_flash_error(sl)) {
                 return (-1);
             }
         }
@@ -1245,11 +1259,13 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
                 stlink_write_debug32(sl, addr + off + i * sizeof(uint32_t), data[i]);
             }
 
-            wait_flash_busy(sl); // wait for 'busy' bit in FLASH_SR to clear
+            // wait for 'busy' bit in FLASH_SR to clear
+            if(wait_flash_busy_checked(sl)) {
+                return (-1);
+            }
         }
         stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, false);
     } else if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
-        uint32_t val;
         uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
         uint32_t pagesize = (flash_regs_base == STM32_FLASH_L0_REGS_ADDR)? L0_WRITE_BLOCK_SIZE : L1_WRITE_BLOCK_SIZE;
         uint8_t erased_pattern = stlink_get_erased_pattern(sl);
@@ -1281,9 +1297,9 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             stlink_write_debug32(sl, addr + off, stlink_buf_read_u32(word, 0));
 
             // wait for sr.busy to be cleared
-            do {
-                stlink_read_debug32(sl, flash_regs_base + FLASH_SR_OFF, &val);
-            } while ((val & (1 << 0)) != 0);
+            if(wait_flash_busy_checked(sl)) {
+                return (-1);
+            }
 
             // TODO: check redo write operation
         }
@@ -1328,8 +1344,16 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             memcpy(sl->q_buf, base + off, chunk);
             // complete a partial last block with the erased value, not with stale q_buf data
             memset(sl->q_buf + chunk, erased_pattern, 64 - chunk);
-            stlink_write_mem32(sl, addr + off, 64);
-            wait_flash_busy(sl);
+
+            if(stlink_write_mem32(sl, addr + off, 64)) {
+                ELOG("stlink_write_mem32(%#x) failed! == -1\n", (addr + off));
+                check_flash_error(sl);
+                return (-1);
+            }
+
+            if(wait_flash_busy_checked(sl)) {
+                return (-1);
+            }
 
             off += chunk;
 
@@ -1355,9 +1379,8 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             stlink_write_debug32(sl, STM32_FLASH_WB0_DATA0, data_word);
             stlink_write_debug32(sl, STM32_FLASH_WB0_ADDRESS, (current_addr) >> 2);
             stlink_write_debug32(sl, STM32_FLASH_WB0_COMMAND, STM32_FLASH_WB0_CMD_OTPWRITE);
-            wait_flash_busy(sl);
 
-            if (check_flash_error(sl)) {
+            if (wait_flash_busy_checked(sl) || check_flash_error(sl)) {
                 ELOG("Failed to writing OTP word at 0x%08X!\n", current_addr);
                 return (-1);
             }

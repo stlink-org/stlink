@@ -1,7 +1,7 @@
 /**
   ******************************************************************************
   * @file             cmdline.h
-  * @brief            Tools: command line helpers shared by st-flash, st-info and st-util
+  * @brief            Tools: command line helpers shared by st-flash, st-info, st-server and st-util
   * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
   * @date             2026-12-21
   * SPDX-License-Identifier: BSD-3-Clause

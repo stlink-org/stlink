@@ -201,7 +201,7 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         mode         = args[1];
         name_len     = args[2];
 
-        if(mode > 12) {
+        if(mode >= STLINK_ARRAY_SIZE(open_mode_flags)) {
             /* Invalid mode */
             DLOG("Semihosting SYS_OPEN error: invalid mode %d\n", mode);
             *ret = -1;
@@ -239,14 +239,10 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         if (name_len == 4 && strncmp(":tt", name, 3) == 0) {
             if (mode <= 3) {
                 *ret = STDIN_FILENO;
-            } else if (mode >= 4 && mode <= 7) {
+            } else if (mode <= 7) {
                 *ret = STDOUT_FILENO;
-            } else if (mode >= 8 && mode <= 11) {
+            } else { // 8 to 11, other modes are rejected above
                 *ret = STDERR_FILENO;
-            } else {
-                DLOG("Semihosting SYS_OPEN error: invalid mode %d for :tt\n", mode);
-                *ret = -1;
-                saved_errno = EINVAL;
             }
 
             DLOG("Semihosting: return %d\n", *ret);

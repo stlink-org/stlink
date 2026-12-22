@@ -258,6 +258,9 @@ static void rb_close(stlink_t *sl) {
         struct stlink_remote *rl = (struct stlink_remote *)sl->backend_data;
         remote_rpc(sl, RPC_CLOSE, 0, 0, NULL, 0, NULL, 0, NULL);
         if (rl->fd >= 0) { close(rl->fd); }
+#if defined(_WIN32)
+        WSACleanup(); // matches the WSAStartup() of stlink_open_remote()
+#endif
         free(rl);
         sl->backend_data = NULL;
     }
@@ -291,9 +294,19 @@ static int32_t rb_status(stlink_t *sl) {
     return (ret);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Version request of the remote backend (stlink_backend_t::version).
+  * @param  sl Pointer to the stlink context
+  * @retval -1: the remote backend has no version reply
+  * @note   stlink_open_remote() takes the version from the connect handshake.
+  *         The failure, recorded as STLINK_ERR_UNSUPPORTED (see
+  *         stlink_last_error()), keeps stlink_version() from decoding
+  *         stlink_t::q_buf, which holds no version reply, over that version.
+  */
 static int32_t rb_version(stlink_t *sl) {
-    (void)sl; // version is delivered by the connect handshake
-    return (0);
+    stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
+    return (-1);
 }
 
 static int32_t rb_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data) {
@@ -426,7 +439,8 @@ static stlink_backend_t _stlink_remote_backend = {
 /* === client open === */
 
 /**
-  * @brief  Open an ST-LINK attached to another machine running st-server.
+  * @brief  Private Helper Function
+  *         Connect to st-server and open the ST-LINK it serves, see stlink_open_remote().
   * @param  verbose Log level, see stlink_open_usb()
   * @param  host    Host name or IPv4 address of the server
   * @param  port    TCP port, 0 for STLINK_REMOTE_DEFAULT_PORT
@@ -438,7 +452,7 @@ static stlink_backend_t _stlink_remote_backend = {
   *         target that cannot be connected), and the returned handle starts
   *         with the error category STLINK_ERR_NONE (see stlink_last_error()).
   */
-stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
+static stlink_t *remote_open(int32_t verbose, const char *host, int32_t port,
                              enum connect_type conn, int32_t freq) {
     stlink_log_open_level(verbose);
 
@@ -531,6 +545,41 @@ stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
 
     // a new handle reports no error, as with stlink_open_usb(), see stlink_last_error()
     stlink_clear_error(sl);
+    return (sl);
+}
+
+/**
+  * @brief  Open an ST-LINK attached to another machine running st-server.
+  * @param  verbose Log level, see stlink_open_usb()
+  * @param  host    Host name or IPv4 address of the server
+  * @param  port    TCP port, 0 for STLINK_REMOTE_DEFAULT_PORT
+  * @param  conn    How to connect to the target, see stlink_target_connect()
+  * @param  freq    SWD frequency in kHz, 0 for the default
+  * @retval the device handle, NULL on failure, see remote_open()
+  * @note   Windows: Winsock has to be initialised with WSAStartup() before its
+  *         first function is called (getaddrinfo(), socket()), and every
+  *         successful WSAStartup() needs one WSACleanup(). The handle holds
+  *         this reference until it is closed (rb_close()); a failed open gives
+  *         it back at once.
+  */
+stlink_t *stlink_open_remote(int32_t verbose, const char *host, int32_t port,
+                             enum connect_type conn, int32_t freq) {
+#if defined(_WIN32)
+    WSADATA wsadata;
+    int32_t err = WSAStartup(MAKEWORD(2, 2), &wsadata);
+
+    if (err != 0) {
+        ELOG_ALWAYS("cannot initialise Winsock (error %d)\n", err);
+        return (NULL);
+    }
+#endif
+
+    stlink_t *sl = remote_open(verbose, host, port, conn, freq);
+
+#if defined(_WIN32)
+    if (sl == NULL) { WSACleanup(); }
+#endif
+
     return (sl);
 }
 

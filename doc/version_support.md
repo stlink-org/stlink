@@ -2,7 +2,8 @@
 
 ### Microsoft Windows
 
-Up on compiling c-make will **automatically** download and install the latest compatible version of `libusb`.
+The MSVC build gets `libusb` from vcpkg (see the [compiling manual](compiling.md)).
+The cross-build with MinGW on Debian/Ubuntu (`gen_binaries_win.sh`) **automatically** downloads and builds `libusb` v1.0.30.
 
 - Windows 11 (GitHub-Actions CI-test environment)
 - Windows 10
@@ -39,7 +40,7 @@ Other Linux-/Unix-based Operating Systems:
 ¹ `stlink-gui` requires GTK 4.6 or newer and is not built on this system.
 
 
-## Unsupported Operating Systems (as of Release v1.8.1)
+## Unsupported Operating Systems (as of Release v1.9.0)
 
 Systems with highlighted versions remain compatible with this toolset until further notice.
 

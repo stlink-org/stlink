@@ -48,7 +48,8 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     set(CPACK_DEBIAN_PACKAGE_RELEASE "1")
 
     # CPACK_DEBIAN_PACKAGE_ARCHITECTURE  --> Default: Output of dpkg --print-architecture
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "pkg-config, build-essential, debhelper (>=9), cmake (>= 3.19), libusb-1.0-0-dev (>= 1.0.24)")
+    # Run-time dependencies: the packages of the shared libraries the binaries are linked to (dpkg-shlibdeps)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Nightwalker-87 <stlink-org>")
     # CPACK_DEBIAN_PACKAGE_DESCRIPTION   --> Default: CPACK_DEBIAN_PACKAGE_DESCRIPTION (as it is set)
     # CPACK_DEBIAN_PACKAGE_SECTION       --> Default: “devel”
@@ -56,18 +57,15 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # CPACK_DEBIAN_COMPRESSION_TYPE      --> Default: “gzip”
     # CPACK_DEBIAN_PACKAGE_PRIORITY      --> Default: “optional”
     # CPACK_DEBIAN_PACKAGE_HOMEPAGE      --> Default: CMAKE_PROJECT_HOMEPAGE_URL
-    set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libgtk-4-dev, pandoc")
 
     ## Additional package files in Debian-specific format:
     # * changelog (package changelog)
     # * copyright (license file)
     # * rules
-    # * postinst-script
     set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
         "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/changelog"
         "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/copyright"
         "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/rules"
-        "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/postinst"
         )
 
     ###
@@ -94,7 +92,7 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # CPACK_RPM_PACKAGE_GROUP            --> Default: “unknown” (RPM Groups are deprecated on Fedora)
     # CPACK_RPM_PACKAGE_VENDOR           --> Default: CPACK_PACKAGE_VENDOR (as it is set)
     # CPACK_RPM_PACKAGE_URL              --> Default: CMAKE_PROJECT_HOMEPAGE_URL
-    set(CPACK_RPM_PACKAGE_DESCRIPTION CPACK_DEBIAN_PACKAGE_DESCRIPTION)
+    set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
 
     ## Add package changelog in rpm-specific format
     set(CPACK_RPM_CHANGELOG_FILE "${CMAKE_SOURCE_DIR}/cmake/packaging/rpm/changelog")

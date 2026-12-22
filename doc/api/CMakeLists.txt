@@ -67,6 +67,7 @@ if (STLINK_API_DOCS_INTERNAL)
     set(DOXYGEN_WARN_NO_PARAMDOC NO)
     list(APPEND STLINK_API_DOC_INPUTS
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/calculate.h
+        ${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash_internal.h
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/lib_md5.h
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h
         ${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_error_internal.h

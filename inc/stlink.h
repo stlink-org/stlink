@@ -379,8 +379,6 @@ struct _stlink {
     uint32_t option_size;     ///< size of the option bytes, set by stlink_load_device_params()
 
     // bootloader
-    // sys_base and sys_size are not used by the tools, but are only there to download the bootloader code
-    // (see tests/sg_legacy.c)
     stm32_addr_t sys_base; ///< stlink_chipid_params.bootrom_base, set by stlink_load_device_params()
     uint32_t sys_size;     ///< stlink_chipid_params.bootrom_size, set by stlink_load_device_params()
 
@@ -447,9 +445,10 @@ void stlink_close(stlink_t *sl);
  * version), and stlink_t::max_trace_freq (0 without STLINK_F_HAS_TRACE).
  * Called by stlink_open_usb(), so applications rarely need it.
  *
- * @warning Do not call it on a handle from stlink_open_remote(): the version
- *          comes from the handshake there, and the remote backend returns no
- *          version data, so stlink_t::version would be decoded from stale data.
+ * @note On a handle from stlink_open_remote() the version comes from the
+ *       handshake and cannot be read again: the call returns -1, records
+ *       STLINK_ERR_UNSUPPORTED (see stlink_last_error()) and leaves
+ *       stlink_t::version unchanged.
  *
  * @param sl device handle
  * @return   0 on success, -1 if the version could not be read
@@ -772,7 +771,8 @@ int32_t stlink_fwrite_sram(stlink_t *sl, const char* path, stm32_addr_t addr);
  *
  * Writes @p length bytes to @p addr, then sets the program counter to the word
  * at @p addr + 4 (the reset vector of a vector table at @p addr) and runs the
- * core. The written data is not verified, but failed transfers are detected.
+ * core. The written data is read back and compared as by stlink_fwrite_sram();
+ * a difference is an error, as a failed transfer is.
  *
  * @param sl     device handle
  * @param data   data to write

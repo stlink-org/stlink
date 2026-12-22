@@ -122,7 +122,8 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
                 serial = av[0] + strlen("--serial=");
             }
 
-            memcpy(o->serial, serial, STLINK_SERIAL_BUFFER_SIZE);
+            // up to the end of the argument, at most STLINK_SERIAL_LENGTH characters
+            snprintf((char *) o->serial, sizeof(o->serial), "%s", serial);
 
         } else if(strcmp(av[0], "--area") == 0 || starts_with(av[0], "--area=")) {
             const char * area;
@@ -196,8 +197,19 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
             } else {
                 return (bad_arg("format"));
             }
-        } else if( starts_with(av[0], "--flash=")) {
-            const char *arg = av[0] + strlen("--flash=");
+        } else if(strcmp(av[0], "--flash") == 0 || starts_with(av[0], "--flash=")) {
+            const char *arg;
+
+            if(strcmp(av[0], "--flash") == 0) {
+                ac--;
+                av++;
+
+                if(ac < 1) { return (-1); }
+
+                arg = av[0];
+            } else {
+                arg = av[0] + strlen("--flash=");
+            }
 
             uint32_t flash_size;
             result = get_integer_from_char_array(arg, &flash_size);
@@ -310,17 +322,9 @@ int32_t flash_get_opts(struct flash_opts* o, int32_t ac, char** av) {
             if(ac > 0) { o->filename = av[0]; }
             break;
         } else if(o->area == FLASH_OPTION_BYTES) {
-            if(ac > 2) { return invalid_args("option bytes read: [path] [size]"); }
+            // no size: the option bytes are read as one 32 bit value
+            if(ac > 1) { return invalid_args("option bytes read: [path]"); }
             if(ac > 0) { o->filename = av[0]; }
-            if(ac > 1) {
-                uint32_t size;
-                result = get_integer_from_char_array(av[1], &size);
-                if(result != 0) {
-                    return bad_arg("option bytes read: invalid size");
-                } else {
-                    o->size = size;
-                }
-            }
             break;
         } else if(o->area == FLASH_OPTION_BYTES_BOOT_ADD) {
             if(ac > 0) { return invalid_args("option bytes boot_add read"); }
