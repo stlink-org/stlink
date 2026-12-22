@@ -47,23 +47,9 @@ extern "C" {
 
 /*
  * winsock doesn't feature poll(), so there is a version implemented in terms of select() in win32_socket.c.
- * The following definitions are copied from linux man pages.
+ * struct pollfd and the POLL* flags are those of winsock2.h (Windows Vista and later).
  * A poll() macro is defined to call the version in win32_socket.c.
  */
-#if !defined(_WIN32_WINNT) || (_WIN32_WINNT < 0x0600)
-
-#define POLLIN      0x0001 /* There is data to read */
-#define POLLPRI     0x0002 /* There is urgent data to read */
-#define POLLOUT     0x0004 /* Writing now will not block */
-#define POLLERR     0x0008 /* Error condition */
-#define POLLHUP     0x0010 /* Hung up */
-#define POLLNVAL    0x0020 /* Invalid request: fd not open */
-struct pollfd {
-    SOCKET fd; /* file descriptor */
-    int16_t events;  /* requested events */
-    int16_t revents; /* returned events */
-};
-#endif
 #define poll(x, y, z)     win32_poll(x, y, z)
 
 /*
@@ -71,6 +57,8 @@ struct pollfd {
  * (winsock doesn't do this by default).
  * They set errno to unix-like values (i.e. WSAEWOULDBLOCK is mapped to EAGAIN),
  * so code outside of this file "shouldn't" have to worry about winsock specific error handling.
+ * read(), write() and close() stand for the socket functions in every file that includes this header;
+ * such a file cannot use them on file descriptors.
  */
 #define socket(x, y, z)   win32_socket(x, y, z)
 #define connect(x, y, z)  win32_connect(x, y, z)
@@ -78,7 +66,7 @@ struct pollfd {
 #define shutdown(x, y)    win32_shutdown(x, y)
 #define read(x, y, z)     win32_read_socket(x, y, z)
 #define write(x, y, z)    win32_write_socket(x, y, z)
-#define close(x)          win32_close_socket(x) /* closesocket(): close() of the C runtime takes no sockets */
+#define close(x)          win32_close_socket(x)
 
 /* Winsock uses int32_t instead of the usual socklen_t */
 typedef int32_t socklen_t;

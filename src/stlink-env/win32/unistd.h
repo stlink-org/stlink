@@ -79,29 +79,14 @@ extern "C" {
  * Read, write, and close are NOT being defined here,
  * because while there are file handle specific versions for Windows, they probably don't work for sockets.
  * You need to look at your app and consider whether to call e.g. closesocket().
+ * (win32_socket.h maps them to the socket functions for the files that include it.)
  */
-
-// #define ssize_t int
-// #ifndef SSIZE_MAX
-// #define SSIZE_MAX ((sizeof(ssize_t) == 4) ? 2147483647 : 9223372036854775807)
-// #endif
 
 #define STDIN_FILENO  0
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
-// should be in some equivalent to <sys/types.h>
-// typedef __int8 int8_t;
-// typedef __int16 int16_t;
-// typedef __int32 int32_t;
-// typedef __int64 int64_t;
-// typedef unsigned __int8 uint8_t;
-// typedef unsigned __int16 uint16_t;
-// typedef unsigned __int32 uint32_t;
-// typedef unsigned __int64 uint64_t;
 
-//#ifndef STLINK_HAVE_UNISTD_H
 int32_t usleep(uint32_t waitTime);
-//#endif
 
 #ifdef __cplusplus
 }

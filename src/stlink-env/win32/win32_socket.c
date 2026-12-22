@@ -29,6 +29,19 @@
 
 #include "logging.h"
 
+/**
+  * @brief  poll() for sockets, implemented with select().
+  * @param  fds  Sockets with the events to wait for (POLLIN, POLLPRI, POLLOUT); receives the events that occurred
+  * @param  nfds Number of entries of @p fds
+  * @param  timo Time to wait in milliseconds, 0 to return at once, negative to wait without limit
+  * @retval The result of select(): the number of ready sockets, counted once for each of the sets (read, write,
+  *         exception) a socket is ready in, 0 if the time has passed, SOCKET_ERROR (-1) on error (see
+  *         WSAGetLastError(); errno is not set)
+  * @note   revents: POLLIN if the socket is readable (data, or the connection has been closed or reset), POLLOUT
+  *         if it is writable, POLLHUP if select() reports it in the exception set (out-of-band data, failed
+  *         connection attempt).
+  *         (https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-select)
+  */
 int32_t win32_poll(struct pollfd *fds, uint32_t nfds, int32_t timo) {
     struct timeval timeout, *toptr;
     fd_set ifds, ofds, efds, *ip, *op;

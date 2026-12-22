@@ -30,10 +30,8 @@
 static stlink_t *connected_stlink = NULL;
 
 #if defined(_WIN32)
-#define close_socket win32_close_socket
 #define IS_SOCK_VALID(__sock) ((__sock) != INVALID_SOCKET)
 #else
-#define close_socket close
 #define SOCKET int
 #define IS_SOCK_VALID(__sock) ((__sock) > 0)
 #endif
@@ -1209,13 +1207,13 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
     if(bind(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
         perror("bind");
-        close_socket(sock);
+        close(sock);
         return (1);
     }
 
     if(listen(sock, 5) < 0) {
         perror("listen");
-        close_socket(sock);
+        close(sock);
         return (1);
     }
 
@@ -1226,11 +1224,11 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
     // signal (SIGINT, SIG_DFL);
     if(!IS_SOCK_VALID(client)) {
         perror("accept");
-        close_socket(sock);
+        close(sock);
         return (1);
     }
 
-    close_socket(sock);
+    close(sock);
 
     uint32_t chip_id = stlink_get_chip_id(sl);
 
@@ -1267,7 +1265,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
         if(status < 0) {
             ELOG("cannot recv: %d\n", status);
-            close_socket(client);
+            close(client);
             return (1);
         }
 
@@ -1573,7 +1571,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                 if(status < 0) {
                     ELOG("cannot check for int: %d\n", status);
                     free(packet);
-                    close_socket(client);
+                    close(client);
                     return (1);
                 }
 
@@ -2037,7 +2035,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
                 ELOG("cannot send: %d\n", result);
                 free(reply);
                 free(packet);
-                close_socket(client);
+                close(client);
                 return (1);
             }
 
@@ -2046,13 +2044,13 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
         if(critical_error) {
             free(packet);
-            close_socket(client);
+            close(client);
             return (1);
         }
 
         free(packet);
     }
 
-    close_socket(client);
+    close(client);
     return (0);
 }
