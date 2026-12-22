@@ -229,8 +229,8 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
   * @param  argc Number of command line arguments
   * @param  argv Command line arguments
   * @retval 0 after the last GDB connection, 1 if no ST-LINK can be opened, the
-  *         target is not supported, the debug output cannot be configured or
-  *         (Windows) Winsock cannot be initialised
+  *         target is not supported, the debug output cannot be configured, the
+  *         TCP port cannot be used or (Windows) Winsock cannot be initialised
   * @note   The target description is read with the accessor functions of the
   *         library (stlink_get_chip_id(), stlink_get_core_id()).
   */
@@ -289,14 +289,18 @@ int32_t main(int32_t argc, char** argv) {
     }
 #endif
 
+    int32_t ret; // result of the last serve()
+
     do { // don't go beserk if serve() returns with error
-        if(serve(sl, &state)) { usleep (1 * 1000); }
+        ret = serve(sl, &state);
+
+        if(ret) { usleep (1 * 1000); }
 
         free(state.current_memory_map); // of the connection that has ended
         state.current_memory_map = NULL;
         sl = connected_stlink;      // in case serve() changed the connection
         stlink_run(sl, RUN_NORMAL); // continue
-    } while (state.persistent);
+    } while (state.persistent && ret > 0);
 
 #if defined(_WIN32)
     WSACleanup();
@@ -306,7 +310,7 @@ int32_t main(int32_t argc, char** argv) {
     stlink_exit_debug_mode(sl);
     stlink_close(sl);
 
-    return (0);
+    return (ret < 0 ? 1 : 0);
 }
 
 static const char* const target_description =
@@ -563,6 +567,16 @@ static void init_data_watchpoints(stlink_t *sl) {
     }
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Set a watchpoint.
+  * @param  sl   Pointer to the stlink context
+  * @param  wf   Accesses to stop at
+  * @param  addr First address
+  * @param  len  Number of bytes
+  * @retval 0 on success, -1 if no comparator is free or if none can cover the range
+  * @note   A comparator covers 2^n bytes from a multiple of 2^n (DDI0403E, DWT_MASKn).
+  */
 static int32_t add_data_watchpoint(stlink_t *sl, enum watchfun wf, stm32_addr_t addr, uint32_t len) {
     int32_t i = 0;
     uint32_t mask, dummy;
@@ -579,7 +593,7 @@ static int32_t add_data_watchpoint(stlink_t *sl, enum watchfun wf, stm32_addr_t 
         mask++;
     }
 
-    if((mask != (uint32_t)-1) && (mask < 16)) {
+    if((mask != (uint32_t)-1) && (mask < 16) && (len == 1U << mask) && ((addr & (len - 1)) == 0)) {
         for(i = 0; i < DATA_WATCH_NUM; i++) {
             // is this an empty slot ?
             if(data_watches[i].fun == WATCHDISABLED) {
@@ -675,38 +689,64 @@ static void init_code_breakpoints(stlink_t *sl) {
     }
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Get the entry of code_breaks[] for an instruction.
+  * @param  addr Address of the instruction
+  * @retval Address of the comparator and type of the breakpoint
+  * @note   A comparator of version 1 covers a word: one bit of the type for each halfword.
+  */
+static struct code_hw_breakpoint code_breakpoint(stm32_addr_t addr) {
+    if(code_break_rev == CODE_BREAK_REV_V1) {
+        return ((struct code_hw_breakpoint) { addr & ~3U, (addr & 0x2) ? CODE_BREAK_HIGH : CODE_BREAK_LOW });
+    }
+
+    return ((struct code_hw_breakpoint) { addr, CODE_BREAK_REMAP });
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Tell whether GDB has set a breakpoint at an address.
+  * @param  addr Address of the instruction
+  * @retval 1 if a breakpoint is set, 0 otherwise
+  */
 static int32_t has_breakpoint(stm32_addr_t addr) {
+    const struct code_hw_breakpoint wanted = code_breakpoint(addr);
+
     for(int32_t i = 0; i < code_break_num; i++) {
-        if(code_breaks[i].addr == addr) { return (1); }
+        if(code_breaks[i].addr == wanted.addr && (code_breaks[i].type & wanted.type)) { return (1); }
     }
 
     return (0);
 }
 
+/**
+  * @brief  Private Helper Function
+  *         Set or remove a hardware breakpoint.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Address of the instruction
+  * @param  set  1 to set, 0 to remove the breakpoint
+  * @retval 0 on success (also if there is no breakpoint to remove), -1 if the address is odd or
+  *         outside of the code region (below 0x20000000) version 1 is limited to, or if all
+  *         comparators are in use
+  */
 static int32_t update_code_breakpoint(stlink_t *sl, stm32_addr_t addr, int32_t set) {
+    const struct code_hw_breakpoint wanted = code_breakpoint(addr);
     uint32_t mask;
-    int32_t type;
-    stm32_addr_t fpb_addr;
+    int32_t id = -1;
 
-    if(addr & 1) {
-        ELOG("update_code_breakpoint: unaligned address %08x\n", addr);
+    if((addr & 1) || (code_break_rev == CODE_BREAK_REV_V1 && addr >= 0x20000000)) {
+        ELOG("update_code_breakpoint: no breakpoint possible at address %08x\n", addr);
         return (-1);
     }
 
-    if(code_break_rev == CODE_BREAK_REV_V1) {
-        type = (addr & 0x2) ? CODE_BREAK_HIGH : CODE_BREAK_LOW;
-        fpb_addr = addr & 0x1FFFFFFC;
-    } else {
-        type = CODE_BREAK_REMAP;
-        fpb_addr = addr;
-    }
-
-    int32_t id = -1;
     for(int32_t i = 0; i < code_break_num; i++) {
-        if(fpb_addr == code_breaks[i].addr || (set && code_breaks[i].type == 0)) {
+        if(code_breaks[i].type != 0 && code_breaks[i].addr == wanted.addr) {
             id = i;
             break;
         }
+
+        if(set && id == -1 && code_breaks[i].type == 0) { id = i; } // the first free one
     }
 
     if(id == -1) {
@@ -718,11 +758,11 @@ static int32_t update_code_breakpoint(stlink_t *sl, stm32_addr_t addr, int32_t s
     }
 
     struct code_hw_breakpoint* bp = &code_breaks[id];
-    bp->addr = fpb_addr;
+    bp->addr = wanted.addr;
     if(set) {
-        bp->type |= type;
+        bp->type |= wanted.type;
     } else {
-        bp->type &= ~type;
+        bp->type &= ~wanted.type;
     }
 
     // DDI0403E, p. 759, FP_COMPn register description
@@ -1423,16 +1463,14 @@ static bool semihosting_call(stlink_t *sl) {
     }
 
     const stm32_addr_t pc = reg.r[15];
-    const stm32_addr_t addr = pc - pc % 4; // aligned
 
-    // stlink_read_mem() reads the aligned words around the instruction, from addr (4 bytes, or 8 if pc % 4 is 3)
     if(stlink_read_mem(sl, pc, (uint8_t *) &insn, sizeof(insn)) != 0) {
         ELOG("Failed to read %u bytes from %#010x\n", (uint32_t) sizeof(insn), pc);
-        DLOG("Semihost: cannot read instructions at: 0x%08x\n", addr);
+        DLOG("Semihost: cannot read instructions at: 0x%08x\n", pc);
         return (false);
     }
 
-    if(insn != 0xBEAB || has_breakpoint(addr)) { return (false); }
+    if(insn != 0xBEAB || has_breakpoint(pc)) { return (false); }
 
     if(do_semihosting(sl, reg.r[0], reg.r[1], &reg.r[0])) { DLOG("Semihost: do_semihosting failed\n"); }
 
@@ -1581,7 +1619,9 @@ static const char *handle_read_register(stlink_t *sl, char *packet, char *reply)
   *         Write one register ('P' packet).
   * @param  sl     Pointer to the stlink context
   * @param  packet The packet "P n...=r...", the register number as given by target_description
-  * @retval The reply: "OK", or "E00" for a malformed packet or an unknown register
+  * @retval The reply: "OK", or "E00" for a malformed packet, an unknown register or a failed write
+  * @note   A failed write of control to fpscr (0x1C to 0x40) is only logged: an ST-LINK/V1 cannot
+  *         write them, and GDB writes all registers back after a function call ("print f()").
   */
 static const char *handle_write_register(stlink_t *sl, char *packet) {
     struct stlink_reg regp;
@@ -1589,24 +1629,25 @@ static const char *handle_write_register(stlink_t *sl, char *packet) {
     // NULL if a field or the '=' is missing
     char *s_value = parse_hex(&packet[1], &reg);
     char *end = (s_value != NULL && *s_value == '=') ? parse_hex(s_value + 1, &value) : NULL;
-    const char *reply = "OK";
     int32_t ret = 1;
 
-    if(end == NULL || *end != '\0') {
-        reply = "E00"; // malformed: register number or value missing or invalid
-    } else if(reg < 16) {
+    if(end == NULL || *end != '\0') { return ("E00"); } // malformed: register number or value missing or invalid
+
+    if(reg < 16) {
         ret = stlink_write_reg(sl, ntohl(value), reg);
     } else if(reg >= 0x19 && reg <= 0x1B) { // xpsr, msp, psp: registers 16 to 18 of the ST-LINK
         ret = stlink_write_reg(sl, ntohl(value), reg - 0x19 + 16);
     } else if(reg >= 0x1C && reg <= 0x40) { // control, faultmask, basepri, primask, s0 to s31, fpscr
-        ret = stlink_write_unsupported_reg(sl, ntohl(value), reg, &regp);
-    } else {
-        reply = "E00";
+        if(stlink_write_unsupported_reg(sl, ntohl(value), reg, &regp)) {
+            DLOG("P packet: stlink_write_unsupported_reg failed with reg %u\n", reg);
+        }
+
+        return ("OK");
     }
 
-    if(ret) { DLOG("P packet: stlink_write_unsupported_reg failed with reg %u\n", reg); }
+    if(ret) { DLOG("P packet: could not write register with id %u\n", reg); }
 
-    return (reply);
+    return (ret ? "E00" : "OK");
 }
 
 /**
@@ -1614,7 +1655,7 @@ static const char *handle_write_register(stlink_t *sl, char *packet) {
   *         Write the core registers r0 to r15 ('G' packet).
   * @param  sl     Pointer to the stlink context
   * @param  packet The packet "G XX...": 8 hex digits per register, the layout of the reply to 'g'
-  * @retval The reply: "OK", or "E00" for a packet that is too short
+  * @retval The reply: "OK", or "E00" for a packet that is too short or a failed write
   */
 static const char *handle_write_registers(stlink_t *sl, const char *packet) {
     if(strlen(&packet[1]) < 16 * 8) { return ("E00"); } // malformed: would read beyond the end of the packet
@@ -1624,7 +1665,10 @@ static const char *handle_write_registers(stlink_t *sl, const char *packet) {
         memcpy(str, &packet[1 + i * 8], 8);
         uint32_t reg = (uint32_t) strtoul(str, NULL, 16);
 
-        if(stlink_write_reg(sl, ntohl(reg), i)) { DLOG("G packet: stlink_write_reg failed"); }
+        if(stlink_write_reg(sl, ntohl(reg), i)) {
+            DLOG("G packet: could not write register with id %d\n", i);
+            return ("E00");
+        }
     }
 
     return ("OK");
@@ -1715,7 +1759,8 @@ static const char *handle_write_memory(stlink_t *sl, char *packet) {
   * @param  sl     Pointer to the stlink context
   * @param  packet The packet "Z type,addr,kind[;cond_list][;cmds:...]" (the optional lists are
   *                ignored) or "z type,addr,kind"
-  * @retval The reply: "OK", "E00" (malformed packet, no free comparator, no such watchpoint) or
+  * @retval The reply: "OK", "E00" (malformed packet, no free comparator, a range or an
+  *         address that no comparator can cover, no such watchpoint) or
   *         "" for a type that is not supported
   * @note   Type 1 is a hardware breakpoint, the types 2, 3 and 4 are a write, read and access
   *         watchpoint. A breakpoint that cannot be removed is not reported.
@@ -1774,9 +1819,10 @@ static stlink_t *handle_kill(stlink_t *sl, st_state_t *st) {
   * @brief  Wait for a GDB connection and process its packets until the connection ends.
   * @param  sl Pointer to the stlink context
   * @param  st State of st-util (command line settings, memory map)
-  * @retval 1 when the connection ends: a socket error, GDB closed the
-  *         connection, a reply cannot be sent or a critical error of the
-  *         target; the packet loop has no other exit
+  * @retval 1 when the connection ends: GDB closed the connection, a reply
+  *         cannot be sent or a critical error of the target; the packet loop
+  *         has no other exit; also if the connection cannot be accepted
+  * @retval -1 if the TCP port cannot be used, e.g. it is in use
   * @note   Each group of packets has a handler (handle_query() etc.), which returns the
   *         reply: a constant string, the buffer for the registers or a buffer that the
   *         handler allocates and this function frees. NULL means no reply.
@@ -1795,7 +1841,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
     if(!IS_SOCK_VALID(sock)) {
         perror("socket");
-        return (1);
+        return (-1);
     }
 
     uint32_t val = 1;
@@ -1810,13 +1856,13 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
     if(bind(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
         perror("bind");
         close(sock);
-        return (1);
+        return (-1);
     }
 
     if(listen(sock, 5) < 0) {
         perror("listen");
         close(sock);
-        return (1);
+        return (-1);
     }
 
     ILOG("Listening at *:%d...\n", st->listen_port);
@@ -1830,6 +1876,9 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
     }
 
     close(sock);
+
+    // '+' and the reply are two small segments: do not wait for the TCP acknowledgement in between
+    setsockopt(client, IPPROTO_TCP, TCP_NODELAY, (char *)&val, sizeof(val));
 
     uint32_t chip_id = stlink_get_chip_id(sl);
 

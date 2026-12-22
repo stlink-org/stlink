@@ -111,6 +111,21 @@ endif ()
 
 stlink_add_test(flash LIB ${TEST_LIB} SOURCES ${ST_FLASH_OPTS} INCLUDES ${ST_FLASH_INCLUDES})
 
+# Hardware-free test of the GDB server of st-util: main() is compiled as st_util_main(), the
+# functions of the library that need a real target are replaced by the mock in gdb_server.c.
+# --wrap and the shared library as for test-st-flash; the test forks: Linux only.
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    stlink_add_test(gdb-server LIB ${STLINK_LIB_SHARED}
+        WRAP stlink_open_usb stlink_target_connect stlink_reset stlink_erase_flash_page
+            stlink_flashloader_start stlink_flashloader_write stlink_flashloader_stop
+        SOURCES "${CMAKE_SOURCE_DIR}/src/st-util/gdb-server.c" "${CMAKE_SOURCE_DIR}/src/st-util/gdb-remote.c"
+            "${CMAKE_SOURCE_DIR}/src/st-util/semihosting.c" "${CMAKE_SOURCE_DIR}/src/st-common/cmdline.c"
+        INCLUDES "${CMAKE_SOURCE_DIR}/src/st-util" "${CMAKE_SOURCE_DIR}/src/st-common")
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/src/st-util/gdb-server.c" PROPERTIES
+        COMPILE_DEFINITIONS main=st_util_main
+        COMPILE_OPTIONS -Wno-missing-prototypes)
+endif ()
+
 # getopt_long() of src/stlink-env/getopt, which the Windows builds of st-util, st-trace and
 # st-server use; the test does not use the library and runs on every platform.
 stlink_add_test(getopt
