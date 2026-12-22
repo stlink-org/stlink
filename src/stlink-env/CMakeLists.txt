@@ -19,7 +19,6 @@ if (WIN32)
     # Compiler definitions for Windows
     list(APPEND STLINK_DEFINITIONS
         -D_WIN32_WINNT=0x0A00   # Minimum system requirement: Windows 10
-        -D_WIN32=1              # Define _WIN32 for platform specific code
         -DWIN32_LEAN_AND_MEAN   # Keep windows.h from pulling in winsock.h v1, which conflicts with
                                 # winsock2.h regardless of include order (libusb.h drags in windows.h
                                 # ahead of remote.h/win32_socket.h in some TUs)
@@ -28,7 +27,6 @@ if (WIN32)
     # Include directories containing windows-specific header files
     list(APPEND STLINK_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/win32)
 
-    # TODO: Additional win32_socket ???
     list(APPEND STLINK_SOURCES src/stlink-env/win32/win32_socket.c)
     list(APPEND STLINK_HEADERS src/stlink-env/win32/win32_socket.h)
 
@@ -52,7 +50,6 @@ endif()
 # preprocessor branches inside a single file.
 
 list(APPEND STLINK_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/pthreads)
-list(APPEND STLINK_HEADERS src/stlink-env/pthreads/stlink_threads.h)
 
 if (WIN32)
     list(APPEND STLINK_SOURCES src/stlink-env/pthreads/stlink_threads_win32.c)
@@ -66,7 +63,6 @@ endif()
 # directory have no portable spelling.
 
 list(APPEND STLINK_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/fs)
-list(APPEND STLINK_HEADERS src/stlink-env/fs/stlink_fs.h)
 
 if (WIN32)
     list(APPEND STLINK_SOURCES src/stlink-env/fs/stlink_fs_win32.c)
@@ -118,30 +114,24 @@ endif()
 CHECK_INCLUDE_FILE(sys/mman.h STLINK_HAVE_SYS_MMAN_H)
 if (STLINK_HAVE_SYS_MMAN_H)
     list(APPEND STLINK_DEFINITIONS -DSTLINK_HAVE_SYS_MMAN_H)
-else ()
-    if (WIN32 OR MSVC OR MINGW)
-        list(APPEND STLINK_SOURCES src/stlink-env/win32/sys_mmap.c)
-        list(APPEND STLINK_HEADERS src/stlink-env/win32/sys_mmap.h)
-    endif()
+elseif (WIN32)
+    list(APPEND STLINK_SOURCES src/stlink-env/win32/sys_mmap.c)
+    list(APPEND STLINK_HEADERS src/stlink-env/win32/sys_mmap.h)
 endif()
 
 CHECK_INCLUDE_FILE(sys/time.h STLINK_HAVE_SYS_TIME_H)
 if (STLINK_HAVE_SYS_TIME_H)
     list(APPEND STLINK_DEFINITIONS -DSTLINK_HAVE_SYS_TIME_H)
-else ()
-    if (WIN32 OR MSVC OR MINGW)
-        list(APPEND STLINK_SOURCES src/stlink-env/win32/sys_time.c)
-        list(APPEND STLINK_HEADERS src/stlink-env/win32/sys_time.h)
-    endif()
+elseif (WIN32)
+    list(APPEND STLINK_SOURCES src/stlink-env/win32/sys_time.c)
+    list(APPEND STLINK_HEADERS src/stlink-env/win32/sys_time.h)
 endif()
 
 CHECK_INCLUDE_FILE(unistd.h STLINK_HAVE_UNISTD_H)
 if (STLINK_HAVE_UNISTD_H)
     list(APPEND STLINK_DEFINITIONS -DSTLINK_HAVE_UNISTD_H)
-else ()
-    if (WIN32 OR MSVC OR MINGW)
-        list(APPEND STLINK_HEADERS src/stlink-env/win32/unistd.h)
-    endif()
+elseif (WIN32)
+    list(APPEND STLINK_HEADERS src/stlink-env/win32/unistd.h)
 endif()
 
 
@@ -155,7 +145,6 @@ if (NOT WIN32)
         message(FATAL_ERROR "dirent.h not found! init_chipids can not be compiled for Unix/Linux.")
     endif()
 else () # WIN32
-    CHECK_INCLUDE_FILE(windows.h STLINK_HAVE_WINDOWS_H)
     message(STATUS "Windows platform detected. Using Windows API for init_chipids.")
     list(APPEND STLINK_DEFINITIONS -DSTLINK_HAVE_WINDOWS_H)
 endif()

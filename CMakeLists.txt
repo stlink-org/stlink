@@ -5,7 +5,6 @@
 cmake_minimum_required(VERSION 3.21)
 
 # Enable modern install destination normalization (fixes CMP0177 warning)
-cmake_policy(SET CMP0063 NEW)
 if(POLICY CMP0177)
     cmake_policy(SET CMP0177 NEW)
 endif()
@@ -105,43 +104,51 @@ configure_file("${PROJECT_SOURCE_DIR}/inc/version.h.in"
                "${CMAKE_BINARY_DIR}/inc/version.h")
 
 # Define source- and headerfiles for stlink library
-# Header files installed for applications, listed explicitly so that a new
-# header is only installed when added here. The platform-specific ones are
-# added by src/stlink-env/CMakeLists.txt.
-set(STLINK_LIB_HEADERS
+# Header files, each listed once in the group that says whether it is installed for applications
+# and where it is documented (doc/api), so that a new header is only installed when added here.
+# The Windows-specific ones are added by src/stlink-env/CMakeLists.txt.
+# Public API: installed and documented
+set(STLINK_API_HEADERS
     "${CMAKE_SOURCE_DIR}/inc/stlink.h"
     "${CMAKE_SOURCE_DIR}/inc/stlink_api.h"
     "${CMAKE_SOURCE_DIR}/inc/stlink_backend.h"
-    "${CMAKE_SOURCE_DIR}/inc/stlink_cmd.h"
     "${CMAKE_SOURCE_DIR}/inc/stlink_error.h"
-    "${CMAKE_SOURCE_DIR}/inc/stm32.h"
-    "${CMAKE_SOURCE_DIR}/inc/stm32_flash.h"
-    "${CMAKE_SOURCE_DIR}/inc/stm32_register.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-env/libusb_settings.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/calculate.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/chipid.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/flash_loader.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/helper.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/lib_md5.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/logging.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/map_file.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/md5.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/option_bytes.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/read_write.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/remote.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/sg_legacy.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/swo_trace.h"
-    "${CMAKE_SOURCE_DIR}/src/stlink-lib/usb.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/usb.h")
+# Included by the public headers: installed, not documented
+set(STLINK_INCLUDED_HEADERS
+    "${CMAKE_SOURCE_DIR}/inc/stlink_cmd.h"
+    "${CMAKE_SOURCE_DIR}/inc/stm32.h"
+    "${CMAKE_SOURCE_DIR}/inc/stm32_flash.h"
+    "${CMAKE_SOURCE_DIR}/inc/stm32_register.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-env/libusb_settings.h"
     "${CMAKE_BINARY_DIR}/inc/version.h")
-# Internal header files, not installed
+# Internal, but installed as by v1.9.0: documented with the internal functions
+set(STLINK_INTERNAL_HEADERS
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/calculate.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/lib_md5.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-lib/progress.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-env/fs/stlink_fs.h"
+    "${CMAKE_SOURCE_DIR}/src/stlink-env/pthreads/stlink_threads.h")
+# Internal, not installed: documented with the internal functions
 set(STLINK_LIB_PRIVATE_HEADERS
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/common_flash_internal.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_error_internal.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/stlink_hw.h"
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/target_internal.h")
-list(APPEND STLINK_HEADERS ${STLINK_LIB_HEADERS} ${STLINK_LIB_PRIVATE_HEADERS})
+list(APPEND STLINK_HEADERS ${STLINK_API_HEADERS} ${STLINK_INCLUDED_HEADERS} ${STLINK_INTERNAL_HEADERS}
+                           ${STLINK_LIB_PRIVATE_HEADERS})
 
 file(GLOB STLINK_LIB_SOURCES
     "${CMAKE_SOURCE_DIR}/src/stlink-lib/*.c")
@@ -198,44 +205,22 @@ if (MINGW OR CYGWIN)
     target_link_options(${STLINK_LIB_SHARED} PRIVATE "-Wl,--export-all-symbols")
 endif()
 
-# Link shared library using modern imported target
+# Link dependencies of the shared and the static library, using the modern imported target of
+# libusb (STLINK_THREAD_LIBRARY and STLINK_RT_LIBRARY are empty on Windows)
+set(STLINK_LIB_DEPENDENCIES libusb::libusb ${STLINK_THREAD_LIBRARY} ${STLINK_RT_LIBRARY} ${SSP_LIB})
 if (WIN32)
-    target_link_libraries(${STLINK_LIB_SHARED} 
-        libusb::libusb
-        ${STLINK_THREAD_LIBRARY}
-        ${SSP_LIB}
-        wsock32
-        ws2_32
-    )
-else ()
-    target_link_libraries(${STLINK_LIB_SHARED}
-        libusb::libusb
-        ${STLINK_THREAD_LIBRARY}
-        ${STLINK_RT_LIBRARY}
-        ${SSP_LIB}
-    )
+    list(APPEND STLINK_LIB_DEPENDENCIES wsock32 ws2_32)
 endif()
+target_link_libraries(${STLINK_LIB_SHARED} ${STLINK_LIB_DEPENDENCIES})
 
-# Installation rules for shared library (DLL vs. SO)
-if (MSVC)
-    # For MSVC:
-    # shared libraries (.dll) go to `bin`
-    # their Import Libraries (aka: ImpLibs; .lib files) go to `lib`
-    install(TARGETS ${STLINK_LIB_SHARED} EXPORT stlinkTargets
-            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-            LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            )
-else()
-    # For non-MSVC:
-    # shared libraries go to `lib`
-    # Archive destination is set to `lib` as failsafe
-    install(TARGETS ${STLINK_LIB_SHARED} EXPORT stlinkTargets
-            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            )
-endif()
+# Installation rules for shared library (DLL vs. SO):
+# shared libraries (.so, .dylib) go to `lib` (LIBRARY),
+# DLLs go to `bin` (RUNTIME), their import libraries (.lib, .dll.a) go to `lib` (ARCHIVE)
+install(TARGETS ${STLINK_LIB_SHARED} EXPORT stlinkTargets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        )
 
 
 ###
@@ -250,37 +235,13 @@ if (MSVC)
 endif()
 
 add_library(${STLINK_LIB_STATIC} STATIC ${STLINK_HEADERS} ${STLINK_SOURCES})
-
-set(STLINK_STATIC_VERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH})
 message(STATUS "STLINK_LIB_STATIC: ${STLINK_LIB_STATIC}")
-message(STATUS "VERSION: ${STLINK_STATIC_VERSION}")
-
-set_target_properties(${STLINK_LIB_STATIC} PROPERTIES
-                        SOVERSION ${PROJECT_VERSION_MAJOR}
-                        VERSION ${STLINK_STATIC_VERSION}
-                        OUTPUT_NAME ${STLINK_LIB_STATIC_OUTPUT_NAME}
-                        )
+set_target_properties(${STLINK_LIB_STATIC} PROPERTIES OUTPUT_NAME ${STLINK_LIB_STATIC_OUTPUT_NAME})
 
 # Header files of the installed library, for the exported target (see stlinkTargets.cmake)
 target_include_directories(${STLINK_LIB_STATIC} INTERFACE $<INSTALL_INTERFACE:${STLINK_INCLUDE_PATH}>)
 
-# Link static library using modern imported target
-if (WIN32)
-    target_link_libraries(${STLINK_LIB_STATIC}
-        libusb::libusb
-        ${STLINK_THREAD_LIBRARY}
-        ${SSP_LIB}
-        wsock32
-        ws2_32
-    )
-else ()
-    target_link_libraries(${STLINK_LIB_STATIC}
-        libusb::libusb
-        ${STLINK_THREAD_LIBRARY}
-        ${STLINK_RT_LIBRARY}
-        ${SSP_LIB}
-    )
-endif()
+target_link_libraries(${STLINK_LIB_STATIC} ${STLINK_LIB_DEPENDENCIES})
 
 install(TARGETS ${STLINK_LIB_STATIC} EXPORT stlinkTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
@@ -382,51 +343,15 @@ install(FILES "${CMAKE_BINARY_DIR}/cmake/stlinkConfig.cmake"
 # Build toolset executables
 ###
 
-# Set source files for tools
-# src/st-common: helpers shared by several tools, which are not part of the
-# library; compiled into each tool that uses them, like getopt below
-set(ST-INFO_SOURCES src/st-info/info.c src/st-common/cmdline.c)
-set(ST-TRACE_SOURCES src/st-trace/trace.c)
-set(ST-SERVER_SOURCES src/st-server/server.c src/st-common/cmdline.c)
-
-set(ST-FLASH_SOURCES
-    src/st-flash/flash.c
-    src/st-flash/flash_opts.c
-    src/st-common/cmdline.c
-    )
-
-set(ST-UTIL_SOURCES
-    src/st-util/gdb-remote.c
-    src/st-util/gdb-server.c
-    src/st-util/semihosting.c
-    src/st-common/cmdline.c
-    )
-
-if (WIN32 OR MSVC OR MINGW)
-    # Add getopt to sources
+# src/st-common: helpers shared by several tools, which are not part of the library, and on
+# Windows getopt. A static library, so that each tool links only what it uses.
+add_library(st-common STATIC src/st-common/cmdline.c)
+target_include_directories(st-common PUBLIC src/st-common)
+target_link_libraries(st-common PUBLIC libusb::libusb) # libusb.h, which usb.h of the library includes
+if (WIN32)
     include_directories(src/stlink-env/getopt)
-    list(APPEND ST-UTIL_SOURCES src/stlink-env/getopt/getopt.c)
-    list(APPEND ST-TRACE_SOURCES src/stlink-env/getopt/getopt.c)
-    list(APPEND ST-SERVER_SOURCES src/stlink-env/getopt/getopt.c)
+    target_sources(st-common PRIVATE src/stlink-env/getopt/getopt.c)
 endif()
-
-# Create tool executables
-add_executable(st-info ${ST-INFO_SOURCES})
-add_executable(st-trace ${ST-TRACE_SOURCES})
-add_executable(st-server ${ST-SERVER_SOURCES})
-add_executable(st-flash ${ST-FLASH_SOURCES})
-add_executable(st-util ${ST-UTIL_SOURCES})
-
-# Include directories containing header files
-target_include_directories(st-info PRIVATE src/st-info)
-target_include_directories(st-trace PRIVATE src/st-trace)
-target_include_directories(st-server PRIVATE src/st-server)
-target_include_directories(st-flash PRIVATE src/st-flash)
-target_include_directories(st-util PRIVATE src/st-util)
-target_include_directories(st-info PRIVATE src/st-common)  # shared helpers of the tools
-target_include_directories(st-server PRIVATE src/st-common)
-target_include_directories(st-flash PRIVATE src/st-common)
-target_include_directories(st-util PRIVATE src/st-common)
 
 # Platform-specific library linking
 if (WIN32)
@@ -437,18 +362,14 @@ endif()
 
 message(STATUS "STLINK_LIB_TO_LINK: ${STLINK_LIB_TO_LINK}")
 
-target_link_libraries(st-info PRIVATE ${STLINK_LIB_TO_LINK})
-target_link_libraries(st-trace PRIVATE ${STLINK_LIB_TO_LINK})
-target_link_libraries(st-server PRIVATE ${STLINK_LIB_TO_LINK})
-target_link_libraries(st-flash PRIVATE ${STLINK_LIB_TO_LINK})
-target_link_libraries(st-util PRIVATE ${STLINK_LIB_TO_LINK})
-
-# Install tools
-install(TARGETS st-info       RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS st-trace      RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS st-server     RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS st-flash      RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS st-util       RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
+# Create, link and install the tool executables: each from the source files of its directory
+foreach (tool st-info st-trace st-server st-flash st-util)
+    file(GLOB TOOL_SOURCES src/${tool}/*.c)
+    add_executable(${tool} ${TOOL_SOURCES})
+    target_include_directories(${tool} PRIVATE src/${tool})
+    target_link_libraries(${tool} PRIVATE st-common ${STLINK_LIB_TO_LINK})
+    install(TARGETS ${tool} RUNTIME_DEPENDENCY_SET stlink_deps DESTINATION ${CMAKE_INSTALL_BINDIR})
+endforeach ()
 if (WIN32)
     # Windows: adds the dependencies of the DLL to stlink_deps (installed for MSVC below) and
     # installs the DLL and its import library to bin as well. Elsewhere the shared library is

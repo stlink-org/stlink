@@ -2,34 +2,22 @@
 # Build package with binaries for Windows
 ###
 
+set -e # stop with an error if a step fails
+
 # Ensure the target distribution directory exists before copying
 mkdir -p build/Release/dist
 
-# i686 (32-bit)
-mkdir -p build-mingw-32
-cd build-mingw-32
-cmake -DTOOLCHAIN_PREFIX=i686-w64-mingw32 \
-      -DCMAKE_TOOLCHAIN_FILE=../cmake/modules/set_toolchain.cmake \
-      -DCMAKE_SYSTEM_PROCESSOR="i686" \
-      -DCMAKE_C_FLAGS="-D_WIN32" \
-      -DSTLINK_GENERATE_GUI=OFF \
-      ..
-make package
-sudo cp dist/*.zip ../build/Release/dist
-make clean
-cd ..
-
-
-# x86_64 (64-bit)
-mkdir -p build-mingw-64
-cd build-mingw-64
-cmake -DTOOLCHAIN_PREFIX=x86_64-w64-mingw32 \
-      -DCMAKE_TOOLCHAIN_FILE=../cmake/modules/set_toolchain.cmake \
-      -DCMAKE_SYSTEM_PROCESSOR="x86_64" \
-      -DCMAKE_C_FLAGS="-D_WIN32 -D_AMD64_" \
-      -DSTLINK_GENERATE_GUI=OFF \
-      ..
-make package
-sudo cp dist/*.zip ../build/Release/dist
-make clean
-cd ..
+# i686 (32-bit) and x86_64 (64-bit)
+for bits in 32 64; do
+    [ $bits = 32 ] && arch=i686 || arch=x86_64
+    mkdir -p build-mingw-$bits
+    cd build-mingw-$bits
+    cmake -DTOOLCHAIN_PREFIX=$arch-w64-mingw32 \
+          -DCMAKE_TOOLCHAIN_FILE=../cmake/modules/set_toolchain.cmake \
+          -DCMAKE_SYSTEM_PROCESSOR=$arch \
+          ..
+    make package
+    cp dist/*.zip ../build/Release/dist || sudo cp dist/*.zip ../build/Release/dist
+    make clean
+    cd ..
+done

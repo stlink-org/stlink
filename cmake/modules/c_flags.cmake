@@ -59,7 +59,7 @@ endif()
 
 # UNIX-based systems:
 
-if (NOT (WIN32 OR MSVC OR (MINGW AND EXISTS "/etc/debian_version")))
+if (NOT WIN32)
     add_cflag_if_supported("-fPIC") # Generate Position Independent Code
 endif()
 
