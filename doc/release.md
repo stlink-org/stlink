@@ -3,7 +3,7 @@ Release
 
 This document describes the necessary steps for developers to create a release:
 
-1. Update changelog (`CHANGELOG.md`, `cmake/packaging/deb/changelog` & `cmake/packaging/rpm/changelog`)
+1. Update changelog and release date in `CHANGELOG.md` (the changelogs of the .deb and .rpm packages are derived from it)
 2. Update `.version` with semantic version: `x.x.x`
 3. Update `README.md` with semantic version `x.x.x` in commits badge
 4. Update GitHub security policy (`SECURITY.md`)
