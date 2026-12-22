@@ -26,6 +26,9 @@ Example to read and write option bytes:
 ./st-flash --debug write option_bytes_dump.bin 0x1FFF7800
 ```
 
+`0x1FFF7800` is the address of the option bytes on e.g. STM32G0, G4 and L4; see the reference manual for other devices.
+On STM32G4 `st-flash write` also accepts `0x1FFFF800`, the only address up to v1.9.0. `st-flash --area=option` needs no address.
+
 ### st-flash: Secure flash on STM32L5/U3/U5 with TrustZone enabled
 
 When TrustZone is enabled (`FLASH_OPTR.TZEN = 1`), the secure part of the flash is accessed through the secure alias starting at `0x0C000000`. `st-flash` detects addresses within this range and then erases, writes and reads the flash through the secure flash registers using secure transfers:

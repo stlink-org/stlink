@@ -738,6 +738,18 @@ static void mock_close(stlink_t *sl) {
     (void) sl;
 }
 
+static uint64_t now_ms = 0; // clock of clock_gettime() and usleep()
+
+/**
+  * @brief  Replacement of usleep() of the C library: advances the clock of the test.
+  * @param  usec Time in microseconds
+  * @retval 0
+  */
+int usleep(useconds_t usec) {
+    now_ms += usec / 1000;
+    return (0);
+}
+
 /**
   * @brief  Replacement of clock_gettime() of the C library: a clock that
   *         advances by 1 ms with every call.
@@ -749,10 +761,9 @@ static void mock_close(stlink_t *sl) {
   *         library reads this clock. A wait loop of the library ends after as
   *         many polls as its timeout has milliseconds, without waiting for them
   *         (30 s for wait_flash_busy(), 60 s for the option bytes of STM32H7).
+  *         A mass erase (300 s) takes fewer polls: usleep() advances the clock as well.
   */
 int clock_gettime(clockid_t clock_id, struct timespec *tp) {
-    static uint64_t now_ms = 0;
-
     (void) clock_id;
     now_ms++;
     tp->tv_sec = (time_t) (now_ms / 1000);
@@ -2036,6 +2047,31 @@ static void check_option_family(void) {
 
 /**
   * @brief  Private Helper Function
+  *         st-flash write of the option bytes of STM32G4: the address of the reference manual
+  *         (0x1FFF7800) and the one of the chip descriptions (0x1FFFF800), no other one.
+  * @retval None
+  */
+static void check_g4_option_address(void) {
+    static const uint32_t ids[] = {STM32_CHIPID_G4_CAT2, STM32_CHIPID_G4_CAT3, STM32_CHIPID_G4_CAT4};
+    static const uint32_t addrs[] = {0x1fff7800U, 0x1ffff800U, 0x1fff7808U};
+    const uint8_t ob[4] = {0xaa, 0xf8, 0xef, 0xff};
+    char args[256];
+
+    write_file(tmp_path("ob_g4.bin"), ob, sizeof(ob));
+
+    for(uint32_t i = 0; i < 9; i++) {
+        CHECK(chip_setup(ids[i / 3], 128) != NULL);
+        mt.opt_reg = STM32_FLASH_Gx_OPTR;
+        open_from_chip = true;
+        snprintf(args, sizeof(args), "write %s %#x", tmp_path("ob_g4.bin"), addrs[i % 3]);
+        CHECK((run_st_flash(args) == 0) == (i % 3 < 2));
+        CHECK(mt.opt_reg_val == ((i % 3 < 2) ? 0xffeff8aaU : 0));
+        open_from_chip = false;
+    }
+}
+
+/**
+  * @brief  Private Helper Function
   *         Find a family of ob_families by its name.
   * @param  name Name of the family
   * @retval The family, NULL if there is none of this name
@@ -3269,7 +3305,22 @@ static void check_busy_timeouts(void) {
     CHECK(!find_last_reg_write(REG_L4_CR, &val) || !(val & (1U << STM32_FLASH_L4_CR_OBL_LAUNCH)));
     stlink_close(sl);
 
-    // mass erase: the status register cannot be read after the erase is started (no timeout there)
+    // mass erase: busy without end, longer than any mass erase takes
+    mock_setup();
+    sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
+    CHECK(sl != NULL);
+    if(sl == NULL) { return; }
+    mock_force_debug(sl);
+    mt.flag_reg = STM32_FLASH_L4_SR;
+    mt.flag_val = 1U << STM32_FLASH_L4_SR_BSY;
+    mt.flag_set_addr = REG_L4_CR;
+    stlink_clear_error(sl);
+    CHECK(stlink_erase_flash_mass(sl) == -1);
+    CHECK(stlink_last_error(sl) == STLINK_ERR_TIMEOUT);
+    CHECK(find_last_reg_write(REG_L4_CR, &val) && (val & (1U << STM32_FLASH_L4_CR_LOCK)));
+    stlink_close(sl);
+
+    // mass erase: the status register cannot be read after the erase is started
     mock_setup();
     sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
     CHECK(sl != NULL);
@@ -3279,6 +3330,40 @@ static void check_busy_timeouts(void) {
     mt.fail_read_skip = 1; // the wait before the erase passes
     CHECK(stlink_erase_flash_mass(sl) == -1);
     stlink_close(sl);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         stlink_erase_flash_mass() on STM32WB06/WB07/WB09: an error flag that
+  *         ends the mass erase command is an error.
+  * @retval None
+  */
+static void check_wb0_mass_erase(void) {
+    static const struct {
+        uint32_t irqraw;
+        int32_t ret;
+        enum stlink_error err;
+    } end[] = {
+        {STM32_FLASH_WB0_IRQ_CMDSTART | STM32_FLASH_WB0_IRQ_CMDDONE, 0, STLINK_ERR_NONE},
+        {STM32_FLASH_WB0_IRQ_ILLCMD, -1, STLINK_ERR_FLASH},
+        {STM32_FLASH_WB0_IRQ_CMDERR, -1, STLINK_ERR_FLASH},
+    };
+
+    for(uint32_t i = 0; i < sizeof(end) / sizeof(end[0]); i++) {
+        stlink_t *sl;
+
+        CHECK(chip_setup(STM32_CHIPID_WB06_WB07, 256 * 1024 / 4 - 1) != NULL);
+        sl = open_chip();
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        mt.flag_reg = STM32_FLASH_WB0_IRQRAW;
+        mt.flag_val = end[i].irqraw;
+        mt.flag_set_addr = STM32_FLASH_WB0_COMMAND;
+        stlink_clear_error(sl);
+        CHECK(stlink_erase_flash_mass(sl) == end[i].ret && stlink_last_error(sl) == end[i].err);
+        stlink_close(sl);
+    }
 }
 
 /**
@@ -3741,6 +3826,7 @@ int main(void) {
         run_guarded(name, check_option_family);
     }
 
+    run_guarded("st-flash write, option bytes of STM32G4", check_g4_option_address);
     run_guarded("option register FLASH_OPTR", check_option_register);
 
     for(f7_api = 0; f7_api < sizeof(f7_api_names) / sizeof(f7_api_names[0]); f7_api++) {
@@ -3771,6 +3857,7 @@ int main(void) {
     run_guarded("memories of chip descriptions", check_chip_memories);
     run_guarded("failed register reads", check_read_failures);
     run_guarded("busy flash controller", check_busy_timeouts);
+    run_guarded("STM32WB0 mass erase refused", check_wb0_mass_erase);
     run_guarded("failed start of the programming", check_failed_start);
     run_guarded("failed register read or unlock", check_failed_read_unlock);
     run_guarded("STM32G0/G4 bank mode not readable", check_gx_bank_mode_read);
@@ -3783,7 +3870,7 @@ int main(void) {
                            "tail.hex", "tail.bin", "pg0.bin", "ob_gap.hex", "ob.hex", "ob_tail.hex",
                            "ob_tail.bin", "ob_byte1.hex", "ob_short.bin", "ob_byte1.bin", "chk.bin",
                            "chk_bad.bin", "chk_end.bin", "fs.bin", "ob_rd.bin", "msg.hex", "msg.bin",
-                           "sram_img.bin"};
+                           "sram_img.bin", "ob_g4.bin"};
 
     for(uint32_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) { remove(tmp_path(files[i])); }
 

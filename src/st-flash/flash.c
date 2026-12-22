@@ -266,6 +266,12 @@ int32_t main(int32_t ac, char** av) {
         const stm32_addr_t option_base = stlink_get_option_base(sl);
         const uint32_t option_size = stlink_get_option_size(sl);
 
+        // STM32G4: the option bytes start at 0x1FFF7800 (RM0440), the library calls them by the
+        // address 0x1FFFF800 (option_base), which stays valid as well
+        if(stlink_get_flash_type(sl) == STM32_FLASH_TYPE_G4 && o.addr == 0x1fff7800) {
+            o.addr = option_base;
+        }
+
         if((o.addr >= flash_base) && (o.addr < flash_base + flash_size)) {
             if(o.format == FLASH_FORMAT_IHEX) {
                 err = stlink_mwrite_flash(sl, mem, size, o.addr, erase_type);

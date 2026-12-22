@@ -31,6 +31,10 @@
 // the slowest page/sector erase with some margin.
 #define FLASH_BUSY_TIMEOUT_MS 30000
 
+// Upper bound for a mass erase of any device: the longest one in the datasheets takes up to 48 s
+// (STM32F413/F423, 1.5 MB, 8 bit parallelism, DS11581 table 51)
+#define FLASH_MASS_ERASE_TIMEOUT_MS 300000
+
 /* --- Registers and bits of the flash controllers --- */
 
 // Value of read_flash_sr() for a status register that cannot be read or does not exist
@@ -1246,19 +1250,26 @@ void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
   *         Wait until the flash controller has finished a mass erase and report
   *         the progress.
   * @param  sl Pointer to the stlink context
-  * @retval 0 if the flash controller is idle, -1 if its status register cannot
-  *         be read
-  * @note   There is no timeout: the duration of a mass erase depends on the
-  *         device and its flash size. A status register that cannot be read
-  *         reads as busy (see read_flash_sr()) and ends the wait.
+  * @retval 0 if the flash controller is idle, -1 if it is still busy after
+  *         FLASH_MASS_ERASE_TIMEOUT_MS (logged, recorded as STLINK_ERR_TIMEOUT)
+  *         or if its status register cannot be read
+  * @note   A status register that cannot be read reads as busy (see
+  *         read_flash_sr()) and ends the wait.
   */
 static int32_t wait_flash_busy_progress(stlink_t *sl) {
+    uint32_t start = time_ms();
     int32_t i = 0;
     stlink_progress_event(sl, STLINK_PROGRESS_MASS_ERASE_START, false);
 
     while (is_flash_busy(sl)) {
         if(read_flash_sr(sl, BANK_1) == FLASH_SR_UNREADABLE) {
             ELOG("Failed to read the status of the flash controller\n");
+            return (-1);
+        }
+
+        if((uint32_t)(time_ms() - start) > FLASH_MASS_ERASE_TIMEOUT_MS) {
+            ELOG("Timeout while waiting for the end of the mass erase\n");
+            stlink_set_error(sl, STLINK_ERR_TIMEOUT);
             return (-1);
         }
 
@@ -1895,7 +1906,7 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
         if(sl->chip_id == STM32_CHIPID_WB06_WB07 || sl->chip_id == STM32_CHIPID_WB09) {
             stlink_write_debug32(sl, STM32_FLASH_WB0_IRQRAW, STM32_FLASH_WB0_IRQ_ALL);
             stlink_write_debug32(sl, STM32_FLASH_WB0_COMMAND, STM32_FLASH_WB0_CMD_MASS_ERASE);
-            err = wait_flash_busy_progress(sl);
+            err = wait_flash_busy_progress(sl) ? -1 : check_flash_error(sl); // an error flag ends the wait as well
         } else {
             // WB05 & WL3x do not support mass erase
             err = stlink_erase_flash_section(sl, sl->flash_base, sl->flash_size, false);

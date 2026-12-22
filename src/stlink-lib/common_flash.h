@@ -260,8 +260,7 @@ int32_t stlink_erase_flash_section(stlink_t *sl, stm32_addr_t base_addr, uint32_
  * WB05, WL3x). Progress is reported to the progress handler.
  *
  * @param sl device handle
- * @return   0 on success, -1 on error (errors of the mass erase command of
- *           STM32WB06/WB07/WB09 are not checked)
+ * @return   0 on success, -1 on error
  */
 STLINK_API
 int32_t stlink_erase_flash_mass(stlink_t *sl);
