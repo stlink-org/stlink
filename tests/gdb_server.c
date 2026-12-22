@@ -1020,12 +1020,13 @@ static void check_memory(void) {
     for(uint32_t i = 0; i <= 16; i++) {
         const uint32_t start = i % 4 + 4, len = (i < 16) ? i / 4 + 1 : 0x3001;
         const uint8_t before = dev->sram[start - 1], behind = dev->sram[start + len];
-        int32_t used = snprintf(packet, sizeof(packet), "M%x,%x:", SR_BASE + start, len);
+        char *digits;
         uint32_t wrong = 0;
 
-        for(uint32_t k = 0; k < len; k++) {
-            used += snprintf(packet + used, sizeof(packet) - (size_t) used, "%02x", (uint8_t) (0xc3 + i + k));
-        }
+        snprintf(packet, sizeof(packet), "M%x,%x:", SR_BASE + start, len);
+        digits = packet + strlen(packet);
+
+        for(uint32_t k = 0; k < len; k++) { snprintf(digits + 2 * k, 3, "%02x", (uint8_t) (0xc3 + i + k)); }
 
         REPLY(packet, "OK");
 
