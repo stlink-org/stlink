@@ -113,7 +113,8 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
  *
  * @param sl device handle
  * @param fl storage for the state of the flash loader, used by the next calls
- * @return   0 on success, -1 on error (e.g. target voltage too low, unknown device)
+ * @return   0 on success, -1 on error (e.g. the flash stays locked, target voltage
+ *           too low, unknown device)
  */
 STLINK_API
 int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
@@ -145,7 +146,9 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
  *
  * @param sl device handle
  * @param fl state from stlink_flashloader_start()
- * @return   0
+ * @return   0 on success, -1 if the flash of an STM32L0/L1 could not be locked
+ *           again because FLASH_PECR cannot be read (the interrupts and the DMA
+ *           state are restored in every case)
  */
 STLINK_API
 int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl);

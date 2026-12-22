@@ -786,11 +786,14 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     uint32_t num_half_pages = len / pagesize;
     uint32_t val;
     uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
-    bool use_loader = true;
+    bool use_loader = (fl->loader_addr != 0); // 0: stlink_flashloader_start() could not load it
     int32_t ret = 0;
 
     // enable half page write
-    stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+    if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+        return (-1);
+    }
+
     val |= (1 << STM32_FLASH_L1_FPRG);
     stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
     val |= (1 << STM32_FLASH_L1_PROG);
@@ -830,7 +833,10 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
     }
 
     // disable half page write
-    stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+    if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+        return (-1);
+    }
+
     val &= ~((1 << STM32_FLASH_L1_FPRG) | (1 << STM32_FLASH_L1_PROG));
     stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
     return (ret);
@@ -886,6 +892,9 @@ static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
     stlink_write_debug32(sl, cr_reg, x);
 }
 
+// Backup of an RCC register that could not be read (a backup holds DMA enable bits only)
+#define RCC_DMA_BKP_NONE UINT32_MAX
+
 /**
   * @brief  Disable the DMAs of the target and back up their enable bits, or
   *         restore the enable bits from the backup.
@@ -897,6 +906,9 @@ static void set_flash_cr_pg(stlink_t *sl, uint32_t bank) {
   *         allocates it, so it holds the backup of the first RCC register only.
   *         The backup of the further registers (STM32U5: AHB3ENR) is kept in
   *         stlink_t::rcc_dma_bkp_ext, which the library allocates.
+  * @note   A register that cannot be read is not changed. Its backup is marked
+  *         as missing (RCC_DMA_BKP_NONE), and nothing is restored from it: the
+  *         backup would be an undefined value or the one of an earlier start.
   */
 static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
     uint32_t rcc[RCC_DMA_BKP_COUNT_MAX] = {0};
@@ -979,7 +991,11 @@ static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
     for (uint8_t i = 0; i < rcc_count && i < RCC_DMA_BKP_COUNT_MAX; i++) {
         uint32_t *bkp = (i == 0) ? &fl->rcc_dma_bkp : &sl->rcc_dma_bkp_ext[i - 1];
 
-        if(!stlink_read_debug32(sl, rcc[i], &value)) {
+        if(bckpRstr && *bkp == RCC_DMA_BKP_NONE) { continue; }
+
+        if(stlink_read_debug32(sl, rcc[i], &value)) {
+            if(!bckpRstr) { *bkp = RCC_DMA_BKP_NONE; }
+        } else {
             if(bckpRstr) {
                 value = (value & (~rcc_dma_mask[i])) | *bkp;
             } else {
@@ -991,6 +1007,16 @@ static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr) {
     }
 }
 
+/**
+  * @brief  Prepare the flash for programming.
+  * @param  sl Pointer to the stlink context
+  * @param  fl Receives the state of the flash loader
+  * @retval 0 on success, -1 on error
+  * @note   If the flash cannot be unlocked (unlock_flash_if()) or, on
+  *         STM32L0/L1, FLASH_PECR cannot be read, -1 is returned and the
+  *         programming mode is not set. The caller ends a failed start with
+  *         stlink_flashloader_stop() as well.
+  */
 int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
     // disable DMA
     set_dma_state(sl, fl, 0);
@@ -1014,7 +1040,9 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
             return (-1);
         }
 
-        unlock_flash_if(sl); // first unlock the cr
+        if(unlock_flash_if(sl)) { // first unlock the cr
+            return (-1);
+        }
 
         int32_t voltage;
         if(!(sl->version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) {
@@ -1065,7 +1093,11 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
             ELOG("WDW bit not clear\n");
             return -1;
         }
-        unlock_flash_if(sl);         // unlock the flash control register
+
+        if(unlock_flash_if(sl)) { // unlock the flash control register
+            return (-1);
+        }
+
         set_flash_cr_pg(sl, BANK_1); // set PG 'allow programming' bit
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL ||
                sl->flash_type == STM32_FLASH_TYPE_G0 ||
@@ -1074,7 +1106,10 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
                sl->flash_type == STM32_FLASH_TYPE_C0) {
         ILOG("Starting Flash write for WB/WL/G0/G4/C0/C5\n");
 
-        unlock_flash_if(sl);         // unlock flash if necessary
+        if(unlock_flash_if(sl)) { // unlock flash if necessary
+            return (-1);
+        }
+
         set_flash_cr_pg(sl, BANK_1); // set PG 'allow programming' bit
     } else if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
         ILOG("Starting Flash write for L0\n");
@@ -1087,7 +1122,10 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
         stlink_write_debug32(sl, flash_regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY2);
 
         // check pecr.pelock is cleared
-        stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+            return (-1);
+        }
+
         if(val & (1 << 0)) {
             ELOG("pecr.pelock not clear\n");
             return (-1);
@@ -1098,7 +1136,10 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
         stlink_write_debug32(sl, flash_regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY2);
 
         // check pecr.prglock is cleared
-        stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+            return (-1);
+        }
+
         if(val & (1 << 1)) {
             ELOG("pecr.prglock not clear\n");
             return (-1);
@@ -1106,8 +1147,9 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
 
         /* Flash loader initialisation */
         if(stlink_flash_loader_init(sl, fl) == -1) {
-            // L0/L1 have fallback to soft write
+            // L0/L1 have fallback to soft write, see stm32l1_write_half_pages()
             WLOG("stlink_flash_loader_init() == -1\n");
+            fl->loader_addr = 0;
         }
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB0) {
         ILOG("Starting Flash write for WB0\n");
@@ -1127,7 +1169,9 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
         }
 
         // unlock flash
-        unlock_flash_if(sl);
+        if(unlock_flash_if(sl)) {
+            return (-1);
+        }
 
         // set programming mode
         set_flash_cr_pg(sl, BANK_1);
@@ -1137,7 +1181,10 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
         ILOG("Starting Flash write for H7\n");
 
-        unlock_flash_if(sl);         // unlock the cr
+        if(unlock_flash_if(sl)) { // unlock the cr
+            return (-1);
+        }
+
         set_flash_cr_pg(sl, BANK_1); // set programming mode
         if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
             set_flash_cr_pg(sl, BANK_2);
@@ -1173,6 +1220,9 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
   *         STLINK_ERR_PARAM: the STM32F0/F1/F3 path stepped through the data
   *         by pages and never ended, the progress output of other families
   *         divided by it.
+  * @note   STM32F0/F1/F3 lock the flash after every page. If it cannot be
+  *         unlocked for the next one (unlock_flash_if()), -1 is returned and
+  *         the flash loader is not run.
   */
 int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     uint32_t off;
@@ -1311,7 +1361,9 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             uint32_t size = len - off > sl->flash_pgsz ? sl->flash_pgsz : len - off;
 
             // unlock and set programming mode
-            unlock_flash_if(sl);
+            if(unlock_flash_if(sl)) {
+                return (-1);
+            }
 
             DLOG("Finished unlocking flash, running loader!\n");
 
@@ -1426,8 +1478,19 @@ static void stlink_l4_sync_pempty(stlink_t *sl) {
     }
 }
 
+/**
+  * @brief  Finish programming: clear the programming bit, lock the flash,
+  *         unmask the interrupts and restore the DMA state.
+  * @param  sl Pointer to the stlink context
+  * @param  fl State from stlink_flashloader_start()
+  * @retval 0 on success, -1 if FLASH_PECR of an STM32L0/L1 cannot be read
+  * @note   STM32L0/L1: the lock bits are set in the value read from FLASH_PECR.
+  *         Without that value nothing is written to the register; the
+  *         interrupts and the DMA state are restored in every case.
+  */
 int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
     uint32_t dhcsr;
+    int32_t ret = 0;
 
     if(sl->flash_type == STM32_FLASH_TYPE_L4) {
         stlink_l4_sync_pempty(sl);
@@ -1459,10 +1522,13 @@ int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
         uint32_t val;
         uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
 
-        // reset lock bits
-        stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
-        val |= (1 << 0) | (1 << 1) | (1 << 2);
-        stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
+        // reset lock bits; without the current value of FLASH_PECR nothing is written to it
+        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+            ret = -1;
+        } else {
+            val |= (1 << 0) | (1 << 1) | (1 << 2);
+            stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
+        }
     }
 
     // enable interrupt
@@ -1474,5 +1540,5 @@ int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
     // restore DMA state
     set_dma_state(sl, fl, 1);
 
-    return (0);
+    return (ret);
 }

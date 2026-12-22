@@ -539,10 +539,14 @@ int32_t stlink_load_device_params(stlink_t *sl) {
         }
     }
 
-    // L4+ in single-bank mode reads the flash 128 bits wide and has 8 KB pages
-    if((sl->chip_id == STM32_CHIPID_L4Rx || sl->chip_id == STM32_CHIPID_L4PX) &&
-        !calculate_L4_dualbank(sl)) {
-        sl->flash_pgsz <<= 1;
+    // L4+ in single-bank mode reads the flash 128 bits wide and has 8 KB pages; without the
+    // option register the page size of the chip description stays
+    if(sl->chip_id == STM32_CHIPID_L4Rx || sl->chip_id == STM32_CHIPID_L4PX) {
+        bool dual_bank;
+
+        if(calculate_L4_dualbank(sl, &dual_bank) == 0 && !dual_bank) {
+            sl->flash_pgsz <<= 1;
+        }
     }
 
     // L5 in dual-bank mode has 2 KB pages: DBANK (bit 22) with 512 KB, DB256K (bit 21) with

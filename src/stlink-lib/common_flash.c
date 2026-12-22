@@ -33,49 +33,38 @@
 // the slowest page/sector erase with some margin.
 #define FLASH_BUSY_TIMEOUT_MS 30000
 
-/*
- * STM32G0/G4: return true if the device is currently operated as dual-bank.
- * - G0B1/G0C1 (RM0444): 512 KB devices are always dual-bank, 256 KB devices
- *   only when FLASH_OPTR.DUAL_BANK is set, 128 KB devices are single-bank.
- * - G4 Cat.3 (RM0440): dual-bank only when FLASH_OPTR.DBANK is set.
- * - G4 Cat.2 and Cat.4 are always single-bank (no BKER/MER2 bits).
- */
-static bool stlink_gx_dual_bank(stlink_t *sl) {
-    uint32_t optr = 0;
+/**
+  * @brief  Private Helper Function
+  *         STM32G0/G4: tell whether the device is operated in dual-bank mode.
+  * @param  sl        Pointer to the stlink context
+  * @param  dual_bank Receives true in dual-bank mode
+  * @retval 0 on success, -1 if FLASH_OPTR cannot be read (logged)
+  * @note   - G0B1/G0C1 (RM0444): 512 KB devices are always dual-bank, 256 KB
+  *           devices only when FLASH_OPTR.DUAL_BANK is set, 128 KB devices are
+  *           single-bank.
+  *         - G4 Cat.3 (RM0440): dual-bank only when FLASH_OPTR.DBANK is set.
+  *         - G4 Cat.2 and Cat.4 are always single-bank (no BKER/MER2 bits).
+  */
+static int32_t get_gx_dual_bank(stlink_t *sl, bool *dual_bank) {
+    uint32_t optr_bit, optr;
 
-    if(sl->flash_type == STM32_FLASH_TYPE_G0) {
-        if(!(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) || sl->flash_size < 256 * 1024) {
-            return false;
-        }
-        if(sl->flash_size > 256 * 1024) {
-            return true;
-        }
-        stlink_read_debug32(sl, STM32_FLASH_Gx_OPTR, &optr);
-        return (optr >> STM32_FLASH_G0_OPTR_DUAL_BANK) & 1u;
+    if(sl->flash_type == STM32_FLASH_TYPE_G0 && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK) &&
+       sl->flash_size == 256 * 1024) {
+        optr_bit = STM32_FLASH_G0_OPTR_DUAL_BANK;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_G4 && sl->chip_id == STM32_CHIPID_G4_CAT3) {
+        optr_bit = STM32_FLASH_G4_OPTR_DBANK;
+    } else {
+        *dual_bank = (sl->flash_type == STM32_FLASH_TYPE_G0 && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK) &&
+                      sl->flash_size > 256 * 1024);
+        return (0);
     }
 
-    if(sl->flash_type == STM32_FLASH_TYPE_G4 && sl->chip_id == STM32_CHIPID_G4_CAT3) {
-        stlink_read_debug32(sl, STM32_FLASH_Gx_OPTR, &optr);
-        return (optr >> STM32_FLASH_G4_OPTR_DBANK) & 1u;
+    if(read_flash_reg(sl, STM32_FLASH_Gx_OPTR, &optr)) {
+        return (-1);
     }
 
-    return false;
-}
-
-/*
- * STM32G0B1/G0C1 (RM0444): return true if the two flash banks are swapped in
- * the memory map, i.e. physical bank 2 is mapped at the start of the flash and
- * physical bank 1 behind it. FLASH_OPTR.nSWAP_BANK is active low, so the banks
- * are swapped when the bit reads 0 (the opposite polarity of SWAP_BANK on H5).
- * Only meaningful in dual-bank mode, callers must check stlink_gx_dual_bank().
- */
-static bool stlink_g0_bank_swapped(stlink_t *sl) {
-    uint32_t optr;
-
-    if(stlink_read_debug32(sl, STM32_FLASH_Gx_OPTR, &optr)) {
-        return false; // keep the default (unswapped) mapping if OPTR is unreadable
-    }
-    return !((optr >> STM32_FLASH_G0_OPTR_NSWAP_BANK) & 1u);
+    *dual_bank = (optr >> optr_bit) & 1u;
+    return (0);
 }
 
 uint32_t get_stm32l0_flash_base(stlink_t *sl) {
@@ -430,6 +419,26 @@ uint32_t read_flash_cr(stlink_t *sl, uint32_t bank) {
     DLOG("CR:0x%x\n", res);
 #endif
     return (res);
+}
+
+/**
+  * @brief  Read a register of the flash controller whose value is modified and
+  *         written back.
+  * @param  sl  Pointer to the stlink context
+  * @param  reg Address of the register
+  * @param  val Receives the value
+  * @retval 0 on success, -1 if the register cannot be read (logged)
+  * @note   The callers write nothing after a failed read: the value would be
+  *         undefined or the one of an earlier read, and the same registers hold
+  *         the bits that select and start an operation.
+  */
+int32_t read_flash_reg(stlink_t *sl, uint32_t reg, uint32_t *val) {
+    if(stlink_read_debug32(sl, reg, val)) {
+        ELOG("Failed to read the flash register %#010x\n", reg);
+        return (-1);
+    }
+
+    return (0);
 }
 
 void lock_flash(stlink_t *sl) {
@@ -1406,6 +1415,8 @@ void clear_flash_cr_pg(stlink_t *sl, uint32_t bank) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
         cr_reg = STM32_FLASH_C5_CR;
         bit = STM32_FLASH_C5_CR_PG;
+    } else if(sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
+        cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
     } else {
         cr_reg = FLASH_CR;
     }
@@ -1484,7 +1495,15 @@ static inline void write_flash_cr_snb(stlink_t *sl, uint32_t n, uint32_t bank) {
     stlink_write_debug32(sl, cr_reg, x);
 }
 
-static void set_flash_cr_per(stlink_t *sl, uint32_t bank) {
+/**
+  * @brief  Private Helper Function
+  *         Set the page erase bit (PER) in the flash control register.
+  * @param  sl   Pointer to the stlink context
+  * @param  bank BANK_1 or BANK_2
+  * @retval 0 on success, -1 if the register cannot be read (logged); nothing is
+  *         written then
+  */
+static int32_t set_flash_cr_per(stlink_t *sl, uint32_t bank) {
     uint32_t cr_reg, val;
     uint32_t per_shift = FLASH_CR_PER;
 
@@ -1505,9 +1524,13 @@ static void set_flash_cr_per(stlink_t *sl, uint32_t bank) {
         cr_reg = (bank == BANK_1) ? FLASH_CR : FLASH_CR2;
     }
 
-    stlink_read_debug32(sl, cr_reg, &val);
+    if(read_flash_reg(sl, cr_reg, &val)) {
+        return (-1);
+    }
+
     val |= (1 << per_shift);
     stlink_write_debug32(sl, cr_reg, val);
+    return (0);
 }
 
 static void clear_flash_cr_per(stlink_t *sl, uint32_t bank) {
@@ -1551,7 +1574,15 @@ static inline void write_flash_cr_bker_pnb(stlink_t *sl, uint32_t n) {
     stlink_write_debug32(sl, STM32_FLASH_L4_CR, x);
 }
 
-static void set_flash_cr_strt(stlink_t *sl, uint32_t bank) {
+/**
+  * @brief  Private Helper Function
+  *         Set the start bit of an operation in the flash control register.
+  * @param  sl   Pointer to the stlink context
+  * @param  bank BANK_1 or BANK_2
+  * @retval 0 on success, -1 if the register cannot be read (logged); nothing is
+  *         written then, the operation has not been started
+  */
+static int32_t set_flash_cr_strt(stlink_t *sl, uint32_t bank) {
     uint32_t val, cr_reg, cr_strt;
 
     if(sl->flash_type == STM32_FLASH_TYPE_C0) {
@@ -1591,13 +1622,27 @@ static void set_flash_cr_strt(stlink_t *sl, uint32_t bank) {
         cr_strt = (1 << FLASH_CR_STRT);
     }
 
-    stlink_read_debug32(sl, cr_reg, &val);
+    if(read_flash_reg(sl, cr_reg, &val)) {
+        return (-1);
+    }
+
     val |= cr_strt;
     stlink_write_debug32(sl, cr_reg, val);
+    return (0);
 }
 
-static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
+/**
+  * @brief  Private Helper Function
+  *         Set or clear the mass erase bits in the flash control register.
+  * @param  sl   Pointer to the stlink context
+  * @param  v    true: set, false: clear
+  * @param  bank BANK_1 or BANK_2
+  * @retval 0 on success, -1 if the control register or the bank mode of
+  *         STM32G0/G4 (FLASH_OPTR) cannot be read; nothing is written then
+  */
+static int32_t set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
     uint32_t val, cr_reg, cr_mer, cr_pg;
+    bool dual_bank;
 
     if(sl->flash_type == STM32_FLASH_TYPE_C0) {
         cr_reg = STM32_FLASH_C0_CR;
@@ -1624,7 +1669,12 @@ static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
                sl->flash_type == STM32_FLASH_TYPE_G4) {
         cr_reg = STM32_FLASH_Gx_CR;
         cr_mer = (1 << STM32_FLASH_Gx_CR_MER1);
-        if(stlink_gx_dual_bank(sl)) {
+
+        if(get_gx_dual_bank(sl, &dual_bank)) {
+            return (-1);
+        }
+
+        if(dual_bank) {
             cr_mer |= (1 << STM32_FLASH_Gx_CR_MER2);
         }
         cr_pg = (1 << FLASH_CR_PG);
@@ -1659,7 +1709,9 @@ static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
         cr_pg = (1 << FLASH_CR_PG);
     }
 
-    stlink_read_debug32(sl, cr_reg, &val);
+    if(read_flash_reg(sl, cr_reg, &val)) {
+        return (-1);
+    }
 
     if(val & cr_pg) {
         // STM32F030 will drop MER bit if PG was set
@@ -1674,18 +1726,7 @@ static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
     }
 
     stlink_write_debug32(sl, cr_reg, val);
-}
-
-/*
- * Read the STM32H5 SWAP_BANK option bit. When set, the two physical banks are
- * mapped swapped in the address space; the BKSEL erase selector targets the
- * physical bank and ignores SWAP_BANK (RM0481), so the sector erase below has
- * to invert BKSEL to match a logical address.
- */
-static bool stlink_h5_bank_swapped(stlink_t *sl) {
-    uint32_t optsr = 0;
-    stlink_read_debug32(sl, STM32_FLASH_H5_OPTSR_CUR, &optsr);
-    return (optsr >> STM32_FLASH_H5_OPTSR_SWAP_BANK) & 1u;
+    return (0);
 }
 
 /**
@@ -1697,6 +1738,11 @@ static bool stlink_h5_bank_swapped(stlink_t *sl) {
   * @note   A page size of 0 (stlink_t::flash_pgsz) is rejected as
   *         STLINK_ERR_PARAM before the flash is accessed: the page numbers
   *         below are offsets divided by the page size, a division by 0.
+  * @note   If the flash cannot be unlocked (unlock_flash_if()) or a register
+  *         whose value is written back or that holds the bank mode cannot be
+  *         read (read_flash_reg()), -1 is returned and nothing more is written:
+  *         no erase is started on a locked flash or with an undefined page or
+  *         bank selection.
   */
 int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
     int32_t ret = 0; // result of the wait for the erase operation
@@ -1719,14 +1765,20 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
        sl->flash_type == STM32_FLASH_TYPE_F7 ||
        sl->flash_type == STM32_FLASH_TYPE_L4) {
         // unlock if locked
-        unlock_flash_if(sl);
+        if(unlock_flash_if(sl)) {
+            return (-1);
+        }
 
         // select the page to erase
 
         // STM32L4
         if(sl->flash_type == STM32_FLASH_TYPE_L4) {
             // calculate the actual bank+page from the address
-            uint32_t page = calculate_L4_page(sl, flashaddr);
+            uint32_t page;
+
+            if(calculate_L4_device_page(sl, flashaddr, &page)) {
+                return (-1);
+            }
 
             DLOG("EraseFlash - Page:0x%x Size:0x%x\n", page,
                  stlink_calculate_pagesize(sl, flashaddr));
@@ -1766,7 +1818,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             write_flash_cr_snb(sl, sector, BANK_1);
         }
 
-        set_flash_cr_strt(sl, BANK_1);     // start erase operation
+        if(set_flash_cr_strt(sl, BANK_1)) { // start erase operation
+            return (-1);
+        }
+
         ret = wait_flash_busy_checked(sl); // wait for completion
         lock_flash(sl);                    // TODO: fails to program if this is in
 #if DEBUG_FLASH
@@ -1781,7 +1836,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
 
         // check if the locks are set
-        stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+            return (-1);
+        }
 
         if((val & (1 << 0)) || (val & (1 << 1))) {
             // disable pecr protection
@@ -1789,7 +1846,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             stlink_write_debug32(sl, flash_regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY2);
 
             // check pecr.pelock is cleared
-            stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+            if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+                return (-1);
+            }
 
             if(val & (1 << 0)) {
                 WLOG("pecr.pelock not clear (%#x)\n", val);
@@ -1801,7 +1860,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             stlink_write_debug32(sl, flash_regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY2);
 
             // check pecr.prglock is cleared
-            stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+            if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+                return (-1);
+            }
 
             if(val & (1 << 1)) {
                 WLOG("pecr.prglock not clear (%#x)\n", val);
@@ -1824,7 +1885,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         ret = wait_flash_busy_checked(sl);
 
         // reset lock bits
-        stlink_read_debug32(sl, flash_regs_base + FLASH_PECR_OFF, &val);
+        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+            return (-1);
+        }
+
         val |= (1 << 0) | (1 << 1) | (1 << 2);
         stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
     } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
@@ -1836,12 +1900,16 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
                sl->flash_type == STM32_FLASH_TYPE_C0 ||
                sl->flash_type == STM32_FLASH_TYPE_C5) {
         uint32_t val;
-        unlock_flash_if(sl);
+
+        if(unlock_flash_if(sl)) {
+            return (-1);
+        }
 
         // STM32G0/G4 set PER together with PNB/BKER in a single write below (as
         // the ST HAL does): on G0, setting PER already sets CFGBSY (RM0444).
-        if(sl->flash_type != STM32_FLASH_TYPE_G0 && sl->flash_type != STM32_FLASH_TYPE_G4) {
-            set_flash_cr_per(sl, BANK_1); // set the 'enable Flash erase' bit
+        if(sl->flash_type != STM32_FLASH_TYPE_G0 && sl->flash_type != STM32_FLASH_TYPE_G4 &&
+           set_flash_cr_per(sl, BANK_1)) { // set the 'enable Flash erase' bit
+            return (-1);
         }
 
         // set the page to erase
@@ -1856,16 +1924,27 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             uint32_t pnb_mask = (1u << pnb_len) - 1;
             uint32_t bker_bit = is_g0 ? STM32_FLASH_G0_CR_BKER : STM32_FLASH_G4_CR_BKER;
             uint32_t offset = flashaddr - STM32_FLASH_BASE;
-            bool dual_bank = stlink_gx_dual_bank(sl);
+            bool dual_bank;
+            uint32_t optr = 1u << STM32_FLASH_G0_OPTR_NSWAP_BANK; // not swapped
+
+            if(get_gx_dual_bank(sl, &dual_bank)) {
+                return (-1);
+            }
+
             bool upper_half = dual_bank && (offset >= sl->flash_size / 2);
 
             // The page number follows the logical memory mapping, whereas BKER
             // selects the *physical* bank. On G0B1/G0C1 the banks are swapped in the
-            // memory map when FLASH_OPTR.nSWAP_BANK is cleared, so the upper half of
-            // the address range then belongs to physical bank 1 (and vice versa).
+            // memory map when FLASH_OPTR.nSWAP_BANK is cleared (active low, the opposite
+            // polarity of SWAP_BANK on H5), so the upper half of the address range then
+            // belongs to physical bank 1 (and vice versa).
             // Same rule as for H5/C5 below; see also ST community thread
             // "STM32G0 erasing bank2" and apache/nuttx#20081.
-            bool swap_bank = dual_bank && is_g0 && stlink_g0_bank_swapped(sl);
+            if(dual_bank && is_g0 && read_flash_reg(sl, STM32_FLASH_Gx_OPTR, &optr)) {
+                return (-1);
+            }
+
+            bool swap_bank = !((optr >> STM32_FLASH_G0_OPTR_NSWAP_BANK) & 1u);
             bool bank2 = (upper_half != swap_bank);
 
             // In dual-bank mode PNB is the page number *inside* the bank
@@ -1878,7 +1957,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             DLOG("Page erase at %#x: physical bank %u, page %u%s\n", flashaddr,
                  bank2 ? 2u : 1u, flash_page, swap_bank ? " (banks swapped)" : "");
 
-            stlink_read_debug32(sl, STM32_FLASH_Gx_CR, &val);
+            if(read_flash_reg(sl, STM32_FLASH_Gx_CR, &val)) {
+                return (-1);
+            }
 
             // Sec. 3.3.8 - PGSERR: PG, FSTPG and MER1/MER2 are not cleared by
             // hardware when PER is set (RM0444/RM0440, applies to both G0 and G4).
@@ -1909,7 +1990,11 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             // (secure pages are erased through the secure alias and FLASH_SECCR, same bit layout)
             uint32_t flash_page;
             uint32_t offset = flashaddr - sl->flash_base;
-            stlink_read_debug32(sl, get_stm32l5_u3_u5_flash_cr(sl), &val);
+
+            if(read_flash_reg(sl, get_stm32l5_u3_u5_flash_cr(sl), &val)) {
+                return (-1);
+            }
+
             // 4k pages mean two banks on U3 only: an L5 with 4k pages is in single-bank mode,
             // where NSBKER has to stay cleared and the pages are counted through (RM0438)
             if((sl->flash_pgsz == 0x800 || sl->flash_pgsz == 0x2000 ||
@@ -1934,7 +2019,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             // STM32WL
         } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
             uint32_t flash_page = ((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz);
-            stlink_read_debug32(sl, STM32_FLASH_WB_CR, &val);
+
+            if(read_flash_reg(sl, STM32_FLASH_WB_CR, &val)) {
+                return (-1);
+            }
 
             // sec 3.10.5 - PNB[7:0] is offset by 3.
             val &= ~(0xFF << 3); // Clear previously set page number (if any)
@@ -1945,7 +2033,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             // STM32C0
         } else if(sl->flash_type == STM32_FLASH_TYPE_C0) {
             uint32_t flash_page = ((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz);
-            stlink_read_debug32(sl, STM32_FLASH_C0_CR, &val);
+
+            if(read_flash_reg(sl, STM32_FLASH_C0_CR, &val)) {
+                return (-1);
+            }
 
             val &= ~(STM32_FLASH_C0_CR_PNB_MASK << STM32_FLASH_C0_CR_PNB);
             val |= ((flash_page & STM32_FLASH_C0_CR_PNB_MASK) << STM32_FLASH_C0_CR_PNB);
@@ -1958,8 +2049,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             // In dual-bank mode, bank 2 base = flash_base + flash_size/2. Half-size
             // devices can instead use one bank, with PNB spanning the whole flash.
             uint32_t flash_page, optsr = 0;
-            stlink_read_debug32(sl, STM32_FLASH_C5_CR, &val);
-            stlink_read_debug32(sl, STM32_FLASH_C5_OPTSR_CUR, &optsr);
+
+            if(read_flash_reg(sl, STM32_FLASH_C5_CR, &val) || read_flash_reg(sl, STM32_FLASH_C5_OPTSR_CUR, &optsr)) {
+                return (-1);
+            }
 
             bool upper_half = (flashaddr - STM32_FLASH_BASE) >= sl->flash_size / 2;
             bool single_bank = (optsr >> STM32_FLASH_C5_OPTSR_CUR_SINGLE_BANK) & 1u;
@@ -1988,7 +2081,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             stlink_write_debug32(sl, STM32_FLASH_C5_CR, val);
         }
 
-        set_flash_cr_strt(sl, BANK_1);     // set the 'start operation' bit
+        if(set_flash_cr_strt(sl, BANK_1)) { // set the 'start operation' bit
+            return (-1);
+        }
+
         ret = wait_flash_busy_checked(sl); // wait for the 'busy' bit to clear
         clear_flash_cr_per(sl, BANK_1);    // clear the 'enable page erase' bit
         lock_flash(sl);
@@ -1998,7 +2094,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         // STM32H5: sector erase via NSCR. SNB selects the 8 KiB sector within the
         // bank, BKSEL the bank. Each bank holds half of the flash: up to 128
         // sectors on H56x/H57x (RM0481), up to 256 on the 4 MB H5Ex/H5Fx parts.
-        uint32_t val, flash_page;
+        uint32_t val, optsr, flash_page;
         uint32_t bank_size = sl->flash_size / 2;
         uint32_t sectors_per_bank = bank_size / sl->flash_pgsz;
         bool upper_half = (flashaddr - STM32_FLASH_BASE) >= bank_size;
@@ -2016,14 +2112,21 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             return (-1);
         }
 
-        unlock_flash_if(sl);
+        if(unlock_flash_if(sl)) {
+            return (-1);
+        }
+
         clear_flash_error(sl); // clear stale NSSR flags through NSCCR
 
-        // BKSEL selects the physical bank and ignores the SWAP_BANK option, so
-        // invert it against the logical address when the banks are swapped (RM0481).
-        bool swap_bank = stlink_h5_bank_swapped(sl);
+        // With the SWAP_BANK option bit set the two physical banks are mapped swapped in the
+        // address space. BKSEL selects the physical bank and ignores SWAP_BANK, so invert it
+        // against the logical address when the banks are swapped (RM0481).
+        if(read_flash_reg(sl, STM32_FLASH_H5_OPTSR_CUR, &optsr) || read_flash_reg(sl, STM32_FLASH_H5_NSCR, &val)) {
+            return (-1);
+        }
 
-        stlink_read_debug32(sl, STM32_FLASH_H5_NSCR, &val);
+        bool swap_bank = (optsr >> STM32_FLASH_H5_OPTSR_SWAP_BANK) & 1u;
+
         val &= ~(STM32_FLASH_H5_NSCR_SNB_MASK | (1u << STM32_FLASH_H5_NSCR_BKSEL) |
                  (1u << STM32_FLASH_H5_NSCR_MER) | (1u << STM32_FLASH_H5_NSCR_PG));
         if(upper_half != swap_bank) {
@@ -2032,10 +2135,16 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         val |= (1u << STM32_FLASH_H5_NSCR_SER) | (flash_page << STM32_FLASH_H5_NSCR_SNB);
         stlink_write_debug32(sl, STM32_FLASH_H5_NSCR, val);
 
-        set_flash_cr_strt(sl, BANK_1); // start the sector erase
+        if(set_flash_cr_strt(sl, BANK_1)) { // start the sector erase
+            return (-1);
+        }
+
         ret = wait_flash_busy_checked(sl);
 
-        stlink_read_debug32(sl, STM32_FLASH_H5_NSCR, &val);
+        if(read_flash_reg(sl, STM32_FLASH_H5_NSCR, &val)) {
+            return (-1);
+        }
+
         val &= ~(1u << STM32_FLASH_H5_NSCR_SER);
         stlink_write_debug32(sl, STM32_FLASH_H5_NSCR, val);
         lock_flash(sl);
@@ -2052,11 +2161,21 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
     } else if(sl->flash_type == STM32_FLASH_TYPE_F0_F1_F3 ||
                sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
         uint32_t bank = (flashaddr < STM32_F1_FLASH_BANK2_BASE) ? BANK_1 : BANK_2;
-        unlock_flash_if(sl);
-        clear_flash_cr_pg(sl, bank);         // clear the pg bit
-        set_flash_cr_per(sl, bank);          // set the page erase bit
+
+        if(unlock_flash_if(sl)) {
+            return (-1);
+        }
+
+        clear_flash_cr_pg(sl, bank);     // clear the pg bit
+        if(set_flash_cr_per(sl, bank)) { // set the page erase bit
+            return (-1);
+        }
+
         write_flash_ar(sl, flashaddr, bank); // select the page to erase
-        set_flash_cr_strt(sl, bank); // start erase operation, reset by hw with busy bit
+        if(set_flash_cr_strt(sl, bank)) { // start erase operation, reset by hw with busy bit
+            return (-1);
+        }
+
         ret = wait_flash_busy_checked(sl);
         clear_flash_cr_per(sl, bank); // clear the page erase bit
         lock_flash(sl);
@@ -2064,10 +2183,17 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         // STM32H7
     } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
         uint32_t bank = (flashaddr < STM32_H7_FLASH_BANK2_BASE) ? BANK_1 : BANK_2;
-        unlock_flash_if(sl); // unlock if locked
+
+        if(unlock_flash_if(sl)) { // unlock if locked
+            return (-1);
+        }
+
         uint32_t sector = calculate_H7_sectornum(sl, flashaddr, bank); // calculate the actual page from the address
         write_flash_cr_snb(sl, sector, bank); // select the page to erase
-        set_flash_cr_strt(sl, bank);          // start erase operation
+        if(set_flash_cr_strt(sl, bank)) { // start erase operation
+            return (-1);
+        }
+
         ret = wait_flash_busy_checked(sl);    // wait for completion
         lock_flash(sl);
 
@@ -2148,6 +2274,14 @@ int32_t stlink_erase_flash_section(stlink_t *sl, stm32_addr_t base_addr, uint32_
     return 0;
 }
 
+/**
+  * @brief  Erase the whole flash.
+  * @param  sl Pointer to the stlink context
+  * @retval 0 on success, -1 on error
+  * @note   STM32L0/L1, WB/WL, WB05 and WL3x are erased page by page. For the
+  *         other devices the mass erase of the flash controller is used; it is
+  *         not started if the flash cannot be unlocked (unlock_flash_if()).
+  */
 int32_t stlink_erase_flash_mass(stlink_t *sl) {
     int32_t err = 0;
 
@@ -2176,7 +2310,10 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
         }
 
         clear_flash_error(sl);
-        unlock_flash_if(sl);
+
+        if(unlock_flash_if(sl)) {
+            return (-1);
+        }
 
         if(sl->flash_type == STM32_FLASH_TYPE_H7 && sl->chip_id != STM32_CHIPID_H7Ax) {
             // set parallelism
@@ -2186,13 +2323,13 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
             }
         }
 
-        set_flash_cr_mer(sl, 1, BANK_1); // set the mass erase bit
-        set_flash_cr_strt(sl, BANK_1); // start erase operation, reset by hw with busy bit
+        bool bank2 = (sl->flash_type == STM32_FLASH_TYPE_F1_XL ||
+                      (sl->flash_type == STM32_FLASH_TYPE_H7 && (sl->chip_flags & CHIP_F_HAS_DUAL_BANK)));
 
-        if(sl->flash_type == STM32_FLASH_TYPE_F1_XL ||
-            (sl->flash_type == STM32_FLASH_TYPE_H7 && sl->chip_flags & CHIP_F_HAS_DUAL_BANK)) {
-            set_flash_cr_mer(sl, 1, BANK_2); // set the mass erase bit in bank 2
-            set_flash_cr_strt(sl, BANK_2);   // start erase operation in bank 2
+        // set the mass erase bit and start the erase operation (reset by hw with busy bit), bank by bank
+        if(set_flash_cr_mer(sl, true, BANK_1) || set_flash_cr_strt(sl, BANK_1) ||
+           (bank2 && (set_flash_cr_mer(sl, true, BANK_2) || set_flash_cr_strt(sl, BANK_2)))) {
+            return (-1);
         }
 
         wait_err = wait_flash_busy_progress(sl);
@@ -2200,11 +2337,10 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
         // reset the mass erase bit (must happen before locking, as FLASH_CR is
         // write protected once locked and a stale MERx bit causes PGSERR on the
         // next program operation, e.g. on STM32G0/G4)
-        set_flash_cr_mer(sl, 0, BANK_1);
-        if(sl->flash_type == STM32_FLASH_TYPE_F1_XL ||
-            (sl->flash_type == STM32_FLASH_TYPE_H7 && sl->chip_flags & CHIP_F_HAS_DUAL_BANK)) {
-            set_flash_cr_mer(sl, 0, BANK_2);
+        if(set_flash_cr_mer(sl, false, BANK_1) || (bank2 && set_flash_cr_mer(sl, false, BANK_2))) {
+            return (-1);
         }
+
         lock_flash(sl);
 
         err = check_flash_error(sl);

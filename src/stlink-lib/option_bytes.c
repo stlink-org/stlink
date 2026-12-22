@@ -391,15 +391,25 @@ static int32_t stlink_write_option_control_register1_f4(stlink_t *sl, uint32_t o
 }
 
 /**
- * Read option bytes F7
- * @param sl
- * @param option_byte
- * @return 0 on success, -ve on failure.
- */
-// Since multiple words can be read, we read and log all, but one here
-// and then return the last one just like other devices.
+  * @brief  Read the option bytes of STM32F7: all words of the option byte area
+  *         are read and logged, the last one is returned as for other devices.
+  * @param  sl          Pointer to the stlink context
+  * @param  option_byte Receives the last 32 bit word of the option byte area
+  * @retval 0 on success, -1 on failure
+  * @note   An option byte area without a 32 bit word (stlink_t::option_size
+  *         below 4) is rejected as STLINK_ERR_PARAM (see stlink_last_error())
+  *         before the target is accessed: the number of words minus 1 wrapped
+  *         around, and the loop read the address space word by word.
+  */
 int32_t stlink_read_option_bytes_f7(stlink_t *sl, uint32_t *option_byte) {
     int32_t err = -1;
+
+    if(sl->option_size < 4) {
+        ELOG("Option byte area of %u bytes holds no 32 bit word\n", sl->option_size);
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
     for(uint32_t counter = 0; counter < (sl->option_size / 4 - 1); counter++) {
         uint32_t addr = sl->option_base + counter * (uint32_t) sizeof(uint32_t);
         err = stlink_read_debug32(sl, addr, option_byte);

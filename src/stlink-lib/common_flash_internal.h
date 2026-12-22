@@ -55,6 +55,18 @@ extern "C" {
 STLINK_LOCAL
 int32_t wait_flash_busy_checked(stlink_t *sl);
 
+/**
+ * @brief  Read a register of the flash controller whose value is modified and
+ *         written back.
+ * @param  sl  device handle
+ * @param  reg address of the register
+ * @param  val receives the value
+ * @retval 0 on success, -1 if the register cannot be read (logged); the caller
+ *         writes nothing then
+ */
+STLINK_LOCAL
+int32_t read_flash_reg(stlink_t *sl, uint32_t reg, uint32_t *val);
+
 /** @} */
 /** @endcond */
 

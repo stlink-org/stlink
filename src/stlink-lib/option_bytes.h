@@ -53,7 +53,7 @@ int32_t stlink_read_option_control_register_f4(stlink_t *sl, uint32_t *option_by
 /** STM32F4: read the option bytes (FLASH_OPTCR). */
 int32_t stlink_read_option_bytes_f4(stlink_t *sl, uint32_t *option_byte);
 // static int32_t stlink_write_option_bytes_f4(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
-/** STM32F7: read the option bytes (last word of the option byte area). */
+/** STM32F7: read the option bytes (last word of the option byte area; -1 if stlink_t::option_size is below 4). */
 int32_t stlink_read_option_bytes_f7(stlink_t *sl, uint32_t *option_byte);
 // static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 /** STM32F7: read FLASH_OPTCR. */

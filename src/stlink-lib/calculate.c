@@ -15,6 +15,7 @@
 #include "calculate.h"
 
 #include "common_flash.h"
+#include "common_flash_internal.h"
 #include "logging.h"
 #include "read_write.h"
 
@@ -183,18 +184,22 @@ uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank)
 
 /**
   * @brief  Tell whether the flash of an STM32L4 or STM32L4+ runs in dual-bank mode.
-  * @param  sl Pointer to the stlink context
-  * @retval true  the flash is split into two banks of half the flash size
-  * @retval false single-bank mode, or a device without a second bank
+  * @param  sl        Pointer to the stlink context
+  * @param  dual_bank Receives true if the flash is split into two banks of half
+  *                   the flash size, false in single-bank mode, for a device
+  *                   without a second bank and if FLASH_OPTR cannot be read
+  * @retval 0 on success, -1 if FLASH_OPTR cannot be read (logged)
   * @note   Reads the option bit from FLASH_OPTR: DUALBANK on L47x/L48x/L49x/L4Ax,
   *         DBANK on the L4+ parts with the full flash size (2 MiB L4R/L4S,
   *         1 MiB L4P/L4Q) and DB1M, at the bit position of DUALBANK, on the
   *         L4+ parts with half of it. Other chip ids give false without reading
   *         the register.
   */
-bool calculate_L4_dualbank(stlink_t *sl) {
-    uint32_t flashopt = 0;
+int32_t calculate_L4_dualbank(stlink_t *sl, bool *dual_bank) {
+    uint32_t flashopt;
     uint32_t dualbank_bit;
+
+    *dual_bank = false;
 
     switch (sl->chip_id) {
     case STM32_CHIPID_L4:
@@ -212,11 +217,15 @@ bool calculate_L4_dualbank(stlink_t *sl) {
                                                    STM32_FLASH_L4_OPTR_DUALBANK;
         break;
     default:
-        return (false);
+        return (0);
     }
 
-    stlink_read_debug32(sl, STM32_FLASH_L4_OPTR, &flashopt);
-    return ((flashopt >> dualbank_bit) & 1u);
+    if(read_flash_reg(sl, STM32_FLASH_L4_OPTR, &flashopt)) {
+        return (-1);
+    }
+
+    *dual_bank = (flashopt >> dualbank_bit) & 1u;
+    return (0);
 }
 
 /**
@@ -224,35 +233,51 @@ bool calculate_L4_dualbank(stlink_t *sl) {
   *         the dual-bank configuration (FLASH_OPTR) into account.
   * @param  sl        Pointer to the stlink context
   * @param  flashaddr address inside the flash
-  * @retval the page number as expected by FLASH_CR, BKER:PNB: in dual-bank mode
-  *         (calculate_L4_dualbank()) bit 8 (0x100) selects bank 2, which starts
-  *         at half the flash size
+  * @param  page      Receives the page number as expected by FLASH_CR, BKER:PNB:
+  *                   in dual-bank mode (calculate_L4_dualbank()) bit 8 (0x100)
+  *                   selects bank 2, which starts at half the flash size
+  * @retval 0 on success, -1 if the page size is unknown or FLASH_OPTR cannot be
+  *         read: @p page must not be used then, it may belong to another bank
   * @note   For 1 MiB chips without the dual-bank option set, the page number
   *         overflows into the BKER bit, which gives the correct bank:page value.
-  * @note   A page size of 0 (stlink_t::flash_pgsz set to 0 in the structure) is
-  *         logged as an error and gives 0 instead of a division by 0. The
-  *         library checks the page size before (stlink_erase_flash_page()).
   */
-uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr) {
+int32_t calculate_L4_device_page(stlink_t *sl, uint32_t flashaddr, uint32_t *page) {
     uint32_t bker = 0;
+    bool dual_bank;
+    int32_t ret;
 
     if(sl->flash_pgsz == 0) {
         ELOG("Flash page size unknown\n");
-        return (0);
+        *page = 0;
+        return (-1);
     }
 
     flashaddr -= STM32_FLASH_BASE;
+    ret = calculate_L4_dualbank(sl, &dual_bank);
 
-    if(calculate_L4_dualbank(sl)) {
-        uint32_t banksize = sl->flash_size / 2;
-
-        if(flashaddr >= banksize) {
-            flashaddr -= banksize;
-            bker = 0x100;
-        }
+    if(dual_bank && flashaddr >= sl->flash_size / 2) {
+        flashaddr -= sl->flash_size / 2;
+        bker = 0x100;
     }
 
     // For 1MB chips without the dual-bank option set, the page address will
     // overflow into the BKER bit, which gives us the correct bank:page value.
-    return (bker | flashaddr / sl->flash_pgsz);
+    *page = bker | flashaddr / sl->flash_pgsz;
+    return (ret);
+}
+
+/**
+  * @brief  Page number of a flash address on STM32L4 and similar devices.
+  * @param  sl        Pointer to the stlink context
+  * @param  flashaddr address inside the flash
+  * @retval the page number, see calculate_L4_device_page(); 0 if the page size
+  *         is unknown, the one of single-bank mode if FLASH_OPTR cannot be read
+  * @note   The signature is part of the ABI of libstlink.so.1 and has no error
+  *         result; the library uses calculate_L4_device_page().
+  */
+uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr) {
+    uint32_t page;
+
+    (void) calculate_L4_device_page(sl, flashaddr, &page);
+    return (page);
 }

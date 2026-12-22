@@ -102,11 +102,26 @@ uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank)
  *         L4P/L4Q) and DB1M on the L4+ parts with half of it. An L4+ in
  *         single-bank mode has pages of 8 KiB instead of 4 KiB.
  * @param  sl device handle
- * @retval true  the flash is split into two banks of half the flash size
- * @retval false single-bank mode, or a device without a second bank
+ * @param  dual_bank receives true if the flash is split into two banks of half
+ *         the flash size; false in single-bank mode, for a device without a
+ *         second bank and if FLASH_OPTR cannot be read
+ * @retval 0 on success, -1 if FLASH_OPTR cannot be read (logged)
  */
 STLINK_LOCAL
-bool calculate_L4_dualbank(stlink_t *sl);
+int32_t calculate_L4_dualbank(stlink_t *sl, bool *dual_bank);
+
+/**
+ * @brief  Page number of a flash address on STM32L4 and similar devices, taking the
+ *         dual bank configuration (FLASH_OPTR) into account.
+ * @note   Library internal, not exported (new in v1.9.1).
+ * @param  sl device handle
+ * @param  flashaddr address in flash
+ * @param  page receives the page number as expected by FLASH_CR.PNB (incl. the bank bit)
+ * @retval 0 on success, -1 if stlink_t::flash_pgsz is 0 or FLASH_OPTR cannot be read
+ *         (logged); the page number must not be used then
+ */
+STLINK_LOCAL
+int32_t calculate_L4_device_page(stlink_t *sl, uint32_t flashaddr, uint32_t *page);
 
 /**
  * Page number of a flash address on STM32L4 and similar devices, taking the
@@ -114,7 +129,8 @@ bool calculate_L4_dualbank(stlink_t *sl);
  * @param sl        device handle
  * @param flashaddr address in flash
  * @return          the page number as expected by FLASH_CR.PNB (incl. the bank bit);
- *                  0 if stlink_t::flash_pgsz is 0 (logged)
+ *                  0 if stlink_t::flash_pgsz is 0 (logged), the page number of
+ *                  single-bank mode if FLASH_OPTR cannot be read (logged)
  */
 uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr);
 

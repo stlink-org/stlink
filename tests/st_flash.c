@@ -70,6 +70,11 @@
  *  - a flash controller that stays busy ends the programming, the erase and
  *    the option byte functions with an error; no stop of the flash loader is
  *    missing after a failed start
+ *  - page erase, mass erase, start and stop of the programming: nothing is
+ *    written after a failed read of a register that is written back and after
+ *    a failed unlock, nor without the bank mode of STM32G0/G4 and L4; PG of
+ *    bank 2 of STM32F1 XL density is cleared in FLASH_CR2;
+ *    stlink_read_option_bytes_f7() without an option byte word
  * The clock of the library is replaced, see clock_gettime().
  * Whether the core halts after a reset while DHCSR.C_HALT is set is not
  * modelled as a fact: the reset checks run with both behaviours.
@@ -889,11 +894,14 @@ static const struct stlink_chipid_params *chip_setup(uint32_t chip_id, uint32_t 
   * @retval The handle, NULL if the parameters cannot be loaded
   */
 static stlink_t *open_chip(void) {
-    stlink_t *sl;
+    // the chip descriptions loaded by chip_setup() are used, not loaded again
+    stlink_t *sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
 
-    open_from_chip = true;
-    sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
-    open_from_chip = false;
+    if((sl != NULL) && (stlink_load_device_params(sl) != 0)) {
+        free(sl);
+        sl = NULL;
+    }
+
     return (sl);
 }
 
@@ -2585,6 +2593,42 @@ static void check_h7_write_failure(void) {
 
 /**
   * @brief  Private Helper Function
+  *         STM32L0/L1: if the flash loader cannot be written to the SRAM, the
+  *         half pages are written directly.
+  * @retval None
+  * @note   The first half page was written with the uninitialised loader and
+  *         buffer addresses of the flash_loader_t of the caller.
+  */
+static void check_l0_without_loader(void) {
+    const struct ob_family *f = find_ob_family("L0");
+    uint8_t data[192];
+    flash_loader_t fl;
+    stlink_t *sl;
+
+    CHECK(f != NULL);
+    if(f == NULL) { return; }
+
+    for(uint32_t i = 0; i < sizeof(data); i++) { data[i] = (uint8_t) (0x20 + i); }
+
+    sl = open_ob_family(f);
+    CHECK(sl != NULL);
+    if(sl == NULL) { return; }
+
+    memset(&fl, 0x5a, sizeof(fl)); // the caller does not initialise it
+    mt.fail_write_mem_addr = SR_BASE;
+    mt.reg_read_addr[0] = STM32_FLASH_L0_REGS_ADDR + FLASH_PECR_OFF; // unlocked
+    mt.reg_read_val[0] = 0;
+    mt.n_reg_reads = 1;
+    CHECK(stlink_flashloader_start(sl, &fl) == 0);
+    mt.mem_writes = 0;
+    CHECK(stlink_flashloader_write(sl, &fl, FL_BASE, data, sizeof(data)) == 0);
+    CHECK(mt.mem_writes == 3 && mt.loader_runs == 0 && memcmp(mt.flash, data, sizeof(data)) == 0);
+    stlink_flashloader_stop(sl, &fl);
+    stlink_close(sl);
+}
+
+/**
+  * @brief  Private Helper Function
   *         STM32F7: stlink_read_option_bytes32() reads the word at the option
   *         byte base (RDP and USER) for all three chip descriptions.
   * @retval None
@@ -3236,7 +3280,8 @@ static void check_busy_timeouts(void) {
   *         stlink_write_flash() and stlink_write_otp(): a failed start of the
   *         programming is ended with stlink_flashloader_stop() as a failed
   *         write is: the flash is locked and the clock of the DMA enabled
-  *         again (STM32L4).
+  *         again (STM32L4). A start that cannot read the clock enable register
+  *         leaves it unchanged, also when the programming is ended.
   * @retval None
   * @note   The flash loader cannot be written to the SRAM here, after the start
   *         has disabled the DMA and masked the interrupts. The clock enable
@@ -3274,6 +3319,290 @@ static void check_failed_start(void) {
                     otp ? "stlink_write_otp()" : "stlink_write_flash()", mt.opt_reg_val, cr);
         }
 
+        stlink_close(sl);
+    }
+
+    // the clock enable register cannot be read by the start: nothing is restored from the missing backup
+    flash_loader_t fl;
+    stlink_t *sl;
+
+    memset(&fl, 0xa5, sizeof(fl));
+    mock_setup();
+    sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
+    CHECK(sl != NULL);
+    if(sl == NULL) { return; }
+
+    mt.opt_reg = STM32G4_RCC_AHB1ENR;
+    mt.opt_reg_val = ahb1enr;
+    mt.fail_read_addr = STM32G4_RCC_AHB1ENR;
+    CHECK(stlink_flashloader_start(sl, &fl) == 0);
+    mt.fail_read_addr = 0;
+    stlink_flashloader_stop(sl, &fl);
+    CHECK(mt.opt_reg_val == ahb1enr);
+    stlink_close(sl);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Page erase, mass erase, start and stop of the programming and the
+  *         half page programming of STM32L0/L1 return -1 and write nothing more
+  *         after a failed read of a register whose value is written back, and
+  *         do not write the control register of a flash that stays locked.
+  * @retval None
+  * @note   The results of these reads and of unlock_flash_if() were not checked:
+  *         an undefined value or the one of an earlier read was written, and
+  *         the erase and the programming were started on a locked flash. The
+  *         read t[].skip of the register and all reads after it fail; with
+  *         t[].lock the register reads these lock bits whatever is written.
+  *         Only stlink_flashloader_stop() goes on after the failed read (it
+  *         restores the interrupts and the DMA state) and must not write the
+  *         register.
+  */
+static void check_failed_read_unlock(void) {
+    enum { ERASE = 1, MASS = 2, START = 4, STOP = 8, HALF = 16, LOCKED = ERASE | MASS | START };
+    static const struct {
+        const char *name; // family of ob_families
+        uint32_t reg;     // register whose read fails or that stays locked
+        uint32_t lock;    // lock bits the register reads, 0: its read fails
+        uint32_t skip;    // reads of the register that succeed before
+        uint32_t ops;     // functions checked
+    } t[] = {
+        {"L0", STM32_FLASH_L0_REGS_ADDR + FLASH_PECR_OFF, 0, 0, ERASE | START | STOP | HALF},
+        {"L0", STM32_FLASH_L0_REGS_ADDR + FLASH_PECR_OFF, 0, 1, ERASE | START | HALF},
+        {"G0", STM32_FLASH_Gx_CR, 0, 1, ERASE},
+        {"G4", STM32_FLASH_Gx_CR, 0, 1, ERASE},
+        {"L5", STM32_FLASH_L5_U3_U5_NSCR, 0, 2, ERASE},
+        {"U3", STM32_FLASH_L5_U3_U5_NSCR, 0, 2, ERASE},
+        {"U5", STM32_FLASH_L5_U3_U5_NSCR, 0, 2, ERASE},
+        {"WB", STM32_FLASH_WB_CR, 0, 2, ERASE},
+        {"C0", STM32_FLASH_C0_CR, 0, 2, ERASE},
+        {"C5", STM32_FLASH_C5_CR, 0, 2, ERASE},
+        {"C5", STM32_FLASH_C5_OPTSR_CUR, 0, 0, ERASE},
+        {"H5", STM32_FLASH_H5_OPTSR_CUR, 0, 0, ERASE},
+        {"H5", STM32_FLASH_H5_NSCR, 0, 1, ERASE},
+        {"H5", STM32_FLASH_H5_NSCR, 0, 2, ERASE},
+        {"H5", STM32_FLASH_H5_NSCR, 0, 3, ERASE},
+        // the start bit of the page erase, the mass erase bit and its start bit
+        {"C0", STM32_FLASH_C0_CR, 0, 3, ERASE},
+        {"C5", STM32_FLASH_C5_CR, 0, 3, ERASE},
+        {"F0/F1/F3", FLASH_CR, 0, 3, ERASE},
+        {"F2/F4", STM32_FLASH_F4_CR, 0, 2, ERASE | MASS},
+        {"F7", STM32_FLASH_F7_CR, 0, 2, ERASE | MASS},
+        {"G0", STM32_FLASH_Gx_CR, 0, 2, ERASE | MASS},
+        {"G4", STM32_FLASH_Gx_CR, 0, 1, MASS},
+        {"H7", STM32_FLASH_H7_CR1, 0, 2, ERASE | MASS},
+        {"L4", REG_L4_CR, 0, 2, ERASE | MASS},
+        {"L5", STM32_FLASH_L5_U3_U5_NSCR, 0, 3, ERASE},
+        {"WB", STM32_FLASH_WB_CR, 0, 3, ERASE},
+        {"C0", STM32_FLASH_C0_CR, 1U << STM32_FLASH_C0_CR_LOCK, 0, LOCKED},
+        {"F0/F1/F3", FLASH_CR, (1U << FLASH_CR_LOCK) | (1U << FLASH_CR_OPTWRE), 0, LOCKED},
+        {"F2/F4", STM32_FLASH_F4_CR, 1U << STM32_FLASH_F4_CR_LOCK, 0, LOCKED},
+        {"F7", STM32_FLASH_F7_CR, 1U << STM32_FLASH_F7_CR_LOCK, 0, LOCKED},
+        {"G0", STM32_FLASH_Gx_CR, 1U << STM32_FLASH_Gx_CR_LOCK, 0, LOCKED},
+        {"G4", STM32_FLASH_Gx_CR, 1U << STM32_FLASH_Gx_CR_LOCK, 0, LOCKED},
+        {"H5", STM32_FLASH_H5_NSCR, 1U << STM32_FLASH_H5_NSCR_LOCK, 0, LOCKED},
+        {"C5", STM32_FLASH_C5_CR, 1U << STM32_FLASH_C5_CR_LOCK, 0, LOCKED},
+        {"H7", STM32_FLASH_H7_CR1, 1U << STM32_FLASH_H7_CR_LOCK, 0, LOCKED},
+        {"L4", REG_L4_CR, 1U << STM32_FLASH_L4_CR_LOCK, 0, LOCKED},
+        {"L5", STM32_FLASH_L5_U3_U5_NSCR, 1U << STM32_FLASH_L5_U3_U5_NSCR_NSLOCK, 0, LOCKED},
+        {"U3", STM32_FLASH_L5_U3_U5_NSCR, 1U << STM32_FLASH_L5_U3_U5_NSCR_NSLOCK, 0, LOCKED},
+        {"U5", STM32_FLASH_L5_U3_U5_NSCR, 1U << STM32_FLASH_L5_U3_U5_NSCR_NSLOCK, 0, LOCKED},
+        {"WB", STM32_FLASH_WB_CR, 1U << STM32_FLASH_WB_CR_LOCK, 0, LOCKED},
+    };
+    static const char *const op_names[] = {"page erase", "mass erase", "start", "stop", "half pages"};
+    uint8_t data[128];
+    uint32_t val = 0;
+    flash_loader_t fl;
+
+    memset(data, 0x5a, sizeof(data));
+
+    for(uint32_t c = 0; c < sizeof(t) / sizeof(t[0]); c++) {
+        const struct ob_family *f = find_ob_family(t[c].name);
+
+        CHECK(f != NULL);
+        if(f == NULL) { continue; }
+
+        for(uint32_t op = 0; op < sizeof(op_names) / sizeof(op_names[0]); op++) {
+            int32_t failures_before = failures;
+            int32_t ret;
+            stlink_t *sl;
+
+            if(!(t[c].ops & (1U << op))) { continue; }
+
+            sl = open_ob_family(f);
+            CHECK(sl != NULL);
+            if(sl == NULL) { return; }
+
+            memset(&fl, 0, sizeof(fl));
+            fl.loader_addr = SR_BASE;
+            fl.buf_addr = SR_BASE + 0x100;
+
+            if(t[c].lock != 0) {
+                mt.reg_read_addr[mt.n_reg_reads] = t[c].reg;
+                mt.reg_read_val[mt.n_reg_reads++] = t[c].lock;
+            } else {
+                mt.fail_read_addr = t[c].reg;
+                mt.fail_read_skip = t[c].skip;
+            }
+
+            mt.n_reg_writes = 0;
+
+            switch (1U << op) {
+            case ERASE: ret = stlink_erase_flash_page(sl, FL_BASE); break;
+            case MASS: ret = stlink_erase_flash_mass(sl); break;
+            case START: ret = stlink_flashloader_start(sl, &fl); break;
+            case STOP: ret = stlink_flashloader_stop(sl, &fl); break;
+            default: ret = stm32l1_write_half_pages(sl, &fl, FL_BASE, data, sizeof(data), sizeof(data) / 2); break;
+            }
+
+            CHECK(ret == -1);
+
+            if(t[c].lock != 0) {
+                CHECK(!find_reg_write(t[c].reg, &val)); // nothing is started on a locked flash
+            } else if((1U << op) == STOP) {
+                CHECK(mt.writes_at_fail != UINT32_MAX && !written_after_failed_read(t[c].reg, UINT32_MAX));
+            } else {
+                CHECK(mt.writes_at_fail == mt.n_reg_writes); // the failed read is reached, no write follows
+            }
+
+            if(failures != failures_before) {
+                fprintf(stderr, "  %s, %s: register %#010x %s, result %d, %u register writes (%u before the read)\n",
+                        f->name, op_names[op], t[c].reg, t[c].lock ? "stays locked" : "not readable", ret,
+                        mt.n_reg_writes, mt.writes_at_fail);
+            }
+
+            stlink_close(sl);
+        }
+    }
+}
+
+/**
+  * @brief  Private Helper Function
+  *         STM32G0B1/G0C1 and G4 Cat.3 with 256 KiB: without FLASH_OPTR, which
+  *         holds the bank mode and the bank swap, no page and no mass erase is
+  *         started.
+  * @retval None
+  * @note   A failed read counted as one bank and as not swapped: the page was
+  *         erased in the wrong bank and the mass erase left out bank 2.
+  */
+static void check_gx_bank_mode_read(void) {
+    static const struct {
+        uint32_t chip_id;
+        enum stm32_flash_type type;
+        uint32_t reads; // reads of FLASH_OPTR in the page erase
+    } dev[] = {
+        {STM32_CHIPID_G0_CAT3, STM32_FLASH_TYPE_G0, 2},
+        {STM32_CHIPID_G4_CAT3, STM32_FLASH_TYPE_G4, 1},
+    };
+    const uint32_t optr = (1U << STM32_FLASH_G0_OPTR_DUAL_BANK) | (1U << STM32_FLASH_G4_OPTR_DBANK);
+
+    for(uint32_t i = 0; i < 2 * sizeof(dev) / sizeof(dev[0]); i++) {
+        bool mass = (i & 1U) != 0;
+        uint32_t d = i / 2;
+
+        for(uint32_t skip = 0; skip < (mass ? 1 : dev[d].reads); skip++) {
+            uint32_t val = 0;
+            stlink_t *sl;
+
+            mock_setup();
+            sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
+            CHECK(sl != NULL);
+            if(sl == NULL) { return; }
+
+            sl->chip_id = dev[d].chip_id;
+            sl->flash_type = dev[d].type;
+            sl->chip_flags = CHIP_F_HAS_DUAL_BANK;
+            sl->flash_size = 256 * 1024;
+            mt.reg_read_addr[0] = STM32_FLASH_Gx_OPTR;
+            mt.reg_read_val[0] = optr;
+            mt.n_reg_reads = 1;
+            mt.fail_read_addr = STM32_FLASH_Gx_OPTR;
+            mt.fail_read_skip = skip;
+            CHECK((mass ? stlink_erase_flash_mass(sl) : stlink_erase_flash_page(sl, FL_BASE)) == -1);
+            CHECK(!find_reg_write(STM32_FLASH_Gx_CR, &val));
+            stlink_close(sl);
+        }
+    }
+}
+
+/**
+  * @brief  Private Helper Function
+  *         STM32F1 XL density: the end of the programming clears PG of bank 2 in
+  *         FLASH_CR2. STM32L4: no page is erased if FLASH_OPTR, which holds the
+  *         bank mode, cannot be read. STM32F0/F1/F3: the flash loader is not run
+  *         on a flash that stays locked.
+  * @retval None
+  */
+static void check_bank2_pg_l4_optr_f0_lock(void) {
+    const struct ob_family *f0 = find_ob_family("F0/F1/F3");
+    uint8_t data[16] = {0};
+    flash_loader_t fl;
+    stlink_t *sl;
+
+    memset(&fl, 0, sizeof(fl));
+    fl.loader_addr = SR_BASE;
+    fl.buf_addr = SR_BASE + 0x100;
+
+    sl = open_ob_family(f0);
+    CHECK(sl != NULL);
+    if(sl == NULL) { return; }
+
+    sl->flash_type = STM32_FLASH_TYPE_F1_XL;
+    sl->chip_id = STM32_CHIPID_F1_XLD;
+    mt.opt_reg = FLASH_CR2; // reads as written
+    mt.opt_reg_val = 1U << FLASH_CR_PG;
+    CHECK(stlink_flashloader_stop(sl, &fl) == 0);
+    CHECK(mt.opt_reg_val == 1U << FLASH_CR_LOCK);
+    stlink_close(sl);
+
+    mock_setup();
+    sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
+    CHECK(sl != NULL);
+    if(sl == NULL) { return; }
+
+    sl->chip_id = STM32_CHIPID_L4;
+    sl->flash_size = 512 * 1024;
+    mt.fail_read_addr = REG_L4_OPTR;
+    CHECK(stlink_erase_flash_page(sl, FL_BASE + 256 * 1024) == -1 && mt.l4_cr_writes == 0);
+    stlink_close(sl);
+
+    sl = open_ob_family(f0);
+    CHECK(sl != NULL);
+    if(sl == NULL) { return; }
+
+    mt.reg_read_val[0] = 1U << FLASH_CR_LOCK; // FLASH_CR, whatever is written
+    CHECK(stlink_flashloader_write(sl, &fl, FL_BASE, data, sizeof(data)) == -1 && mt.loader_runs == 0);
+    stlink_close(sl);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         stlink_read_option_bytes_f7() with an option byte area that holds no
+  *         32 bit word is rejected without an access to the target.
+  * @retval None
+  * @note   The number of words minus 1 wrapped around and the loop read 2^32
+  *         words (ended by the guard of run_guarded()).
+  */
+static void check_f7_option_size(void) {
+    const struct ob_family *f = find_ob_family("F7");
+    stlink_t *sl;
+
+    CHECK(f != NULL);
+    if(f == NULL) { return; }
+
+    for(uint32_t size = 0; size < 4; size += 3) {
+        uint32_t val = 0;
+
+        sl = open_ob_family(f);
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        sl->option_size = size;
+        mt.fail_read_addr = f->base; // counts the reads of the first word
+        mt.fail_read_skip = UINT32_MAX;
+        stlink_clear_error(sl);
+        CHECK(stlink_read_option_bytes_f7(sl, &val) == -1);
+        CHECK(stlink_last_error(sl) == STLINK_ERR_PARAM && mt.fail_read_seen == 0);
         stlink_close(sl);
     }
 }
@@ -3359,6 +3688,7 @@ int main(void) {
     run_guarded("stlink_mwrite_sram() verification", check_mwrite_sram_verify);
     run_guarded("option bytes STM32WB/L5, flash error of a word", check_option_word_error);
     run_guarded("STM32H7 failed block write", check_h7_write_failure);
+    run_guarded("STM32L0 without a flash loader", check_l0_without_loader);
     run_guarded("STM32F7 option byte word", check_f7_option_word);
     run_guarded("STM32F401xB/C, F410, F412, F413 option register", check_f4_option_register);
     run_guarded("flash loader of every chip description", check_loader_selection);
@@ -3367,6 +3697,10 @@ int main(void) {
     run_guarded("failed register reads", check_read_failures);
     run_guarded("busy flash controller", check_busy_timeouts);
     run_guarded("failed start of the programming", check_failed_start);
+    run_guarded("failed register read or unlock", check_failed_read_unlock);
+    run_guarded("STM32G0/G4 bank mode not readable", check_gx_bank_mode_read);
+    run_guarded("STM32F1 XL bank 2, STM32L4 bank mode, STM32F0 lock", check_bank2_pg_l4_optr_f0_lock);
+    run_guarded("STM32F7 option bytes without a word", check_f7_option_size);
 
     const char *files[] = {"sram.bin", "fl.bin", "end.bin", "img.bin", "rd.bin", "gap.hex",
                            "tail.hex", "tail.bin", "pg0.bin", "ob_gap.hex", "ob.hex", "ob_tail.hex",
