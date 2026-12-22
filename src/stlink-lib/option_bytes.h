@@ -42,8 +42,6 @@ extern "C" {
 /** @{ */
 /** STM32F0/F1/F3: read FLASH_OBR. */
 int32_t stlink_read_option_control_register_f0(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_bytes_f0(stlink_t *sl, stm32_addr_t addr, uint8_t* base, uint32_t len);
-// static int32_t stlink_write_option_control_register_f0(stlink_t *sl, uint32_t option_cr);
 /** STM32F2: read FLASH_OPTCR. */
 int32_t stlink_read_option_control_register_f2(stlink_t *sl, uint32_t *option_byte);
 /** STM32F2: read the option bytes (FLASH_OPTCR). */
@@ -52,31 +50,20 @@ int32_t stlink_read_option_bytes_f2(stlink_t *sl, uint32_t *option_byte);
 int32_t stlink_read_option_control_register_f4(stlink_t *sl, uint32_t *option_byte);
 /** STM32F4: read the option bytes (FLASH_OPTCR). */
 int32_t stlink_read_option_bytes_f4(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_bytes_f4(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 /** STM32F7: read the option bytes (last word of the option byte area; -1 if stlink_t::option_size is below 4). */
 int32_t stlink_read_option_bytes_f7(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 /** STM32F7: read FLASH_OPTCR. */
 int32_t stlink_read_option_control_register_f7(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_control_register_f7(stlink_t *sl, uint32_t option_cr);
 /** STM32F7: read FLASH_OPTCR1. */
 int32_t stlink_read_option_control_register1_f7(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_control_register1_f7(stlink_t *sl, uint32_t option_cr1);
 /** STM32F7: read the boot address option bytes (FLASH_OPTCR1). */
 int32_t stlink_read_option_bytes_boot_add_f7(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_bytes_boot_add_f7(stlink_t *sl, uint32_t option_byte_boot_add);
 /** STM32G0/G4: read FLASH_OPTR. */
 int32_t stlink_read_option_control_register_gx(stlink_t *sl, uint32_t *option_byte);
 /** STM32G0/G4: read the option bytes (FLASH_OPTR). */
 int32_t stlink_read_option_bytes_gx(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_bytes_gx(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
-// static int32_t stlink_write_option_bytes_h7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
-// static int32_t stlink_write_option_bytes_l0(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
-// static int32_t stlink_write_option_bytes_l4(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
-// static int32_t stlink_write_option_bytes_wb(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len);
 /** STM32WB/WL: read FLASH_OPTR. */
 int32_t stlink_read_option_control_register_wb(stlink_t *sl, uint32_t *option_byte);
-// static int32_t stlink_write_option_control_register_wb(stlink_t *sl, uint32_t option_cr);
 /** All other devices: read the 32 bit word at stlink_t::option_base. */
 int32_t stlink_read_option_bytes_generic(stlink_t *sl, uint32_t *option_byte);
 /** @} */
