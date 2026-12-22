@@ -12,30 +12,16 @@
   */
 
 
-#include "map_file.h"
-
-#ifdef STLINK_HAVE_SYS_MMAN_H
-    #include <sys/mman.h> // use system-header
-#else
-    #include <sys_mmap.h> // implemented fallback
-#endif
+#include "map_file.h" // mmap(), O_BINARY
 
 #include "logging.h"
 #include "read_write.h"
 
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
-
 // 1 GB max file size
 #ifndef MAX_FILE_SIZE
 #define MAX_FILE_SIZE (1U<<30)
 #endif
-
-/* Limit the block size to compare to 0x1800 as anything larger will stall the
- * STLINK2 Maybe STLINK V1 needs smaller value!
- */
 
 /**
   * @brief  Compare a mapped file with the target memory.

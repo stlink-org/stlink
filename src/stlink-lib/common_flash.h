@@ -143,7 +143,6 @@ uint32_t read_flash_cr(stlink_t *sl, uint32_t bank);
  * @param sl device handle
  */
 void lock_flash(stlink_t *sl);
-// static inline int32_t write_flash_sr(stlink_t *sl, uint32_t bank, uint32_t val);
 
 /**
  * Clear the latched error flags in the flash status register(s).
@@ -190,8 +189,6 @@ uint32_t is_flash_waiting_for_data_write(stlink_t *sl);
  * @return   0 if no error flag is set, -1 otherwise
  */
 int32_t check_flash_error(stlink_t *sl);
-// static inline uint32_t is_flash_locked(stlink_t *sl);
-// static void unlock_flash(stlink_t *sl);
 
 /**
  * Unlock the flash control register if it is locked. On STM32L5 and U3 the voltage
@@ -209,8 +206,6 @@ int32_t unlock_flash_if(stlink_t *sl);
  *           cannot be read (nothing is written then)
  */
 int32_t lock_flash_option(stlink_t *sl);
-// static bool is_flash_option_locked(stlink_t *sl);
-// static int32_t unlock_flash_option(stlink_t *sl);
 
 /**
  * Unlock the option byte control register if it is locked.
@@ -233,14 +228,6 @@ void write_flash_cr_psiz(stlink_t *sl, uint32_t n, uint32_t bank);
  * @param bank BANK_1 or BANK_2
  */
 void clear_flash_cr_pg(stlink_t *sl, uint32_t bank);
-// static void wait_flash_busy_progress(stlink_t *sl);
-// static inline void write_flash_ar(stlink_t *sl, uint32_t n, uint32_t bank);
-// static inline void write_flash_cr_snb(stlink_t *sl, uint32_t n, uint32_t bank);
-// static void set_flash_cr_per(stlink_t *sl, uint32_t bank);
-// static void clear_flash_cr_per(stlink_t *sl, uint32_t bank);
-// static inline void write_flash_cr_bker_pnb(stlink_t *sl, uint32_t n);
-// static void set_flash_cr_strt(stlink_t *sl, uint32_t bank);
-// static void set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank);
 
 /** @} */
 /** @endcond */

@@ -67,6 +67,28 @@ int32_t wait_flash_busy_checked(stlink_t *sl);
 STLINK_LOCAL
 int32_t read_flash_reg(stlink_t *sl, uint32_t reg, uint32_t *val);
 
+/**
+ * @brief  Unlock FLASH_PECR and the program memory of an STM32L0/L1 (PEKEY and
+ *         PRGKEY sequences).
+ * @param  sl        device handle
+ * @param  regs_base base address of the flash registers (get_stm32l0_flash_base())
+ * @param  pecr      receives the last value read from FLASH_PECR
+ * @retval 0 if both locks are open, the mask of the lock bit that is still set
+ *         (PELOCK or PRGLOCK), -1 if FLASH_PECR cannot be read (logged)
+ */
+STLINK_LOCAL
+int32_t unlock_flash_l0(stlink_t *sl, uint32_t regs_base, uint32_t *pecr);
+
+/**
+ * @brief  Set the lock bits PELOCK, PRGLOCK and OPTLOCK in FLASH_PECR of an STM32L0/L1.
+ * @param  sl        device handle
+ * @param  regs_base base address of the flash registers (get_stm32l0_flash_base())
+ * @retval 0 on success, -1 if FLASH_PECR cannot be read (logged); nothing is
+ *         written then
+ */
+STLINK_LOCAL
+int32_t lock_flash_l0(stlink_t *sl, uint32_t regs_base);
+
 /** @} */
 /** @endcond */
 

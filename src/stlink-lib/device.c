@@ -121,6 +121,9 @@ int32_t stlink_cpu_id(stlink_t *sl, cortex_m3_cpuid_t *cpuid) {
   *         unchanged.
   */
 uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr) {
+    bool dual_bank = (sl->chip_flags & CHIP_F_HAS_DUAL_BANK) != 0;
+    uint32_t unit = 0x4000; // size of the sectors 0 to 3
+    uint32_t sector;
 
     if((sl->chip_id == STM32_CHIPID_F2) ||
         (sl->chip_id == STM32_CHIPID_F4) ||
@@ -134,46 +137,26 @@ uint32_t stlink_calculate_pagesize(stlink_t *sl, uint32_t flashaddr) {
         (sl->chip_id == STM32_CHIPID_F412) ||
         (sl->chip_id == STM32_CHIPID_F410) ||
         (sl->chip_id == STM32_CHIPID_F413)) {
-        uint32_t sector = calculate_F4_device_sectornum(sl, flashaddr);
-
-        // with two banks the sectors of bank 2 are numbered from 12
-        if((sl->chip_flags & CHIP_F_HAS_DUAL_BANK) && sector >= 12) {
-            sector -= 12;
-        }
-
-        if(sector < 4) {
-            sl->flash_pgsz = 0x4000;
-        } else if(sector < 5) {
-            sl->flash_pgsz = 0x10000;
-        } else {
-            sl->flash_pgsz = 0x20000;
-        }
+        sector = calculate_F4_device_sectornum(sl, flashaddr);
     } else if(sl->chip_id == STM32_CHIPID_F7 ||
                sl->chip_id == STM32_CHIPID_F76xxx) {
-        uint32_t sector = calculate_F7_device_sectornum(sl, flashaddr);
+        sector = calculate_F7_device_sectornum(sl, flashaddr);
 
-        if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-            // F76x/F77x in dual-bank mode: each bank holds sectors of 16, 64 and 128 KB
-            if(sector >= 12) {
-                sector -= 12;
-            }
-
-            if(sector < 4) {
-                sl->flash_pgsz = 0x4000;
-            } else if(sector < 5) {
-                sl->flash_pgsz = 0x10000;
-            } else {
-                sl->flash_pgsz = 0x20000;
-            }
-        } else if(sector < 4) {
-            sl->flash_pgsz = 0x8000;
-        } else if(sector < 5) {
-            sl->flash_pgsz = 0x20000;
-        } else {
-            sl->flash_pgsz = 0x40000;
+        // F76x/F77x in dual-bank mode: each bank holds sectors of 16, 64 and 128 KB
+        if(!dual_bank) {
+            unit = 0x8000;
         }
+    } else {
+        return (sl->flash_pgsz);
     }
 
+    // with two banks the sectors of bank 2 are numbered from 12
+    if(dual_bank && sector >= 12) {
+        sector -= 12;
+    }
+
+    // 4 sectors of one unit, one of 4 units, the following ones of 8 units
+    sl->flash_pgsz = (sector < 4) ? unit : (sector < 5) ? 4 * unit : 8 * unit;
     return (sl->flash_pgsz);
 }
 

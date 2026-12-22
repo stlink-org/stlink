@@ -392,21 +392,14 @@ on_error:
   * @param  path Binary file to write
   * @param  addr Destination address in SRAM, word aligned
   * @retval 0 on success, -1 on error (range, mapping, transfer, verification)
-  * @note   The results of stlink_write_mem32() and stlink_write_mem8() were
-  *         ignored. The verification could not catch this in every case:
-  *         after a failed read check_file() compared stale buffer contents.
-  *         The function now stops at the first failed block, and the core is
-  *         not started then.
+  * @note   The mapped file is written with stlink_mwrite_sram(): it stops at
+  *         the first failed block, and the core is not started then.
   * @note   A file that cannot be mapped is recorded as STLINK_ERR_FILE, a
   *         range outside the SRAM or an unaligned @p addr as STLINK_ERR_PARAM
   *         (see stlink_last_error()).
   */
 int32_t stlink_fwrite_sram(stlink_t *sl, const char *path, stm32_addr_t addr) {
-    // write the file in sram at addr
-
-    int32_t error = -1;
-    uint32_t off;
-    uint32_t len;
+    int32_t error;
     mapped_file_t mf = MAPPED_FILE_INITIALIZER;
 
     if(stlink_map_file(&mf, path) == -1) {
@@ -416,66 +409,7 @@ int32_t stlink_fwrite_sram(stlink_t *sl, const char *path, stm32_addr_t addr) {
     }
 
     stlink_progress_file(sl, path, &mf);
-
-    // check if addr range is inside the SRAM
-    if(addr < sl->sram_base) {
-        ELOG("addr too low\n");
-        stlink_set_error(sl, STLINK_ERR_PARAM);
-        goto on_error;
-    } else if((addr + mf.len) < addr) {
-        ELOG("addr overruns\n");
-        stlink_set_error(sl, STLINK_ERR_PARAM);
-        goto on_error;
-    } else if((addr + mf.len) > (sl->sram_base + sl->sram_size)) {
-        ELOG("addr too high\n");
-        stlink_set_error(sl, STLINK_ERR_PARAM);
-        goto on_error;
-    } else if(addr & 3) {
-        ELOG("unaligned addr\n");
-        stlink_set_error(sl, STLINK_ERR_PARAM);
-        goto on_error;
-    }
-
-    len = mf.len;
-
-    if(len & 3) {
-        len -= len & 3;
-    }
-
-    // do the copy by 1kB blocks
-    for(off = 0; off < len; off += 1024) {
-        uint32_t size = 1024;
-
-        if((off + size) > len) {
-            size = len - off; // len and off are multiples of 4, so is size
-        }
-
-        memcpy(sl->q_buf, mf.base + off, size);
-
-        if(stlink_write_mem32(sl, addr + off, (uint16_t) size)) {
-            ELOG("Failed to write SRAM at %#010x\n", addr + off);
-            goto on_error;
-        }
-    }
-
-    if(mf.len > len) {
-        memcpy(sl->q_buf, mf.base + len, mf.len - len);
-        if(stlink_write_mem8(sl, addr + len, (uint16_t) (mf.len - len))) {
-            ELOG("Failed to write SRAM at %#010x\n", addr + len);
-            goto on_error;
-        }
-    }
-
-    // check the file has been written
-    if(check_file(sl, &mf, addr) == -1) {
-        ELOG("check_file() == -1\n");
-        goto on_error;
-    }
-
-    error = 0; // success
-    stlink_fwrite_finalize(sl, addr);
-
-on_error:
+    error = stlink_mwrite_sram(sl, mf.base, mf.len, addr);
     stlink_unmap_file(&mf);
     return (error);
 }
@@ -522,11 +456,6 @@ int32_t stlink_write_buffer_to_sram(stlink_t *sl, flash_loader_t *fl, const uint
 
     return (ret);
 }
-
-// O_BINARY only exists where open() distinguishes text and binary files (e.g. Windows)
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
 
 /**
   * @brief  Read target memory into a raw binary or Intel HEX file.

@@ -26,7 +26,6 @@
 
 
 #define FLASH_REGS_BANK2_OFS      0x40
-#define FLASH_BANK2_START_ADDR    0x08080000
 
 #define STM32F0_WDG_KR            0x40003000
 #define STM32H7_WDG_KR            0x58004800
@@ -672,7 +671,7 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
         return (-1);
     }
 
-    if((sl->flash_type == STM32_FLASH_TYPE_F1_XL) && (target >= FLASH_BANK2_START_ADDR)) {
+    if((sl->flash_type == STM32_FLASH_TYPE_F1_XL) && (target >= STM32_F1_FLASH_BANK2_BASE)) {
         flash_base = FLASH_REGS_BANK2_OFS;
     } else if (sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
             sl->flash_type == STM32_FLASH_TYPE_U5) {
@@ -702,17 +701,6 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
         cause = stlink_last_error(sl); // recorded by the backend
         goto error;
     }
-
-/*
- * This piece of code used to try to spin for .1 second by waiting doing 10000 rounds of 10 µs.
- * But because this usually runs on Unix-like OSes, the 10 µs get rounded up to the "tick"
- * (actually almost two ticks) of the system. 1 ms. Thus, the ten thousand attempts, when
- * "something goes wrong" that requires the error message "flash loader run error" would wait
- * for something like 20 seconds before coming up with the error.
- * By increasing the sleep-per-round to the same order-of-magnitude as the tick-rounding that
- * the OS uses, the wait until the error message is reduced to the same order of magnitude
- * as what was intended. -- REW.
- */
 
     // wait until done (reaches breakpoint)
     start = time_ms();
@@ -775,8 +763,6 @@ error:
     return (-1);
 }
 
-
-/* === Content from old source file flashloader.c === */
 
 #define L1_WRITE_BLOCK_SIZE 0x80
 #define L0_WRITE_BLOCK_SIZE 0x40
@@ -1115,33 +1101,13 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
         ILOG("Starting Flash write for L0\n");
 
         uint32_t val;
-        uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
+        int32_t locked = unlock_flash_l0(sl, get_stm32l0_flash_base(sl), &val); // pecr and program memory
 
-        // disable pecr protection
-        stlink_write_debug32(sl, flash_regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY1);
-        stlink_write_debug32(sl, flash_regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY2);
-
-        // check pecr.pelock is cleared
-        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
-            return (-1);
+        if(locked > 0) {
+            ELOG("pecr.%s not clear\n", (locked == (1 << STM32_FLASH_L0_PELOCK)) ? "pelock" : "prglock");
         }
 
-        if(val & (1 << 0)) {
-            ELOG("pecr.pelock not clear\n");
-            return (-1);
-        }
-
-        // unlock program memory
-        stlink_write_debug32(sl, flash_regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY1);
-        stlink_write_debug32(sl, flash_regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY2);
-
-        // check pecr.prglock is cleared
-        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
-            return (-1);
-        }
-
-        if(val & (1 << 1)) {
-            ELOG("pecr.prglock not clear\n");
+        if(locked) {
             return (-1);
         }
 
@@ -1178,7 +1144,7 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
         if(sl->flash_type == STM32_FLASH_TYPE_F1_XL) {
             set_flash_cr_pg(sl, BANK_2);
         }
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
+    } else { // STM32H7 (an unknown flash type has no status register and has ended at the wait above)
         ILOG("Starting Flash write for H7\n");
 
         if(unlock_flash_if(sl)) { // unlock the cr
@@ -1196,11 +1162,82 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl) {
                 write_flash_cr_psiz(sl, 3 /* 64 bit */, BANK_2);
             }
         }
-    } else {
-        ELOG("unknown coreid, not sure how to write: %x\n", sl->core_id);
-        return (-1);
     }
 
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Program data without a flash loader, one programming unit after
+  *         the other.
+  * @param  sl    Pointer to the stlink context
+  * @param  addr  Destination address of the data
+  * @param  base  Data, @p len bytes
+  * @param  off   Offset of the first byte to program, a multiple of @p block
+  * @param  len   Number of bytes of the data
+  * @param  block Programming unit in bytes: a word (STM32L0/L1), a double word
+  *               (STM32C0, G0, G4, WB/WL), a row of 16 bytes (STM32C5) or a
+  *               block of 64 bytes (STM32H7)
+  * @retval 0 on success, -1 on error (stlink_t::flash_pgsz is not 0, checked
+  *         by the caller)
+  * @note   No byte behind @p base + @p len is read: a partial last unit is
+  *         completed with the erased value. A unit of up to 8 bytes is written
+  *         word by word (two 32 bit writes per double word, as the reference
+  *         manuals of G0, G4 and WB describe it; the results of these writes
+  *         are not checked). A larger unit is written in one transfer: the
+  *         STM32C5 latches the four words of a row and stalls on an incomplete
+  *         one, the STM32H7 takes a block into its write queue (a whole number
+  *         of flash words of 256 or 128 bits). The flash controller is polled
+  *         once per unit; only the STM32C5 path checks the flash errors after
+  *         every unit, the caller checks them at the end.
+  * @note   The progress is reported in pages before the last unit of a page is
+  *         written, on STM32H7 in bytes after every block.
+  */
+static int32_t write_direct(stlink_t *sl, stm32_addr_t addr, const uint8_t *base, uint32_t off, uint32_t len,
+                            uint32_t block) {
+    const bool is_c5 = (sl->flash_type == STM32_FLASH_TYPE_C5);
+    const bool is_h7 = (sl->flash_type == STM32_FLASH_TYPE_H7);
+    // total number of pages for the progress: STM32C5 counts the completed last row
+    const uint32_t pages = (is_c5 ? (len + block - 1) / block * block : len) / sl->flash_pgsz;
+    const uint8_t erased_pattern = stlink_get_erased_pattern(sl);
+    uint8_t data[64];
+
+    for(; off < len; off += block) {
+        uint32_t chunk = (len - off < block) ? len - off : block;
+
+        memcpy(data, base + off, chunk);
+        memset(data + chunk, erased_pattern, block - chunk);
+
+        if(!is_h7 && (off % sl->flash_pgsz) >= (sl->flash_pgsz - block)) {
+            stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, off / sl->flash_pgsz + 1, pages, false);
+        }
+
+        if(block > 8) {
+            memcpy(sl->q_buf, data, block);
+
+            if(stlink_write_mem32(sl, addr + off, (uint16_t) block)) {
+                ELOG("stlink_write_mem32(%#x) failed! == -1\n", (addr + off));
+                check_flash_error(sl);
+                return (-1);
+            }
+        } else {
+            for(uint32_t i = 0; i < block; i += sizeof(uint32_t)) {
+                stlink_write_debug32(sl, addr + off + i, stlink_buf_read_u32(data, i));
+            }
+        }
+
+        // wait for the flash controller before the next unit
+        if(wait_flash_busy_checked(sl) || (is_c5 && check_flash_error(sl))) {
+            return (-1);
+        }
+
+        if(is_h7) {
+            stlink_progress_write(sl, STLINK_PROGRESS_UNIT_BYTES, off + chunk, len, true);
+        }
+    }
+
+    stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, is_h7);
     return (0);
 }
 
@@ -1256,69 +1293,26 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
             off += size;
         }
     } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        // C5 programs flash in 16-byte (128-bit) rows: four 32-bit words are
-        // latched, then the controller commits one row per BSY cycle (RM0522;
-        // matches the DFP mem_loader_program). Writing a single word leaves the
-        // row incomplete and the controller stalls, so write whole rows via one
-        // MEM-AP transfer and wait for BSY only once per row.
-        const uint32_t row = 16;
+        // C5 programs flash in 16-byte (128-bit) rows (RM0522; matches the DFP mem_loader_program)
+        if(len % 16 != 0) { WLOG("Aligning data size to 16 bytes\n"); }
 
-        const uint32_t padded_len = (len + row - 1) & ~(row - 1);
-        if(len != padded_len) { WLOG("Aligning data size to 16 bytes\n"); }
+        DLOG("Starting %3u row write\n", ((len + 15) & ~15u) / 16);
 
-        DLOG("Starting %3u row write\n", padded_len / row);
-
-        for(off = 0; off < padded_len; off += row) {
-            uint32_t bytes_to_copy = len - off < row ? len - off : row;
-            memcpy(sl->q_buf, base + off, bytes_to_copy);
-            memset(sl->q_buf + bytes_to_copy, 0xFF, row - bytes_to_copy);
-
-            if((off % sl->flash_pgsz) > (sl->flash_pgsz - row - 1)) {
-                stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1),
-                                      (padded_len / sl->flash_pgsz), false);
-            }
-
-            if(stlink_write_mem32(sl, addr + off, (uint16_t)row)) {
-                ELOG("stlink_write_mem32(%#x) failed! == -1\n", (addr + off));
-                check_flash_error(sl);
-                return (-1);
-            }
-
-            if(wait_flash_busy_checked(sl) || check_flash_error(sl)) {
-                return (-1);
-            }
+        if(write_direct(sl, addr, base, 0, len, 16)) {
+            return (-1);
         }
-
-        stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, false);
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL ||
                sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
                sl->flash_type == STM32_FLASH_TYPE_C0) {
-
         DLOG("Starting %3u page write\n", len / sl->flash_pgsz);
-        uint32_t data[2];
-        for (off = 0; off < len; off += sizeof(data)) {
-            if ((off % sl->flash_pgsz) >= (sl->flash_pgsz - sizeof(data))) {
-                stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1),
-                                      (len / sl->flash_pgsz), false);
-            }
 
-            memset(&data, 0xFF, sizeof(data));
-            memcpy(&data, base + off, (len - off) < sizeof(data) ? (len - off) : sizeof(data));
-            for (uint8_t i = 0; i < sizeof(data) / sizeof(data[0]); i++) {
-                stlink_write_debug32(sl, addr + off + i * sizeof(uint32_t), data[i]);
-            }
-
-            // wait for 'busy' bit in FLASH_SR to clear
-            if(wait_flash_busy_checked(sl)) {
-                return (-1);
-            }
+        if(write_direct(sl, addr, base, 0, len, 8)) {
+            return (-1);
         }
-        stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, false);
     } else if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
         uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
         uint32_t pagesize = (flash_regs_base == STM32_FLASH_L0_REGS_ADDR)? L0_WRITE_BLOCK_SIZE : L1_WRITE_BLOCK_SIZE;
-        uint8_t erased_pattern = stlink_get_erased_pattern(sl);
 
         DLOG("Starting %3u page write\n", len / sl->flash_pgsz);
 
@@ -1333,27 +1327,9 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
         }
 
         // write remaining word in program memory
-        for(; off < len; off += sizeof(uint32_t)) {
-            uint8_t word[sizeof(uint32_t)];
-            uint32_t chunk = (len - off < sizeof(word)) ? len - off : sizeof(word);
-
-            if((off % sl->flash_pgsz) > (sl->flash_pgsz - 5)) {
-                stlink_progress_write(sl, STLINK_PROGRESS_UNIT_PAGES, (off / sl->flash_pgsz + 1), (len / sl->flash_pgsz), false);
-            }
-
-            // complete a partial last word with the erased value, no read behind base + len
-            memset(word, erased_pattern, sizeof(word));
-            memcpy(word, base + off, chunk);
-            stlink_write_debug32(sl, addr + off, stlink_buf_read_u32(word, 0));
-
-            // wait for sr.busy to be cleared
-            if(wait_flash_busy_checked(sl)) {
-                return (-1);
-            }
-
-            // TODO: check redo write operation
+        if(write_direct(sl, addr, base, off, len, sizeof(uint32_t))) {
+            return (-1);
         }
-        stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, false);
     } else if((sl->flash_type == STM32_FLASH_TYPE_F0_F1_F3) || (sl->flash_type == STM32_FLASH_TYPE_F1_XL)) {
         int32_t write_block_count = 0;
         for(off = 0; off < len; off += sl->flash_pgsz) {
@@ -1382,37 +1358,15 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
         }
         stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, true);
     } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
-        uint8_t erased_pattern = stlink_get_erased_pattern(sl);
-
         /* Program STM32H7x in blocks of 64 bytes, a whole number of flash words on every line:
          * 2 flash words of 256 bits on STM32H742/743/750/753 (RM0433 Rev 9), STM32H745/747/755/757
          * (RM0399 Rev 5) and STM32H723/725/730/733/735 (RM0468 Rev 3), 4 flash words of 128 bits
          * on STM32H7A3/7B3/7B0 (RM0455 Rev 13). The flash controller executes one write command
          * while the next one waits in its write queue, and stalls the bus while the queue is
-         * full, so a block is written in one transfer and QW is polled once per block
-         * (wait_flash_busy()). */
-        for(off = 0; off < len;) {
-            uint32_t chunk = (len - off > 64) ? 64 : len - off;
-            memcpy(sl->q_buf, base + off, chunk);
-            // complete a partial last block with the erased value, not with stale q_buf data
-            memset(sl->q_buf + chunk, erased_pattern, 64 - chunk);
-
-            if(stlink_write_mem32(sl, addr + off, 64)) {
-                ELOG("stlink_write_mem32(%#x) failed! == -1\n", (addr + off));
-                check_flash_error(sl);
-                return (-1);
-            }
-
-            if(wait_flash_busy_checked(sl)) {
-                return (-1);
-            }
-
-            off += chunk;
-
-            // show progress
-            stlink_progress_write(sl, STLINK_PROGRESS_UNIT_BYTES, off, len, true);
+         * full, so a block is written in one transfer and QW is polled once per block. */
+        if(write_direct(sl, addr, base, 0, len, 64)) {
+            return (-1);
         }
-        stlink_progress_event(sl, STLINK_PROGRESS_WRITE_DONE, true);
     } else if((sl->flash_type == STM32_FLASH_TYPE_WB0) && is_exclusively_otp) {
         // WB0 OTP area can not be written with BURSTWRITE as implemented in flashloader
         // Writes are done as 32bit words, out of bounds bytes are written as 0xFF (no change to flash)
@@ -1519,16 +1473,8 @@ int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl) {
         }
         lock_flash(sl);
     } else if(sl->flash_type == STM32_FLASH_TYPE_L0_L1) {
-        uint32_t val;
-        uint32_t flash_regs_base = get_stm32l0_flash_base(sl);
-
         // reset lock bits; without the current value of FLASH_PECR nothing is written to it
-        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
-            ret = -1;
-        } else {
-            val |= (1 << 0) | (1 << 1) | (1 << 2);
-            stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
-        }
+        ret = lock_flash_l0(sl, get_stm32l0_flash_base(sl));
     }
 
     // enable interrupt

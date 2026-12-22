@@ -362,7 +362,9 @@ extern "C" {
 #define STM32_FLASH_L0_OPTKEY2 0x24252627
 
 #define STM32_FLASH_L0_PELOCK (0)
+#define STM32_FLASH_L0_PRGLOCK (1) /* Program memory lock (L0 and L1) */
 #define STM32_FLASH_L0_OPTLOCK (2)
+#define STM32_FLASH_L0_ERASE (9)   /* Page or mass erase requested (L0 and L1) */
 #define STM32_FLASH_L0_OBL_LAUNCH (18)
 
 // L0 Flash status register

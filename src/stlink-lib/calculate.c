@@ -21,6 +21,26 @@
 
 
 /**
+  * @brief  Private Helper Function
+  *         Sector number of an offset in a bank with the sector layout of
+  *         STM32F2/F4/F7: 4 sectors of @p unit bytes, one of 4 units and the
+  *         following ones of 8 units.
+  * @param  offset Offset from the start of the bank
+  * @param  unit   Size of the first sectors: 16 KiB, or 32 KiB for STM32F7 in
+  *                single-bank mode
+  * @retval sector number within the bank
+  */
+static uint32_t sector_from_offset(uint32_t offset, uint32_t unit) {
+    if(offset < 4 * unit) {
+        return (offset / unit);
+    } else if(offset < 8 * unit) {
+        return (4);
+    } else {
+        return (offset / (8 * unit) + 4);
+    }
+}
+
+/**
   * @brief  Sector number of a flash address on STM32F2/F4 with the layout of the
   *         2 MiB dual-bank devices.
   * @param  flashaddr address inside the flash
@@ -32,27 +52,13 @@
   *         bank 2, which starts with sector 12.
   */
 uint32_t calculate_F4_sectornum(uint32_t flashaddr) {
-    uint32_t offset = 0;
     flashaddr &= ~STM32_FLASH_BASE; // page now holding the actual flash address
 
     if(flashaddr >= 0x100000) {
-        offset = 12;
-        flashaddr -= 0x100000;
+        return (12 + sector_from_offset(flashaddr - 0x100000, 0x4000));
     }
 
-    if(flashaddr < 0x4000) {
-        return (offset + 0);
-    } else if(flashaddr < 0x8000) {
-        return (offset + 1);
-    } else if(flashaddr < 0xc000) {
-        return (offset + 2);
-    } else if(flashaddr < 0x10000) {
-        return (offset + 3);
-    } else if(flashaddr < 0x20000) {
-        return (offset + 4);
-    } else {
-        return (offset + (flashaddr / 0x20000) + 4);
-    }
+    return (sector_from_offset(flashaddr, 0x4000));
 }
 
 /**
@@ -66,32 +72,16 @@ uint32_t calculate_F4_sectornum(uint32_t flashaddr) {
   *         sector 12, also when bank 1 ends with sector 7 on 1 MiB devices.
   */
 uint32_t calculate_F4_device_sectornum(stlink_t *sl, uint32_t flashaddr) {
-    uint32_t offset = 0;
+    uint32_t banksize = sl->flash_size / 2;
+
     flashaddr &= ~STM32_FLASH_BASE; // page now holding the actual flash address
 
     // Dual-bank flash: bank 2 starts at half the flash size with sector 12
-    if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-        uint32_t banksize = sl->flash_size / 2;
-
-        if(flashaddr >= banksize) {
-            offset = 12;
-            flashaddr -= banksize;
-        }
+    if((sl->chip_flags & CHIP_F_HAS_DUAL_BANK) && flashaddr >= banksize) {
+        return (12 + sector_from_offset(flashaddr - banksize, 0x4000));
     }
 
-    if(flashaddr < 0x4000) {
-        return (offset + 0);
-    } else if(flashaddr < 0x8000) {
-        return (offset + 1);
-    } else if(flashaddr < 0xc000) {
-        return (offset + 2);
-    } else if(flashaddr < 0x10000) {
-        return (offset + 3);
-    } else if(flashaddr < 0x20000) {
-        return (offset + 4);
-    } else {
-        return (offset + (flashaddr / 0x20000) + 4);
-    }
+    return (sector_from_offset(flashaddr, 0x4000));
 }
 
 /**
@@ -104,15 +94,7 @@ uint32_t calculate_F4_device_sectornum(stlink_t *sl, uint32_t flashaddr) {
   *         256 KiB.
   */
 uint32_t calculate_F7_sectornum(uint32_t flashaddr) {
-    flashaddr &= ~STM32_FLASH_BASE; // Page now holding the actual flash address
-
-    if(flashaddr < 0x20000) {
-        return (flashaddr / 0x8000);
-    } else if(flashaddr < 0x40000) {
-        return (4);
-    } else {
-        return ((flashaddr / 0x40000) + 4);
-    }
+    return (sector_from_offset(flashaddr & ~STM32_FLASH_BASE, 0x8000));
 }
 
 /**
@@ -122,39 +104,17 @@ uint32_t calculate_F7_sectornum(uint32_t flashaddr) {
   * @retval sector number
   * @note   Single-bank layout: sectors 0 to 3 have 32 KiB, sector 4 128 KiB and
   *         the following ones 256 KiB. F76x/F77x in dual-bank mode
-  *         (CHIP_F_HAS_DUAL_BANK set in stlink_t::chip_flags): two banks of half
-  *         the flash size, sectors 0 to 3 of each bank have 16 KiB, sector 4
-  *         64 KiB and the following ones 128 KiB; bank 2 starts with sector 12.
+  *         (CHIP_F_HAS_DUAL_BANK set in stlink_t::chip_flags) have the layout
+  *         of STM32F4 with two banks: two banks of half the flash size, sectors
+  *         0 to 3 of each bank have 16 KiB, sector 4 64 KiB and the following
+  *         ones 128 KiB; bank 2 starts with sector 12.
   */
 uint32_t calculate_F7_device_sectornum(stlink_t *sl, uint32_t flashaddr) {
-    flashaddr &= ~STM32_FLASH_BASE; // Page now holding the actual flash address
-
     if(sl->chip_flags & CHIP_F_HAS_DUAL_BANK) {
-        // F76x/F77x in dual-bank mode: bank 2 starts at half the flash size with sector 12
-        uint32_t offset = 0;
-        uint32_t banksize = sl->flash_size / 2;
-
-        if(flashaddr >= banksize) {
-            offset = 12;
-            flashaddr -= banksize;
-        }
-
-        if(flashaddr < 0x10000) {
-            return (offset + (flashaddr / 0x4000));
-        } else if(flashaddr < 0x20000) {
-            return (offset + 4);
-        } else {
-            return (offset + (flashaddr / 0x20000) + 4);
-        }
+        return (calculate_F4_device_sectornum(sl, flashaddr));
     }
 
-    if(flashaddr < 0x20000) {
-        return (flashaddr / 0x8000);
-    } else if(flashaddr < 0x40000) {
-        return (4);
-    } else {
-        return ((flashaddr / 0x40000) + 4);
-    }
+    return (sector_from_offset(flashaddr & ~STM32_FLASH_BASE, 0x8000));
 }
 
 /**

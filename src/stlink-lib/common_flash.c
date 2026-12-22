@@ -26,8 +26,6 @@
 #include "stm32.h"
 
 
-#define DEBUG_FLASH 0
-
 // Upper bound for a single program/erase operation to finish. Mass erases are
 // polled separately (wait_flash_busy_progress), so this only needs to cover
 // the slowest page/sector erase with some margin.
@@ -415,9 +413,6 @@ uint32_t read_flash_cr(stlink_t *sl, uint32_t bank) {
         res = 0;
     }
 
-#if DEBUG_FLASH
-    DLOG("CR:0x%x\n", res);
-#endif
     return (res);
 }
 
@@ -438,6 +433,63 @@ int32_t read_flash_reg(stlink_t *sl, uint32_t reg, uint32_t *val) {
         return (-1);
     }
 
+    return (0);
+}
+
+/**
+  * @brief  Unlock FLASH_PECR and the program memory of an STM32L0/L1.
+  * @param  sl        Pointer to the stlink context
+  * @param  regs_base Base address of the flash registers
+  * @param  pecr      Receives the last value read from FLASH_PECR
+  * @retval 0 if both locks are open, the mask of the lock bit that is still
+  *         set (PELOCK or PRGLOCK), -1 if FLASH_PECR cannot be read (logged)
+  * @note   The page erase and the programming need both locks open; the
+  *         generic unlock_flash_if() opens PELOCK only, which is all the
+  *         option bytes need. PRGKEY is only written once PELOCK reads as open.
+  */
+int32_t unlock_flash_l0(stlink_t *sl, uint32_t regs_base, uint32_t *pecr) {
+    // disable pecr protection
+    stlink_write_debug32(sl, regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY1);
+    stlink_write_debug32(sl, regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY2);
+
+    // check pecr.pelock is cleared
+    if(read_flash_reg(sl, regs_base + FLASH_PECR_OFF, pecr)) {
+        return (-1);
+    }
+
+    if(*pecr & (1u << STM32_FLASH_L0_PELOCK)) {
+        return (1 << STM32_FLASH_L0_PELOCK);
+    }
+
+    // unlock program memory
+    stlink_write_debug32(sl, regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY1);
+    stlink_write_debug32(sl, regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY2);
+
+    // check pecr.prglock is cleared
+    if(read_flash_reg(sl, regs_base + FLASH_PECR_OFF, pecr)) {
+        return (-1);
+    }
+
+    return (*pecr & (1u << STM32_FLASH_L0_PRGLOCK));
+}
+
+/**
+  * @brief  Set the lock bits PELOCK, PRGLOCK and OPTLOCK of an STM32L0/L1.
+  * @param  sl        Pointer to the stlink context
+  * @param  regs_base Base address of the flash registers
+  * @retval 0 on success, -1 if FLASH_PECR cannot be read (logged)
+  * @note   The bits are set in the value read from FLASH_PECR; without that
+  *         value nothing is written.
+  */
+int32_t lock_flash_l0(stlink_t *sl, uint32_t regs_base) {
+    uint32_t val;
+
+    if(read_flash_reg(sl, regs_base + FLASH_PECR_OFF, &val)) {
+        return (-1);
+    }
+
+    val |= (1u << STM32_FLASH_L0_PELOCK) | (1u << STM32_FLASH_L0_PRGLOCK) | (1u << STM32_FLASH_L0_OPTLOCK);
+    stlink_write_debug32(sl, regs_base + FLASH_PECR_OFF, val);
     return (0);
 }
 
@@ -512,8 +564,9 @@ void lock_flash(stlink_t *sl) {
  * bank are cleared. On most families this is the status register itself
  * (flags are rc_w1), but some families have read-only status registers and a
  * dedicated clear register with CLR_* bits at the same positions as the
- * status flags (H5: NSCCR, H7: CCR1/CCR2, C5: CCR). Writing the status
- * register on those parts is a no-op and leaves latched errors in place.
+ * status flags (H7: CCR1/CCR2, C5: CCR). Writing the status register on those
+ * parts is a no-op and leaves latched errors in place. Only called by
+ * clear_flash_error() for the flash types it handles this way (not for H5).
  */
 static inline int32_t write_flash_sr(stlink_t *sl, uint32_t bank, uint32_t val) {
     uint32_t sr_reg;
@@ -540,19 +593,13 @@ static inline int32_t write_flash_sr(stlink_t *sl, uint32_t bank, uint32_t val) 
     } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
             sl->flash_type == STM32_FLASH_TYPE_U5) {
         sr_reg = get_stm32l5_u3_u5_flash_sr(sl);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H5) {
-        // FLASH_NSSR is read-only, flags are cleared through FLASH_NSCCR
-        sr_reg = STM32_FLASH_H5_NSCCR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
         sr_reg = STM32_FLASH_WB_SR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_WB0) {
         sr_reg = STM32_FLASH_WB0_IRQRAW;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
-        // FLASH_SR is read-only, flags are cleared through FLASH_CCR
-        sr_reg = STM32_FLASH_C5_CCR;
     } else {
-        ELOG("method 'write_flash_sr' is unsupported\n");
-        return (-1);
+        // STM32C5: FLASH_SR is read-only, flags are cleared through FLASH_CCR
+        sr_reg = STM32_FLASH_C5_CCR;
     }
 
     return stlink_write_debug32(sl, sr_reg, val);
@@ -779,21 +826,16 @@ void wait_flash_busy(stlink_t *sl) {
     (void) wait_flash_busy_checked(sl);
 }
 
+/**
+  * @brief  Check whether the flash controller of an STM32U3/U5 is waiting for
+  *         more data to write (WDW).
+  * @param  sl Pointer to the stlink context
+  * @retval The WDW bit of the status register, 0 if no data is awaited
+  * @note   Only called for STM32U3 and U5 (stlink_flashloader_start(),
+  *         unlock_option_bytes()), the other flash types have no such flag.
+  */
 uint32_t is_flash_waiting_for_data_write(stlink_t *sl) {
-    uint32_t sr_wdw_shift;
-
-    switch (sl->flash_type) {
-    case STM32_FLASH_TYPE_U3:
-    case STM32_FLASH_TYPE_U5:
-        sr_wdw_shift = STM32_FLASH_U3_U5_NSSR_WDW;
-        break;
-    default:
-        ELOG("method 'is_flash_waiting_for_data_write' is unsupported\n");
-        return (-1);
-        break;
-    }
-
-    return read_flash_sr(sl, BANK_1) & (1 << sr_wdw_shift);
+    return read_flash_sr(sl, BANK_1) & (1 << STM32_FLASH_U3_U5_NSSR_WDW);
 }
 
 /* STM32H7: error flags that report a failed program or erase operation */
@@ -1184,12 +1226,7 @@ int32_t lock_flash_option(stlink_t *sl) {
             return (-1);
         }
 
-        if(active_bit_level == 0) {
-            n &= ~(1u << optlock_shift);
-        } else {
-            n |= (1u << optlock_shift);
-        }
-
+        n |= (1u << optlock_shift); // STM32H7 only, a lock bit
         stlink_write_debug32(sl, optcr2_reg, n);
     }
 
@@ -1283,7 +1320,7 @@ static bool is_flash_option_locked(stlink_t *sl) {
 }
 
 static int32_t unlock_flash_option(stlink_t *sl) {
-    uint32_t optkey_reg, optkey2_reg = 0;
+    uint32_t optkey_reg;
     uint32_t optkey1 = FLASH_OPTKEY1;
     uint32_t optkey2 = FLASH_OPTKEY2;
 
@@ -1340,11 +1377,6 @@ static int32_t unlock_flash_option(stlink_t *sl) {
     stlink_write_debug32(sl, optkey_reg, optkey1);
     stlink_write_debug32(sl, optkey_reg, optkey2);
 
-    if(optkey2_reg) {
-        stlink_write_debug32(sl, optkey2_reg, optkey1);
-        stlink_write_debug32(sl, optkey2_reg, optkey2);
-    }
-
     return (0);
 }
 
@@ -1380,9 +1412,6 @@ void write_flash_cr_psiz(stlink_t *sl, uint32_t n,
 
     x &= ~(0x03 << psize_shift);
     x |= (n << psize_shift);
-#if DEBUG_FLASH
-    DLOG("PSIZ:0x%x 0x%x\n", x, n);
-#endif
     stlink_write_debug32(sl, cr_reg, x);
 }
 
@@ -1489,9 +1518,6 @@ static inline void write_flash_cr_snb(stlink_t *sl, uint32_t n, uint32_t bank) {
     x &= ~snb_mask;
     x |= (n << snb_shift);
     x |= (1 << ser_shift);
-#if DEBUG_FLASH
-    DLOG("SNB:0x%x 0x%x\n", x, n);
-#endif
     stlink_write_debug32(sl, cr_reg, x);
 }
 
@@ -1507,11 +1533,9 @@ static int32_t set_flash_cr_per(stlink_t *sl, uint32_t bank) {
     uint32_t cr_reg, val;
     uint32_t per_shift = FLASH_CR_PER;
 
+    // not called for STM32G0/G4: their page erase sets PER together with the page number
     if(sl->flash_type == STM32_FLASH_TYPE_C0) {
         cr_reg = STM32_FLASH_C0_CR;
-    } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
-               sl->flash_type == STM32_FLASH_TYPE_G4) {
-        cr_reg = STM32_FLASH_Gx_CR;
     } else if(sl->flash_type == STM32_FLASH_TYPE_L5 || sl->flash_type == STM32_FLASH_TYPE_U3 ||
             sl->flash_type == STM32_FLASH_TYPE_U5) {
         cr_reg = get_stm32l5_u3_u5_flash_cr(sl);
@@ -1568,9 +1592,6 @@ static inline void write_flash_cr_bker_pnb(stlink_t *sl, uint32_t n) {
     x &= ~(1 << STM32_FLASH_L4_CR_MER2);
     x |= (n << STM32_FLASH_L4_CR_PNB);
     x |= (uint32_t) (1lu << STM32_FLASH_L4_CR_PER);
-#if DEBUG_FLASH
-    DLOG("BKER:PNB:0x%x 0x%x\n", x, n);
-#endif
     stlink_write_debug32(sl, STM32_FLASH_L4_CR, x);
 }
 
@@ -1695,10 +1716,6 @@ static int32_t set_flash_cr_mer(stlink_t *sl, bool v, uint32_t bank) {
         cr_reg = STM32_FLASH_H5_NSCR;
         cr_mer = (1 << STM32_FLASH_H5_NSCR_MER);
         cr_pg = (1 << STM32_FLASH_H5_NSCR_PG);
-    } else if(sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
-        cr_reg = STM32_FLASH_WB_CR;
-        cr_mer = (1 << FLASH_CR_MER);
-        cr_pg = (1 << FLASH_CR_PG);
     } else if(sl->flash_type == STM32_FLASH_TYPE_C5) {
         cr_reg = STM32_FLASH_C5_CR;
         cr_mer = (1 << STM32_FLASH_C5_CR_MER);
@@ -1823,10 +1840,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         }
 
         ret = wait_flash_busy_checked(sl); // wait for completion
-        lock_flash(sl);                    // TODO: fails to program if this is in
-#if DEBUG_FLASH
-        DLOG("Erase Final CR:0x%x\n", read_flash_cr(sl, BANK_1));
-#endif
+        lock_flash(sl);
 
         // STM32L0
         // STM32L1
@@ -1840,38 +1854,20 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             return (-1);
         }
 
-        if((val & (1 << 0)) || (val & (1 << 1))) {
-            // disable pecr protection
-            stlink_write_debug32(sl, flash_regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY1);
-            stlink_write_debug32(sl, flash_regs_base + FLASH_PEKEYR_OFF, STM32_FLASH_L0_PEKEY2);
+        if(val & ((1u << STM32_FLASH_L0_PELOCK) | (1u << STM32_FLASH_L0_PRGLOCK))) {
+            int32_t locked = unlock_flash_l0(sl, flash_regs_base, &val);
 
-            // check pecr.pelock is cleared
-            if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
-                return (-1);
+            if(locked > 0) {
+                WLOG("pecr.%s not clear (%#x)\n", (locked == (1 << STM32_FLASH_L0_PELOCK)) ? "pelock" : "prglock", val);
             }
 
-            if(val & (1 << 0)) {
-                WLOG("pecr.pelock not clear (%#x)\n", val);
-                return (-1);
-            }
-
-            // unlock program memory
-            stlink_write_debug32(sl, flash_regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY1);
-            stlink_write_debug32(sl, flash_regs_base + FLASH_PRGKEYR_OFF, STM32_FLASH_L0_PRGKEY2);
-
-            // check pecr.prglock is cleared
-            if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
-                return (-1);
-            }
-
-            if(val & (1 << 1)) {
-                WLOG("pecr.prglock not clear (%#x)\n", val);
+            if(locked) {
                 return (-1);
             }
         }
 
         // set pecr.{erase,prog}
-        val |= (1 << 9) | (1 << 3);
+        val |= (1u << STM32_FLASH_L0_ERASE) | (1u << STM32_FLASH_L1_PROG);
         stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
 
         // write 0 to the first word of the page to be erased
@@ -1885,12 +1881,9 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         ret = wait_flash_busy_checked(sl);
 
         // reset lock bits
-        if(read_flash_reg(sl, flash_regs_base + FLASH_PECR_OFF, &val)) {
+        if(lock_flash_l0(sl, flash_regs_base)) {
             return (-1);
         }
-
-        val |= (1 << 0) | (1 << 1) | (1 << 2);
-        stlink_write_debug32(sl, flash_regs_base + FLASH_PECR_OFF, val);
     } else if(sl->flash_type == STM32_FLASH_TYPE_G0 ||
                sl->flash_type == STM32_FLASH_TYPE_G4 ||
                sl->flash_type == STM32_FLASH_TYPE_L5 ||
@@ -2180,8 +2173,8 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
         clear_flash_cr_per(sl, bank); // clear the page erase bit
         lock_flash(sl);
 
-        // STM32H7
-    } else if(sl->flash_type == STM32_FLASH_TYPE_H7) {
+        // STM32H7 (an unknown flash type has no status register and has ended at the wait above)
+    } else {
         uint32_t bank = (flashaddr < STM32_H7_FLASH_BANK2_BASE) ? BANK_1 : BANK_2;
 
         if(unlock_flash_if(sl)) { // unlock if locked
@@ -2196,11 +2189,6 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
 
         ret = wait_flash_busy_checked(sl);    // wait for completion
         lock_flash(sl);
-
-        // Unknown Core-ID
-    } else {
-        WLOG("unknown coreid %x, page erase failed\n", sl->core_id);
-        return (-1);
     }
 
     // an erase operation that did not end is an error, also without an error flag
@@ -2285,7 +2273,7 @@ int32_t stlink_erase_flash_section(stlink_t *sl, stm32_addr_t base_addr, uint32_
 int32_t stlink_erase_flash_mass(stlink_t *sl) {
     int32_t err = 0;
 
-    // TODO: Use MER bit to mass-erase WB series.
+    // STM32L0/L1 and WB/WL are erased page by page (the MER bit of WB/WL is not used)
     if(sl->flash_type == STM32_FLASH_TYPE_L0_L1 ||
         sl->flash_type == STM32_FLASH_TYPE_WB_WL) {
 
@@ -2435,11 +2423,8 @@ int32_t stlink_mwrite_flash(stlink_t *sl, uint8_t *data, uint32_t length,
         num_empty = 0;
     }
 
-    /*
-     * TODO: investigate a kind of weird behaviour here:
-     * If the file is identified to be all-empty and four-bytes aligned,
-     * still flash the whole file even if ignoring message is printed.
-     */
+    // Data that consists of the erased value only is not shortened: its pages are erased
+    // (eraseonly), OTP data is written as a whole.
     /* In case the address is within the OTP area we use a different flash method */
     if(addr >= sl->otp_base && addr < sl->otp_base + sl->otp_size) {
         // OTP data is no image to start, the core stays halted
@@ -2471,14 +2456,12 @@ int32_t stlink_mwrite_flash(stlink_t *sl, uint8_t *data, uint32_t length,
   *         devices that use one). A failed start is logged only, the result of
   *         the write is returned.
   * @note   A file that cannot be mapped is recorded as STLINK_ERR_FILE (see
-  *         stlink_last_error()).
+  *         stlink_last_error()). The mapped file is written with
+  *         stlink_mwrite_flash().
   */
 int32_t stlink_fwrite_flash(stlink_t *sl, const char *path, stm32_addr_t addr,
                             const enum erase_type_t erase_type) {
-    /* Write the file in flash at addr */
     int32_t err;
-    uint32_t num_empty, idx;
-    uint8_t erased_pattern = stlink_get_erased_pattern(sl);
     mapped_file_t mf = MAPPED_FILE_INITIALIZER;
 
     if(stlink_map_file(&mf, path) == -1) {
@@ -2488,45 +2471,7 @@ int32_t stlink_fwrite_flash(stlink_t *sl, const char *path, stm32_addr_t addr,
     }
 
     stlink_progress_file(sl, path, &mf);
-
-    if(sl->opt) {
-        idx = (uint32_t) mf.len;
-
-        for(num_empty = 0; num_empty != mf.len; ++num_empty) {
-            if(mf.base[--idx] != erased_pattern) {
-                break;
-            }
-        }
-
-        num_empty -= (num_empty & 3); // round down to words
-
-        if(num_empty != 0) {
-            ILOG("Ignoring %d bytes of 0x%02x at end of file\n", num_empty, erased_pattern);
-        }
-    } else {
-        num_empty = 0;
-    }
-
-    /*
-     * TODO: investigate a kind of weird behaviour here:
-     * If the file is identified to be all-empty and four-bytes aligned,
-     * still flash the whole file even if ignoring message is printed.
-     */
-
-    /* In case the address is within the OTP area we use a different flash method */
-    if(addr >= sl->otp_base && addr < sl->otp_base + sl->otp_size) {
-        // OTP data is no image to start, the core stays halted
-        err = stlink_write_otp(sl, addr, mf.base,
-                               (num_empty == mf.len) ? (uint32_t) mf.len : (uint32_t) mf.len - num_empty);
-    } else {
-        err = stlink_write_flash(sl, addr, mf.base,
-                               (num_empty == mf.len) ? (uint32_t) mf.len : (uint32_t)mf.len - num_empty,
-                               num_empty == mf.len, erase_type);
-
-        if(err == 0 && fwrite_finalize_checked(sl, addr)) {
-            WLOG("The flash has been written, but the image was not started\n");
-        }
-    }
+    err = stlink_mwrite_flash(sl, mf.base, mf.len, addr, erase_type);
     stlink_unmap_file(&mf);
     return (err);
 }
@@ -2701,6 +2646,38 @@ int32_t stlink_check_address_alignment(stlink_t *sl, stm32_addr_t addr) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Program data with the flash loader functions and verify it.
+  * @param  sl   Pointer to the stlink context
+  * @param  addr Destination in the flash or the OTP area
+  * @param  base Data to write, @p len bytes
+  * @param  len  Number of bytes
+  * @retval 0 on success, the result of the first step that failed otherwise
+  * @note   stlink_flashloader_stop() is called in every case: a failed start
+  *         has changed the state as well (DMA clock, interrupt masking, lock,
+  *         PG), and a stale PG bit after a failed write breaks the page erase
+  *         of the next attempt (PGSERR). The data is verified only if all
+  *         steps succeeded.
+  */
+static int32_t program_and_verify(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
+    flash_loader_t fl;
+    int32_t ret = stlink_flashloader_start(sl, &fl);
+    int32_t stop;
+
+    if(ret == 0) {
+        ret = stlink_flashloader_write(sl, &fl, addr, base, len);
+    }
+
+    stop = stlink_flashloader_stop(sl, &fl);
+
+    if(ret == 0) {
+        ret = stop;
+    }
+
+    return (ret ? ret : stlink_verify_write_flash(sl, addr, base, len));
+}
+
+/**
   * @brief  Erase (optionally), program and verify flash.
   * @param  sl         Pointer to the stlink context
   * @param  addr       Destination, the start of a flash page
@@ -2719,11 +2696,10 @@ int32_t stlink_check_address_alignment(stlink_t *sl, stm32_addr_t addr) {
 int32_t stlink_write_flash(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
                            uint32_t len, uint8_t eraseonly,
                            const enum erase_type_t erase_type) {
-    int32_t ret;
-    flash_loader_t fl;
     ILOG("Attempting to write %d (%#x) bytes to stm32 address: %u (%#x)\n", len, len, addr, addr);
 
-    // check addr range is inside the flash
+    // set stlink_t::flash_pgsz to the size of the page at addr: for the flash base the alignment
+    // check below does not calculate it
     stlink_calculate_pagesize(sl, addr);
 
     // Check the address and size validity
@@ -2739,7 +2715,7 @@ int32_t stlink_write_flash(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
         return (-1);
     }
 
-    // make sure we've loaded the context with the chip details
+    // read the core id again (stlink_t::core_id)
     stlink_core_id(sl);
 
     // Erase this section of the flash
@@ -2753,25 +2729,7 @@ int32_t stlink_write_flash(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
         return (0);
     }
 
-    ret = stlink_flashloader_start(sl, &fl);
-    if(ret) {
-        // a failed start has changed the state as well (DMA clock, interrupt masking, lock, PG)
-        stlink_flashloader_stop(sl, &fl);
-        return ret;
-    }
-    ret = stlink_flashloader_write(sl, &fl, addr, base, len);
-    if(ret) {
-        // leave the flash controller in a clean state (PG cleared, locked), otherwise
-        // a stale PG bit breaks the page erase of the next attempt (PGSERR)
-        stlink_flashloader_stop(sl, &fl);
-        return ret;
-    }
-    ret = stlink_flashloader_stop(sl, &fl);
-    if(ret) {
-        return ret;
-    }
-
-    return (stlink_verify_write_flash(sl, addr, base, len));
+    return (program_and_verify(sl, addr, base, len));
 }
 
 /**
@@ -2782,13 +2740,11 @@ int32_t stlink_write_flash(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
   * @param  len  Number of bytes
   * @retval 0 on success, -1 on error
   * @note   After a failed start or write stlink_flashloader_stop() is called
-  *         as in stlink_write_flash(): it ends the programming mode of the
-  *         flash controller and restores the interrupt masking and the DMA
-  *         state of the target.
+  *         as in stlink_write_flash() (program_and_verify()): it ends the
+  *         programming mode of the flash controller and restores the interrupt
+  *         masking and the DMA state of the target.
   */
 int32_t stlink_write_otp(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
-    int32_t ret;
-    flash_loader_t fl;
     ILOG("Attempting to write %d (%#x) bytes to stm32 address: %u (%#x)\n", len, len, addr, addr);
 
     // Check the address and size validity
@@ -2796,25 +2752,10 @@ int32_t stlink_write_otp(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_
         return (-1);
     }
 
-    // make sure we've loaded the context with the chip details
+    // read the core id again (stlink_t::core_id)
     stlink_core_id(sl);
 
-    ret = stlink_flashloader_start(sl, &fl);
-    if(ret) {
-        stlink_flashloader_stop(sl, &fl);
-        return ret;
-    }
-    ret = stlink_flashloader_write(sl, &fl, addr, base, len);
-    if(ret) {
-        stlink_flashloader_stop(sl, &fl);
-        return ret;
-    }
-    ret = stlink_flashloader_stop(sl, &fl);
-    if(ret) {
-        return ret;
-    }
-
-    return (stlink_verify_write_flash(sl, addr, base, len));
+    return (program_and_verify(sl, addr, base, len));
 }
 
 /**
