@@ -41,6 +41,7 @@ Updates & changes:
 - [doc] Contribution guidelines: forks are based on the `testing` branch; hints for `git blame` and line length ([#1519](https://github.com/stlink-org/stlink/issues/1519), [#1522](https://github.com/stlink-org/stlink/pull/1522))
 - [stlink-lib] Failed connections to the target are logged with named status codes and hints on the cause ([#1528](https://github.com/stlink-org/stlink/pull/1528))
 - [stlink-lib] STM32L5 and STM32U5 are separate flash types; watchdog stop and access to the option control registers for L5/U3/U5 ([#1532](https://github.com/stlink-org/stlink/pull/1532))
+- [st-util] Security: the GDB server only accepts local connections, other addresses with the new option `--bind`; semihosting is restricted to files in the working directory of st-util and below ([#1536](https://github.com/stlink-org/stlink/issues/1536))
 - [general] CI: builds and tests also on Ubuntu 26.04 with GCC 15 and Clang 20 to 22
 - [stlink-gui] Migrated from GTK3 to GTK4 (>= 4.6)
 

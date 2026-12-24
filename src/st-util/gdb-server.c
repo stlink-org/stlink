@@ -23,6 +23,7 @@
 #define SEMIHOSTING_OPTION 128
 #define SERIAL_OPTION 127
 #define REMOTE_OPTION 126
+#define BIND_OPTION 125
 
 static stlink_t *connected_stlink = NULL;
 
@@ -43,6 +44,7 @@ typedef struct _st_state_t {
     // things from command line, bleh
     int32_t logging_level;
     int32_t listen_port;
+    const char *bind_addr; // --bind=ADDR: IPv4 address the GDB server listens on
     int32_t persistent;
     enum connect_type connect_mode;
     int32_t freq;
@@ -109,6 +111,7 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
         {"help",                no_argument,       NULL, 'h'},
         {"verbose",             optional_argument, NULL, 'v'},
         {"listen_port",         required_argument, NULL, 'p'},
+        {"bind",                required_argument, NULL, BIND_OPTION},
         {"multi",               optional_argument, NULL, 'm'},
         {"no-reset",            optional_argument, NULL, 'n'},
         {"hot-plug",            optional_argument, NULL, 'n'},
@@ -129,6 +132,9 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
                             "  -p 4242, --listen_port=1234\n"
                             "\t\t\tSet the gdb server listen port. "
                             "(default port: " STRINGIFY(DEFAULT_GDB_LISTEN_PORT) ")\n"
+                            "  --bind <address>\n"
+                            "\t\t\tSet the IPv4 address the gdb server listens on, 0.0.0.0 for all interfaces.\n"
+                            "\t\t\t(default: " DEFAULT_GDB_BIND_ADDR ")\n"
                             "  -m, --multi\n"
                             "\t\t\tSet gdb server to extended mode.\n"
                             "\t\t\tst-util will continue listening for connections after disconnect.\n"
@@ -139,7 +145,7 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
                             "  -F 1800k, --freq=1M\n"
                             "\t\t\tSet the frequency of the SWD/JTAG interface.\n"
                             "  --semihosting\n"
-                            "\t\t\tEnable semihosting support.\n"
+                            "\t\t\tEnable semihosting support (files below the working directory).\n"
                             "  --serial <serial>\n"
                             "\t\t\tUse a specific serial number.\n"
                             "  --remote <host[:port]>\n"
@@ -202,6 +208,9 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
         case SEMIHOSTING_OPTION:
             st->semihosting = true;
             break;
+        case BIND_OPTION:
+            st->bind_addr = optarg;
+            break;
         case SERIAL_OPTION:
             printf("use serial %s\n", optarg);
             st->serial = optarg;
@@ -242,6 +251,7 @@ int32_t main(int32_t argc, char** argv) {
     // set defaults ...
     state.logging_level = UINFO;
     state.listen_port = DEFAULT_GDB_LISTEN_PORT;
+    state.bind_addr = DEFAULT_GDB_BIND_ADDR;
     state.connect_mode = CONNECT_NORMAL; // by default, reset board
     parse_options(argc, argv, &state);
     stlink_log_set_level(state.logging_level);
@@ -1833,7 +1843,7 @@ static stlink_t *handle_kill(stlink_t *sl, st_state_t *st) {
   * @retval 1 when the connection ends: GDB closed the connection, a reply
   *         cannot be sent or a critical error of the target; the packet loop
   *         has no other exit; also if the connection cannot be accepted
-  * @retval -1 if the TCP port cannot be used, e.g. it is in use
+  * @retval -1 if the address is invalid or the TCP port cannot be used, e.g. it is in use
   * @note   Each group of packets has a handler (handle_query() etc.), which returns the
   *         reply: a constant string, the buffer for the registers or a buffer that the
   *         handler allocates and this function frees. NULL means no reply.
@@ -1846,6 +1856,8 @@ static stlink_t *handle_kill(stlink_t *sl, st_state_t *st) {
   * @note   A buffer that cannot be allocated ends the packet with the error
   *         reply "E00" (qXfer, vFlashErase, vFlashWrite, 'm', 'M') or without a
   *         reply (command of qRcmd); a reply that cannot be sent ends the connection.
+  * @note   The log message "Listening at *" is kept, whatever the address is: IDE
+  *         extensions (e.g. cortex-debug) wait for this text.
   */
 int32_t serve(stlink_t *sl, st_state_t *st) {
     SOCKET sock = socket(AF_INET, SOCK_STREAM, 0);
@@ -1861,8 +1873,13 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
     struct sockaddr_in serv_addr;
     memset(&serv_addr, 0, sizeof(struct sockaddr_in));
     serv_addr.sin_family = AF_INET;
-    serv_addr.sin_addr.s_addr = INADDR_ANY;
     serv_addr.sin_port = htons(st->listen_port);
+
+    if(inet_pton(AF_INET, st->bind_addr, &serv_addr.sin_addr) != 1) {
+        ELOG("Invalid address to listen on: %s\n", st->bind_addr);
+        close(sock);
+        return (-1);
+    }
 
     if(bind(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
         perror("bind");
@@ -1876,7 +1893,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
         return (-1);
     }
 
-    ILOG("Listening at *:%d...\n", st->listen_port);
+    ILOG("Listening at *:%d (address %s)...\n", st->listen_port, st->bind_addr);
 
     SOCKET client = accept(sock, NULL, NULL);
 

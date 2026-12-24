@@ -28,6 +28,7 @@
  *  - monitor commands, R, k, vKill
  *  - Cortex-M7: caches are cleaned before the core runs if memory was written
  *  - end of a connection with and without --multi, exit codes
+ *  - --bind: only 127.0.0.1 without it, an invalid address
  *  - malformed packets: error reply, no access to the target
  */
 
@@ -1364,6 +1365,50 @@ static void check_connections(void) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Address the GDB server listens on: 127.0.0.1, or the one of --bind.
+  * @retval None
+  * @note   127.0.0.2 is another address of the loopback interface on Linux. The
+  *         connection to it is tried while st-util is known to listen: it was
+  *         connected to 127.0.0.1 before and waits for the next connection (--multi).
+  */
+static void check_bind(void) {
+    struct sockaddr_in other = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK + 1) };
+
+    for(uint32_t all = 0; all < 2; all++) {
+        start_session(all ? "--bind=0.0.0.0" : NULL);
+        REPLY("!", "OK"); // extended mode: st-util listens again after this connection
+        other.sin_port = htons(port);
+        close(gdb);
+        connect_gdb();
+        REPLY("?", "S05");
+        close(gdb);
+
+        // st-util listens again after a moment: with 0.0.0.0 the other address can be reached
+        bool connected = false;
+
+        for(uint32_t i = 0; i < 50 && !connected; i++) {
+            usleep(10000);
+            gdb = socket(AF_INET, SOCK_STREAM, 0);
+            connected = (connect(gdb, (struct sockaddr *) &other, sizeof(other)) == 0);
+
+            if(!connected) { close(gdb); }
+        }
+
+        CHECK(connected == (all != 0));
+
+        if(connected) { close(gdb); }
+
+        CHECK(kill(server, SIGTERM) == 0);
+        check_exit(__LINE__, 0);
+    }
+
+    reset_device();
+    start_server("--bind=localhost");
+    check_exit(__LINE__, 1);
+}
+
+/**
   * @brief  Run all tests.
   * @retval 0 if all checks passed, 1 otherwise
   */
@@ -1404,6 +1449,7 @@ int main(void) {
     check_monitor_commands();
     check_cache();
     check_connections();
+    check_bind();
 
     return (test_result("test-gdb-server", stdout));
 }

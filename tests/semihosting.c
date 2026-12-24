@@ -13,12 +13,14 @@
 
 /*
  * Calls do_semihosting() of st-util with a mock backend that emulates the SRAM
- * of a target. SYS_WRITE writes a buffer of the target to a temporary file;
+ * of a target. SYS_WRITE writes a buffer of the target to a file opened by it;
  * checked is that the file holds the whole buffer, also for a buffer of more
  * than 65535 bytes, which the 16 bit length of the target read truncated.
  * SYS_OPEN: the modes 0 to 11 select the console stream of ":tt", mode 12 is
  * rejected (it read behind the table of the open flags). A file name ends at the
  * length given by the target, also if no zero follows it in the target memory.
+ * SYS_OPEN and SYS_REMOVE refuse names outside of the working directory. The
+ * calls with a handle refuse a descriptor that SYS_OPEN did not return.
  */
 
 
@@ -28,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <stlink.h>
 #include <stlink_backend.h>
@@ -45,6 +48,7 @@
 #define ARGS     RAM_BASE           // the three arguments of SYS_WRITE
 #define BUFFER   (RAM_BASE + 0x10)  // the buffer to write
 #define NAME     (RAM_BASE + 0x1f000) // the file name of SYS_OPEN
+#define TEST_FILE "test-semihosting.tmp" // in the working directory
 
 
 /* === Private Structures === */
@@ -89,38 +93,6 @@ static void set_args(uint32_t a0, uint32_t a1, uint32_t a2) {
 
 /**
   * @brief  Private Helper Function
-  *         SYS_WRITE of a buffer of the target to a temporary file.
-  * @param  sl  Pointer to the stlink context with the mock backend
-  * @param  len Number of bytes to write
-  * @retval None
-  */
-static void check_sys_write(stlink_t *sl, uint32_t len) {
-    FILE *f = tmpfile();
-    uint8_t *back = malloc(len + 1);
-    uint32_t ret = 0xffffffff;
-
-    if(f == NULL || back == NULL) {
-        fprintf(stderr, "test setup failed\n");
-        failures++;
-        free(back);
-        if(f != NULL) { fclose(f); }
-        return;
-    }
-
-    set_args((uint32_t)fileno(f), BUFFER, len);
-    CHECK(do_semihosting(sl, SEMIHOST_SYS_WRITE, ARGS, &ret) == 0);
-    CHECK(ret == 0); // number of bytes not written
-
-    fseek(f, 0, SEEK_SET);
-    CHECK(fread(back, 1, len + 1, f) == len);
-    CHECK(memcmp(back, &ram[BUFFER - RAM_BASE], len) == 0);
-
-    free(back);
-    fclose(f);
-}
-
-/**
-  * @brief  Private Helper Function
   *         SYS_OPEN of a file name of the target.
   * @param  sl   Pointer to the stlink context with the mock backend
   * @param  name File name, stored in the emulated SRAM
@@ -133,6 +105,134 @@ static int32_t sys_open(stlink_t *sl, const char *name, uint32_t mode, uint32_t 
     set_args(NAME, mode, (uint32_t)strlen(name));
     *ret = 0x12345678;
     return (do_semihosting(sl, SEMIHOST_SYS_OPEN, ARGS, ret));
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Run a semihosting call with arguments.
+  * @param  sl   Pointer to the stlink context with the mock backend
+  * @param  call Number of the call
+  * @param  a0   First argument
+  * @param  a1   Second argument
+  * @param  a2   Third argument
+  * @retval Result of the call (R0)
+  */
+static uint32_t sys_call(stlink_t *sl, uint32_t call, uint32_t a0, uint32_t a1, uint32_t a2) {
+    uint32_t ret = 0x12345678;
+
+    set_args(a0, a1, a2);
+    CHECK(do_semihosting(sl, call, ARGS, &ret) == 0);
+    return (ret);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         SYS_WRITE of a buffer of the target to a file opened by the target.
+  * @param  sl  Pointer to the stlink context with the mock backend
+  * @param  len Number of bytes to write
+  * @retval None
+  */
+static void check_sys_write(stlink_t *sl, uint32_t len) {
+    uint8_t *back = malloc(len + 1);
+    uint32_t fd;
+
+    CHECK(back != NULL);
+    if(back == NULL) { return; }
+
+    CHECK(sys_open(sl, TEST_FILE, 5, &fd) == 0 && fd != (uint32_t)-1);
+    CHECK(sys_call(sl, SEMIHOST_SYS_WRITE, fd, BUFFER, len) == 0); // number of bytes not written
+    CHECK(sys_call(sl, SEMIHOST_SYS_CLOSE, fd, 0, 0) == 0);
+
+    FILE *f = fopen(TEST_FILE, "rb");
+    CHECK(f != NULL);
+
+    if(f != NULL) {
+        CHECK(fread(back, 1, len + 1, f) == len);
+        CHECK(memcmp(back, &ram[BUFFER - RAM_BASE], len) == 0);
+        fclose(f);
+    }
+
+    free(back);
+    remove(TEST_FILE);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         SYS_OPEN and SYS_REMOVE: names outside of the working directory are
+  *         refused with EACCES, names below it are passed to the host.
+  * @param  sl Pointer to the stlink context with the mock backend
+  * @retval None
+  */
+static void check_names(stlink_t *sl) {
+    static const char *const refused[] = {
+        "/test-semihosting.tmp", "\\test-semihosting.tmp", "C:test-semihosting.tmp", "C:\\test-semihosting.tmp",
+        "..", "../test-semihosting.tmp", "a/../../test-semihosting.tmp", "a\\..\\..\\test-semihosting.tmp", "a/..",
+    };
+    static const char *const allowed[] = { "no-such-dir/file", "..no-such-file", "no-such-file..", "./no-such-file" };
+    uint32_t ret;
+
+    for(uint32_t i = 0; i < STLINK_ARRAY_SIZE(refused); i++) {
+        for(uint32_t mode = 0; mode < 12; mode++) {
+            CHECK(sys_open(sl, refused[i], mode, &ret) == 0 && ret == (uint32_t)-1);
+            CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == EACCES);
+        }
+
+        CHECK(sys_call(sl, SEMIHOST_SYS_REMOVE, NAME, (uint32_t)strlen(refused[i]), 0) == (uint32_t)-1);
+        CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == EACCES);
+    }
+
+    for(uint32_t i = 0; i < STLINK_ARRAY_SIZE(allowed); i++) {
+        CHECK(sys_open(sl, allowed[i], 0, &ret) == 0 && ret == (uint32_t)-1);
+        CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == ENOENT);
+    }
+
+    // a file in the working directory is created and removed
+    CHECK(sys_open(sl, TEST_FILE, 5, &ret) == 0 && ret != (uint32_t)-1);
+    CHECK(sys_call(sl, SEMIHOST_SYS_CLOSE, ret, 0, 0) == 0);
+    CHECK(sys_call(sl, SEMIHOST_SYS_REMOVE, NAME, (uint32_t)strlen(TEST_FILE), 0) == 0);
+    CHECK(remove(TEST_FILE) != 0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Handles: a descriptor of st-util that the target has not opened and a
+  *         closed one are refused with EBADF; the console streams stay open.
+  * @param  sl Pointer to the stlink context with the mock backend
+  * @retval None
+  */
+static void check_handles(stlink_t *sl) {
+    FILE *f = fopen(TEST_FILE, "w+b");
+    uint32_t fd;
+
+    CHECK(f != NULL);
+    if(f == NULL) { return; }
+
+    uint32_t bad[] = { (uint32_t)fileno(f), (uint32_t)-1, 0x7fffffff, 100000, 0 };
+
+    // the last entry: a handle that the target has closed
+    CHECK(sys_open(sl, TEST_FILE, 1, &fd) == 0 && fd != (uint32_t)-1);
+    CHECK(sys_call(sl, SEMIHOST_SYS_SEEK, fd, 0, 0) == 0);
+    CHECK(sys_call(sl, SEMIHOST_SYS_CLOSE, fd, 0, 0) == 0);
+    bad[STLINK_ARRAY_SIZE(bad) - 1] = fd;
+
+    for(uint32_t i = 0; i < STLINK_ARRAY_SIZE(bad); i++) {
+        CHECK(sys_call(sl, SEMIHOST_SYS_WRITE, bad[i], BUFFER, 16) == 16); // number of bytes not written
+        CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == EBADF);
+        CHECK(sys_call(sl, SEMIHOST_SYS_READ, bad[i], BUFFER, 16) == 16);
+        CHECK(sys_call(sl, SEMIHOST_SYS_SEEK, bad[i], 0, 0) == (uint32_t)-1);
+        CHECK(sys_call(sl, SEMIHOST_SYS_CLOSE, bad[i], 0, 0) == (uint32_t)-1);
+    }
+
+    // the descriptor of the test is still open and nothing was written
+    CHECK(fseek(f, 0, SEEK_END) == 0 && ftell(f) == 0);
+    fclose(f);
+    remove(TEST_FILE);
+
+    // console
+    struct stat st;
+    CHECK(sys_call(sl, SEMIHOST_SYS_CLOSE, STDERR_FILENO, 0, 0) == 0);
+    CHECK(sys_call(sl, SEMIHOST_SYS_WRITE, STDERR_FILENO, BUFFER, 0) == 0);
+    CHECK(fstat(STDERR_FILENO, &st) == 0);
 }
 
 /**
@@ -206,6 +306,8 @@ int32_t main(void) {
     check_sys_write(sl, 70000); // more than 65535 bytes, less than the limit Q_BUF_LEN - 4
     check_sys_open(sl);
     check_name_length(sl);
+    check_names(sl);
+    check_handles(sl);
 
     free(sl);
 

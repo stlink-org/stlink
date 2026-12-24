@@ -14,6 +14,8 @@ Start a GDB server to interact with a STM32 device.
 .PP
 If a port number is not specified using the \f[B]\-\-listen_port\f[R]
 option, the default \f[B]4242\f[R] port will be used.
+The server accepts connections from the same machine only, unless
+another address is given with \f[B]\-\-bind\f[R].
 .PP
 The STLink device to use can be specified using the \-\-serial
 parameter.
@@ -40,6 +42,13 @@ Specify generally verbose logging
 Set the gdb server listen port.
 (default port: 4242)
 .TP
+.B \-\-bind \f[I]address\f[R]
+Set the IPv4 address the gdb server listens on (default: 127.0.0.1).
+Use \f[I]0.0.0.0\f[R] to listen on all interfaces.
+A GDB client has full access to the target and may enable semihosting,
+there is no authentication: only do this on a trusted network, or use an
+SSH tunnel instead
+.TP
 .B \-m, \-\-multi
 Set gdb server to extended mode.
 st\-util will continue listening for connections after disconnect.
@@ -58,7 +67,11 @@ Default: 1800 kHz (ST\-LINK/V2), 1000 kHz (STLINK\-V3)
 .B \-\-semihosting
 Enable ARM Semihosting: the file operations of the target are executed
 on the host, its console output (SYS_WRITEC, SYS_WRITE0) is written to
-stderr
+stderr.
+The target can only access files in the working directory of st\-util and
+below: absolute names and names with \f[I]..\f[R] are refused.
+GDB can switch it with \f[I]monitor semihosting enable\f[R] and
+\f[I]disable\f[R]
 .TP
 .B \-\-serial \f[I]serial\f[R]
 Use a specific serial number.

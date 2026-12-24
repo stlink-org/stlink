@@ -13,6 +13,7 @@
   */
 
 
+#include <stdbool.h>
 #include <sys/types.h>
 #include "semihosting.h"
 
@@ -186,6 +187,78 @@ static int32_t open_mode_flags[12] = {
 
 static int32_t saved_errno = 0;
 
+/* --- Host files the target may access --- */
+
+// file descriptors opened by SYS_OPEN; a file with a descriptor from HANDLE_MAX on is not opened
+#define HANDLE_MAX 256
+static bool handle_open[HANDLE_MAX];
+
+/**
+  * @brief  Private Helper Function
+  *         Tell whether a file name of the target stays inside the working
+  *         directory of st-util.
+  * @param  name File name
+  * @retval false for an absolute name (also with a drive letter) and for a name
+  *         with a component "..", true otherwise
+  * @note   The rules are the same on every host, so '\\' separates components as
+  *         well. Symbolic links are followed: the target cannot create any.
+  */
+static bool is_local_name(const char *name) {
+    if(name[0] == '/' || name[0] == '\\' || (name[0] != '\0' && name[1] == ':')) { return (false); }
+
+    while(*name != '\0') {
+        size_t len = strcspn(name, "/\\");
+
+        if(len == 2 && name[0] == '.' && name[1] == '.') { return (false); }
+
+        name += len;
+        name += (*name != '\0') ? 1 : 0;
+    }
+
+    return (true);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Tell whether a handle is one of the console streams of ":tt".
+  * @param  fd Handle passed by the target
+  * @retval true for stdin, stdout and stderr
+  */
+static bool is_console(int32_t fd) {
+    return (fd == STDIN_FILENO || fd == STDOUT_FILENO || fd == STDERR_FILENO);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Tell whether the target may use a handle.
+  * @param  fd Handle passed by the target
+  * @retval true for the console streams and the files opened by SYS_OPEN; false
+  *         otherwise, saved_errno is set to EBADF then
+  * @note   The other descriptors of st-util belong to the GDB connection and the
+  *         USB device.
+  */
+static bool is_handle(int32_t fd) {
+    if(is_console(fd) || (fd >= 0 && fd < HANDLE_MAX && handle_open[fd])) { return (true); }
+
+    DLOG("Semihosting: handle %d is not open\n", fd);
+    saved_errno = EBADF;
+    return (false);
+}
+
+/**
+  * @brief  Execute a semihosting call of the target on the host.
+  * @param  sl  Pointer to the stlink context
+  * @param  r0  Number of the call (SEMIHOST_SYS_...)
+  * @param  r1  Argument of the call: a value or the target address of the arguments
+  * @param  ret Receives the result for R0 of the target
+  * @retval 0 if the call was executed, also if it failed on the host (@p ret, SYS_ERRNO)
+  * @retval -1 for a call that is not supported, invalid arguments and a failed access
+  *         to the target memory
+  * @note   The target reaches the console and the files in the working directory of
+  *         st-util only: SYS_OPEN and SYS_REMOVE refuse other names (EACCES, logged as
+  *         a warning), the calls with a handle refuse a handle that SYS_OPEN did not
+  *         return (EBADF). SYS_CLOSE of a console stream succeeds without closing it.
+  */
 int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
 
     if(sl == NULL || ret == NULL) { return (-1); }
@@ -238,9 +311,26 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
             break;
         }
 
-        *ret = (uint32_t) open(name, open_mode_flags[mode], 0644);
+        if(!is_local_name(name)) {
+            WLOG("Semihosting: open of '%s' refused, only files below the working directory are allowed\n", name);
+            saved_errno = EACCES;
+            *ret = -1;
+            free(name);
+            break;
+        }
+
+        int32_t fd = open(name, open_mode_flags[mode], 0644);
         saved_errno = errno;
 
+        if(fd >= HANDLE_MAX) {
+            close(fd);
+            fd = -1;
+            saved_errno = EMFILE;
+        } else if(fd >= 0) {
+            handle_open[fd] = true;
+        }
+
+        *ret = (uint32_t) fd;
         DLOG("Semihosting: return %d\n", *ret);
 
         free(name);
@@ -260,8 +350,15 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
 
         DLOG("Semihosting: close(%d)\n", fd);
 
-        *ret = (uint32_t) close(fd);
-        saved_errno = errno;
+        if(is_console(fd)) {
+            *ret = 0;
+        } else if(is_handle(fd)) {
+            handle_open[fd] = false;
+            *ret = (uint32_t) close(fd);
+            saved_errno = errno;
+        } else {
+            *ret = -1;
+        }
 
         DLOG("Semihosting: return %d\n", *ret);
         break;
@@ -282,6 +379,11 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         fd             = (int32_t) args[0];
         buffer_address = args[1];
         buffer_len     = args[2];
+
+        if(!is_handle(fd)) {
+            *ret = buffer_len; // nothing written
+            break;
+        }
 
         if(buffer_len > MAX_BUFFER_SIZE) {
             DLOG("Semihosting SYS_WRITE error: buffer size is too big %d\n",
@@ -337,6 +439,11 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         fd             = (int32_t) args[0];
         buffer_address = args[1];
         buffer_len     = args[2];
+
+        if(!is_handle(fd)) {
+            *ret = buffer_len; // nothing read
+            break;
+        }
 
         if(buffer_len > MAX_BUFFER_SIZE) {
             DLOG("Semihosting SYS_READ error: buffer size is too big %d\n", buffer_len);
@@ -398,8 +505,16 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         }
 
         DLOG("Semihosting: unlink('%s')\n", name);
-        *ret = (uint32_t) unlink(name);
-        saved_errno = errno;
+
+        if(is_local_name(name)) {
+            *ret = (uint32_t) unlink(name);
+            saved_errno = errno;
+        } else {
+            WLOG("Semihosting: remove of '%s' refused, only files below the working directory are allowed\n", name);
+            *ret = -1;
+            saved_errno = EACCES;
+        }
+
         DLOG("Semihosting: return %d\n", *ret);
         free(name);
         break;
@@ -417,6 +532,11 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
 
         fd = (int32_t) args[0];
         offset = (off_t) args[1];
+
+        if(!is_handle(fd)) {
+            *ret = -1;
+            break;
+        }
 
         DLOG("Semihosting: lseek(%d, %d, SEEK_SET)\n", fd, (int32_t) offset);
         *ret = (uint32_t) lseek(fd, offset, SEEK_SET);

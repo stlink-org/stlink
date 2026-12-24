@@ -14,7 +14,8 @@ st-util - Run GDB server to interact with STM32 device
 Start a GDB server to interact with a STM32 device.
 
 If a port number is not specified using the **\--listen_port** option, the
-default **4242** port will be used.
+default **4242** port will be used. The server accepts connections from the
+same machine only, unless another address is given with **\--bind**.
 
 The STLink device to use can be specified using the \--serial parameter.
 
@@ -39,6 +40,12 @@ flash loader. This step is skipped with \--no-reset and \--connect-under-reset.
 -p *4242*, \--listen_port=1234
 :   Set the gdb server listen port. (default port: 4242)
 
+\--bind *address*
+:   Set the IPv4 address the gdb server listens on (default: 127.0.0.1). Use
+    *0.0.0.0* to listen on all interfaces. A GDB client has full access to the
+    target and may enable semihosting, there is no authentication: only do this
+    on a trusted network, or use an SSH tunnel instead
+
 -m, \--multi
 :   Set gdb server to extended mode. st-util will continue listening for connections after disconnect.
 
@@ -54,7 +61,10 @@ flash loader. This step is skipped with \--no-reset and \--connect-under-reset.
 
 \--semihosting
 :   Enable ARM Semihosting: the file operations of the target are executed on
-    the host, its console output (SYS_WRITEC, SYS_WRITE0) is written to stderr
+    the host, its console output (SYS_WRITEC, SYS_WRITE0) is written to stderr.
+    The target can only access files in the working directory of st-util and
+    below: absolute names and names with *..* are refused. GDB can switch it with
+    *monitor semihosting enable* and *disable*
 
 \--serial *serial*
 :   Use a specific serial number.

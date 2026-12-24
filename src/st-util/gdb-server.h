@@ -51,5 +51,6 @@
 #define STRINGIFY(name) STRINGIFY_inner(name)
 
 #define DEFAULT_GDB_LISTEN_PORT 4242
+#define DEFAULT_GDB_BIND_ADDR   "127.0.0.1" // a GDB client has full access to the target and may enable semihosting
 
 #endif // GDB_SERVER_H
