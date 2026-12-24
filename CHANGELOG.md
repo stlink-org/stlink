@@ -68,6 +68,7 @@ Fixes:
 - [general] The RPM package no longer claims the /lib directories ([#1524](https://github.com/stlink-org/stlink/issues/1524), commit [#82ad892](https://github.com/stlink-org/stlink/commit/82ad892d71e909f74a579cb7f980fa902dd0e0ce))
 - [st-flash] [st-util] The target is reset and halted before writing, as the flash loader faulted on firmware that forbids execution from SRAM (st-flash: not with `--hot-plug` or `--connect-under-reset`); GDB unwinds exception frames from the process stack ([#1530](https://github.com/stlink-org/stlink/issues/1530), commits [#465e0ae](https://github.com/stlink-org/stlink/commit/465e0aea31d65f62c903c3e92eb2acb115db4e0c), [#2cd8129](https://github.com/stlink-org/stlink/commit/2cd81297be79a19a9303a0bb60e26361692e5864))
 - [stlink-lib] Undefined behaviour in the definition of `STM32_REG_DHCSR_DBGKEY` ([#1533](https://github.com/stlink-org/stlink/pull/1533))
+- [st-server] Security: out-of-bounds write on the stack by client requests with an invalid register index ([#1535](https://github.com/stlink-org/stlink/issues/1535))
 
 
 # v1.9.0

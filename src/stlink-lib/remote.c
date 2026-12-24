@@ -612,6 +612,20 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
 /* === server dispatch === */
 
 /**
+  * @brief  Private Helper Function
+  *         Check the register index of a READ_UNSUPPORTED_REG request.
+  * @param  idx Register number of the DCRSR as sent by the client
+  * @retval true for 0x14 (CONTROL, FAULTMASK, BASEPRI, PRIMASK), 0x21 (FPSCR) and
+  *         0x40..0x5F (S0..S31), false otherwise
+  * @note   stlink_read_unsupported_reg() cannot be used for the check: it takes
+  *         the index of the library and converts it, the client sends the
+  *         converted value.
+  */
+static bool special_reg_valid(uint32_t idx) {
+    return (idx == 0x14 || idx == 0x21 || (idx >= 0x40 && idx <= 0x5F));
+}
+
+/**
   * @brief  Serve one client of st-server: send the handshake, then execute the
   *         backend requests of the client on the local device.
   * @param  sl Pointer to the stlink context of the local device
@@ -627,6 +641,9 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
   *         the backend of @p sl may also be one of the application
   *         (stlink_backend.h is installed), which may leave any member NULL.
   *         So a client cannot crash the server.
+  * @note   The register index of a client is checked before the backend writes to
+  *         regbuf; an invalid index is answered with -1. READ_REG uses the check
+  *         of stlink_read_reg().
   */
 int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
     set_tcp_nodelay(fd);
@@ -747,12 +764,12 @@ int32_t stlink_remote_serve(stlink_t *sl, int32_t fd) {
             if (op == RPC_READ_ALL_REGS) {
                 ret = sl->backend->read_all_regs ? sl->backend->read_all_regs(sl, &regbuf) : -1;
             } else if (op == RPC_READ_REG) {
-                ret = sl->backend->read_reg ? sl->backend->read_reg(sl, (int32_t)a0, &regbuf) : -1;
+                ret = sl->backend->read_reg ? stlink_read_reg(sl, (int32_t)a0, &regbuf) : -1;
             } else if (op == RPC_READ_ALL_UNSUPPORTED_REGS) {
                 ret = sl->backend->read_all_unsupported_regs ?
                       sl->backend->read_all_unsupported_regs(sl, &regbuf) : -1;
             } else {
-                ret = sl->backend->read_unsupported_reg ?
+                ret = (sl->backend->read_unsupported_reg && special_reg_valid(a0)) ?
                       sl->backend->read_unsupported_reg(sl, (int32_t)a0, &regbuf) : -1;
             }
 

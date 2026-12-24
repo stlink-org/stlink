@@ -20,6 +20,10 @@
  * function is answered with the result -1 and the regular payload length, and
  * the server does not crash.
  *
+ * READ_REG and READ_UNSUPPORTED_REG with register indices of a client: a valid
+ * index reaches the backend, an index out of range is answered with -1 and does
+ * not reach it (the backend writes the value to the array element of the index).
+ *
  * stlink_version() on a handle from stlink_open_remote(): the server runs in a
  * child process on a loopback socket and sends the version of its device in
  * the handshake. The remote backend has no version reply, so stlink_version()
@@ -31,6 +35,7 @@
 /* === Private Includes === */
 
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +70,8 @@
 
 
 /* === Variables === */
+
+static uint32_t reg_reads; // calls of read_any_reg()
 
 
 /* === Functions === */
@@ -142,6 +149,78 @@ static int32_t read_all(int32_t fd, uint8_t *buf, uint32_t len) {
 static int32_t enter_jtag_mode(stlink_t *sl) {
     (void)sl;
     return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Backend function of the server for both register reads: counts the calls.
+  * @param  sl    Unused
+  * @param  r_idx Unused
+  * @param  regp  Unused
+  * @retval 0
+  */
+static int32_t read_any_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp) {
+    (void)sl;
+    (void)r_idx;
+    (void)regp;
+    reg_reads++;
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         READ_REG and READ_UNSUPPORTED_REG with valid and invalid register indices.
+  * @param  sl Device of the server, its backend is replaced
+  * @retval None
+  */
+static void check_reg_index(stlink_t *sl) {
+    static const struct {
+        uint32_t op, idx;
+        bool valid;
+    } reqs[] = {
+        {RPC_READ_REG, 0, true},                   {RPC_READ_REG, 20, true},
+        {RPC_READ_REG, 21, false},                 {RPC_READ_REG, 56, false},
+        {RPC_READ_REG, 0x100, false},              {RPC_READ_REG, 0xffffffff, false},
+        {RPC_READ_UNSUPPORTED_REG, 0x14, true},    {RPC_READ_UNSUPPORTED_REG, 0x21, true},
+        {RPC_READ_UNSUPPORTED_REG, 0x40, true},    {RPC_READ_UNSUPPORTED_REG, 0x5f, true},
+        {RPC_READ_UNSUPPORTED_REG, 0x3f, false},   {RPC_READ_UNSUPPORTED_REG, 0x60, false},
+        {RPC_READ_UNSUPPORTED_REG, 0, false},      {RPC_READ_UNSUPPORTED_REG, 0xffffffff, false},
+    };
+    static stlink_backend_t reg_backend = { .read_reg = read_any_reg, .read_unsupported_reg = read_any_reg };
+
+    sl->backend = &reg_backend;
+
+    for(uint32_t i = 0; i < sizeof(reqs) / sizeof(reqs[0]); i++) {
+        uint8_t hdr[REQ_HDR_LEN] = {0};
+        uint8_t hs[HANDSHAKE_LEN];
+        uint8_t rep[REP_HDR_LEN] = {0};
+        int32_t failures_before = failures;
+        int fds[2];
+
+        if(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+            CHECK(!"socketpair");
+            return;
+        }
+
+        stlink_buf_write_u32(&hdr[0], reqs[i].op);
+        stlink_buf_write_u32(&hdr[8], reqs[i].idx);
+        reg_reads = 0;
+        CHECK(write_all(fds[1], hdr, sizeof(hdr)) == 0);
+        shutdown(fds[1], SHUT_WR);
+        CHECK(stlink_remote_serve(sl, fds[0]) == 0);
+        CHECK(read_all(fds[1], hs, sizeof(hs)) == 0 && read_all(fds[1], rep, sizeof(rep)) == 0);
+        CHECK(stlink_buf_read_u32(rep, 0) == REMOTE_REPLY_OK);
+        CHECK((int32_t)stlink_buf_read_u32(rep, 4) == (reqs[i].valid ? 0 : -1));
+        CHECK(stlink_buf_read_u32(rep, 8) == (reqs[i].valid ? REG_WIRE_LEN : 0));
+        CHECK(reg_reads == (reqs[i].valid ? 1 : 0));
+
+        if(failures != failures_before) {
+            fprintf(stderr, "  request %u, register index %#x\n", reqs[i].op, reqs[i].idx);
+        }
+
+        close(fds[0]);
+        close(fds[1]);
+    }
 }
 
 /**
@@ -310,6 +389,7 @@ int32_t main(void) {
     }
 
     close(fds[1]);
+    check_reg_index(sl);
     check_remote_version(sl);
     free(sl);
 

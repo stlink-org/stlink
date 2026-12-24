@@ -1153,9 +1153,16 @@ int32_t _stlink_usb_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
   * @param  sl    Pointer to the stlink context
   * @param  r_idx Register index 0..20, see struct stlink_reg
   * @param  regp  Receives the value in the matching field, unchanged on error
-  * @retval 0 on success, -1 on error
+  * @retval 0 on success, -1 on error or if @p r_idx is out of range (recorded as
+  *         STLINK_ERR_PARAM, see stlink_last_error())
   */
 int32_t _stlink_usb_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp) {
+    if(r_idx < 0 || r_idx > 20) {
+        ELOG("Register index must be in [0..20]\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
     struct stlink_libusb * const slu = sl->backend_data;
     const bool v1 = (sl->version.jtag_api == STLINK_JTAG_API_V1);
     const uint32_t rep_len = v1 ? 4 : 8;
@@ -1201,10 +1208,26 @@ int32_t _stlink_usb_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *reg
     return (0);
 }
 
-/* See section C1.6 of the ARMv7-M Architecture Reference Manual */
+/**
+  * @brief  Read a special or FPU register through DCRSR/DCRDR (libusb backend,
+  *         stlink_backend_t::read_unsupported_reg), see the ARMv7-M Architecture
+  *         Reference Manual.
+  * @param  sl    Pointer to the stlink context
+  * @param  r_idx Register number of the DCRSR: 0x14 (CONTROL, FAULTMASK, BASEPRI,
+  *               PRIMASK), 0x21 (FPSCR), 0x40..0x5F (S0..S31)
+  * @param  regp  Receives the value(s) in the matching field(s), unchanged on error
+  * @retval 0 on success, -1 on error or for another @p r_idx (recorded as
+  *         STLINK_ERR_PARAM, see stlink_last_error())
+  */
 int32_t _stlink_usb_read_unsupported_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp) {
     uint32_t r;
     int32_t ret;
+
+    if(r_idx != 0x14 && r_idx != 0x21 && (r_idx < 0x40 || r_idx > 0x5F)) {
+        ELOG("Invalid special register number %#x\n", (uint32_t) r_idx);
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
 
     sl->q_buf[0] = (unsigned char)r_idx;
 

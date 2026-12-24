@@ -94,7 +94,7 @@
 
 #include "logging.h"
 #include "read_write.h"
-#include "stlink_error.h"
+#include "stlink_error_internal.h"
 #include "usb.h"
 
 
@@ -654,11 +654,22 @@ int32_t _stlink_sg_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
     return (0);
 }
 
-// read an arm-core register, the index must be in the range 0..20.
-//  0  |  1  | ... |  15   |  16   |   17    |   18       |  19   |  20
-// r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
-
+/**
+  * @brief  Read one core register (legacy ST-LINK/V1 backend,
+  *         stlink_backend_t::read_reg).
+  * @param  sl    Pointer to the stlink context
+  * @param  r_idx Register index 0..20, see struct stlink_reg
+  * @param  regp  Receives the value in the matching field, unchanged on error
+  * @retval 0 on success, -1 on error or if @p r_idx is out of range (recorded as
+  *         STLINK_ERR_PARAM, see stlink_last_error())
+  */
 int32_t _stlink_sg_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp) {
+    if(r_idx < 0 || r_idx > 20) {
+        ELOG("Register index must be in [0..20]\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
     struct stlink_libsg *sg = sl->backend_data;
     clear_cdb(sg);
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV1_READREG;

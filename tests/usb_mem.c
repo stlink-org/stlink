@@ -27,6 +27,8 @@
  *    stlink_read_debug32() on access port 1
  *  - _stlink_usb_target_voltage() decodes the reply, also with bytes from 0x80
  *    in the high byte (no shift into the sign bit, checked by UBSan builds)
+ *  - _stlink_usb_read_reg() and _stlink_usb_read_unsupported_reg() refuse a
+ *    register index out of range without a transfer
  */
 
 
@@ -338,6 +340,36 @@ static void check_command(stlink_t *sl, enum mem_op op) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Register reads with an index out of range: refused before a command is
+  *         sent, the register set is not changed.
+  * @param  sl Pointer to the stlink context
+  * @retval None
+  */
+static void check_reg_index(stlink_t *sl) {
+    static const int32_t core[] = { -1, 21, 56, 0x100 };                    // valid: 0..20
+    static const int32_t special[] = { -1, 0x13, 0x15, 0x20, 0x3f, 0x60 };  // valid: 0x14, 0x21, 0x40..0x5f
+    struct stlink_reg regs, before;
+
+    memset(&regs, 0x5a, sizeof(regs));
+    before = regs;
+
+    for(uint32_t i = 0; i < sizeof(core) / sizeof(core[0]); i++) {
+        mock_clear(sl, NULL, 0);
+        CHECK(_stlink_usb_read_reg(sl, core[i], &regs) == -1);
+        CHECK(n_transfers == 0 && stlink_last_error(sl) == STLINK_ERR_PARAM);
+    }
+
+    for(uint32_t i = 0; i < sizeof(special) / sizeof(special[0]); i++) {
+        mock_clear(sl, NULL, 0);
+        CHECK(_stlink_usb_read_unsupported_reg(sl, special[i], &regs) == -1);
+        CHECK(n_transfers == 0 && stlink_last_error(sl) == STLINK_ERR_PARAM);
+    }
+
+    CHECK(memcmp(&regs, &before, sizeof(regs)) == 0);
+}
+
+/**
   * @brief  Run the tests.
   * @param  None
   * @retval 0 if all checks passed, 1 otherwise
@@ -380,6 +412,7 @@ int32_t main(void) {
     }
 
     sl->version.flags = STLINK_F_HAS_GETLASTRWSTATUS2;
+    check_reg_index(sl);
 
     // _stlink_usb_get_rw_status() alone cannot repeat the access: a WAIT is a failure
     mock_clear(sl, wait1, 1);
