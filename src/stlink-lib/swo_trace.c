@@ -175,12 +175,16 @@ int32_t stlink_trace_configure_dbgmcu(stlink_t *sl) {
   * @note   There is no TPIU at 0xE0040000 on an H7: the CoreSight component ID
   *         registers read 0 and every TPI_* write lands in nothing. SWO and the
   *         SWTF funnel of the H7 are lock-protected, so each is unlocked first.
+  * @note   Only the devices with the chip id 0x450 have the SWTF funnel. The
+  *         system ROM tables of 0x480 (RM0455) and 0x483 (RM0468) mark it as not
+  *         present, and a fault of a write to it would fail the trace setup.
   * @note   The first register is written before the prescaler is checked, and
   *         all further registers also after a failed write.
   */
 int32_t stlink_trace_configure_port(stlink_t *sl, uint32_t core_frequency,
                                     uint32_t trace_frequency, bool force) {
     const bool h7 = (sl->flash_type == STM32_FLASH_TYPE_H7);
+    const bool swtf = (sl->chip_id == STM32_CHIPID_H74xxx);
     bool failed;
 
     if(core_frequency && trace_frequency == 0) {
@@ -206,8 +210,11 @@ int32_t stlink_trace_configure_port(stlink_t *sl, uint32_t core_frequency,
 
     if(h7) {
         failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWO_SPPR, STM32_REG_TPI_SPPR_SWO_NRZ) != 0);
-        failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWTF_LAR, STM32_REG_TPI_LAR_KEY) != 0);
-        failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWTF_CTRL, 1) != 0); // enable slave port 0
+
+        if(swtf) {
+            failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWTF_LAR, STM32_REG_TPI_LAR_KEY) != 0);
+            failed |= (stlink_write_debug32(sl, STM32_REG_H7_SWTF_CTRL, 1) != 0); // enable slave port 0
+        }
     } else {
         failed |= (stlink_write_debug32(sl, STM32_REG_TPI_FFCR, STM32_REG_TPI_FFCR_TRIG_IN) != 0);
         failed |= (stlink_write_debug32(sl, STM32_REG_TPI_SPPR, STM32_REG_TPI_SPPR_SWO_NRZ) != 0);

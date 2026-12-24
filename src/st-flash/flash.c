@@ -52,6 +52,8 @@ static void usage(void) {
     puts("  --area <area>          Area to access, one of: main(default), system,");
     puts("                         otp, option, option_boot_add, optcr, optcr1,");
     puts("                         optcr2.");
+    puts("                         Experimental: optcr1 on STM32F4, optcr2.");
+    puts("                         STM32F7: option is read-only, write optcr or optcr1.");
     puts("  --opt                  Skip writing empty bytes at the tail end.");
     puts("  --debug                Output extra debug information.");
     puts("  --version              Print version information.");

@@ -161,7 +161,7 @@ extern "C" {
 #define STM32_REG_H7_SWO_CODR        (STM32_REG_H7_SWO + 0x010) // clock prescaler
 #define STM32_REG_H7_SWO_SPPR        (STM32_REG_H7_SWO + 0x0f0)
 
-#define STM32_REG_H7_SWTF            ((uint32_t) 0x5c004000)  // SWTF funnel (D1 domain)
+#define STM32_REG_H7_SWTF            ((uint32_t) 0x5c004000)  // SWTF funnel (D1 domain), chip id 0x450 only
 #define STM32_REG_H7_SWTF_LAR        (STM32_REG_H7_SWTF + 0xfb0)
 #define STM32_REG_H7_SWTF_CTRL       (STM32_REG_H7_SWTF)
 

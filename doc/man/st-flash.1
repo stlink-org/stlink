@@ -126,7 +126,10 @@ When writing with ihex, \f[I]ADDR\f[R] is not given
 .TP
 --area \f[I]AREA\f[R]
 Area to access, one of: main (default), system, otp, option,
-option_boot_add, optcr, optcr1, optcr2
+option_boot_add, optcr, optcr1, optcr2.
+Experimental: optcr1 on STM32F4 and optcr2.
+On STM32F7 option can only be read; the option bytes are written with
+optcr and optcr1
 .TP
 --help, -h
 Show help

@@ -39,7 +39,8 @@
  *  - stlink_write_option_bytes() per device family: valid ranges are written as
  *    before, a range outside of the area, a start the family does not program
  *    and a length that is too short or no multiple of the words of the family
- *    are rejected before any option byte is written
+ *    are rejected before any option byte is written; the memory mapped option
+ *    bytes of STM32F7 are not written at all
  *  - FLASH_OPTR of STM32C0, L5, U0, U3 and U5: the option control register
  *    and the option byte word are written with the requested value before the
  *    programming is started, and read back as written (round trip); st-flash
@@ -60,9 +61,10 @@
  *  - STM32H7: a failed block write ends stlink_flashloader_write()
  *  - with the chip descriptions of config/chips: the option byte word of
  *    STM32F7, the option register of STM32F401xB/C, F410, F412 and F413, the
- *    flash loader of every chip description (independent of the core id), the
- *    page size of STM32L5 and G47x/G48x in single-bank and dual-bank mode, the
- *    memory sizes of STM32F46x/F47x, F72x/F73x and F76x/F77x, the system
+ *    write protection option bytes of STM32L1 (WRP1), the flash loader of
+ *    every chip description (independent of the core id), the page size of
+ *    STM32L5 and G47x/G48x in single-bank and dual-bank mode, the memory
+ *    sizes of STM32F46x/F47x, F72x/F73x and F76x/F77x, the system
  *    memory of STM32WB05/WB06/WB07/WB09/WL3x and STM32C0, the SRAM size of
  *    STM32WB05
  *  - failed register reads: defined values of read_flash_cr(), read_flash_sr()
@@ -70,6 +72,8 @@
  *  - a flash controller that stays busy ends the programming, the erase and
  *    the option byte functions with an error; no stop of the flash loader is
  *    missing after a failed start
+ *  - STM32WB/WL: nothing is written to FLASH_CR while the program and erase
+ *    operations are suspended (PESD)
  *  - page erase, mass erase, start and stop of the programming: nothing is
  *    written after a failed read of a register that is written back and after
  *    a failed unlock, nor without the bank mode of STM32G0/G4 and L4; PG of
@@ -209,7 +213,7 @@ struct mock_target {
 /** How a device family programs the option bytes (see stlink_write_option_bytes()) */
 enum ob_layout {
     OB_ONE_WORD,     ///< one 32 bit value from option_base into the option register (value_reg)
-    OB_WORD_AT_ADDR, ///< one 32 bit word at a word aligned address (STM32F7)
+    OB_READ_ONLY,    ///< not programmed, the option registers are written instead (STM32F7)
     OB_WORDS,        ///< 32 bit words from a word aligned address
     OB_F0,           ///< the whole area from option_base with the flash loader (STM32F0/F1/F3)
 };
@@ -224,7 +228,7 @@ struct ob_family {
     enum ob_layout layout;
     uint32_t value_reg;       ///< OB_ONE_WORD: register that receives the value
     uint32_t value_mask;      ///< bits of value_reg compared (the start bit is set on STM32F2/F4)
-    uint32_t offset;          ///< OB_WORDS, OB_WORD_AT_ADDR: an offset that is programmed, 0 for none
+    uint32_t offset;          ///< OB_WORDS: an offset that is programmed, 0 for none
     uint32_t read_addr;       ///< register that reads as read_val (option write enable of STM32F0/F1/F3)
     uint32_t read_val;
 };
@@ -256,7 +260,7 @@ static const struct ob_family ob_families[] = {
      0, 0, 0, FLASH_CR, 1U << FLASH_CR_OPTWRE},
     {"F2/F4", STM32_FLASH_TYPE_F2_F4, STM32_CHIPID_F4, 0x40023c14, 0x4, OB_ONE_WORD,
      STM32_FLASH_F4_OPTCR, 0xfffffffc, 0, 0, 0},
-    {"F7", STM32_FLASH_TYPE_F7, STM32_CHIPID_F7, 0x1fff0000, 0x20, OB_WORD_AT_ADDR, 0, 0, 8, 0, 0},
+    {"F7", STM32_FLASH_TYPE_F7, STM32_CHIPID_F7, 0x1fff0000, 0x20, OB_READ_ONLY, 0, 0, 0, 0, 0},
     {"G0", STM32_FLASH_TYPE_G0, STM32_CHIPID_G0_CAT2, 0x1fff7800, 0x80, OB_ONE_WORD,
      STM32_FLASH_Gx_OPTR, 0xffffffff, 0, 0, 0},
     {"G4", STM32_FLASH_TYPE_G4, STM32_CHIPID_G4_CAT2, 0x1ffff800, 0x4, OB_ONE_WORD,
@@ -1882,6 +1886,9 @@ static bool find_last_reg_write(uint32_t addr, uint32_t *val) {
   * @retval None
   */
 static void check_ob_rejected(const struct ob_family *f, uint32_t addr, uint32_t len, uint32_t size, int32_t line) {
+    // a valid range of STM32F7 is refused as well
+    const bool read_only = (f->layout == OB_READ_ONLY && len >= 4 && addr >= f->base && addr % 4 == 0 &&
+                            (uint64_t) addr + len <= (uint64_t) f->base + f->size);
     stlink_t *sl = open_ob_family(f);
     uint8_t *buf = malloc(size > 0 ? size : 1);
     int32_t failures_before = failures;
@@ -1899,7 +1906,7 @@ static void check_ob_rejected(const struct ob_family *f, uint32_t addr, uint32_t
     mt.n_reg_writes = 0;
     stlink_clear_error(sl);
     CHECK(stlink_write_option_bytes(sl, addr, buf, len) == -1);
-    CHECK(stlink_last_error(sl) == STLINK_ERR_PARAM);
+    CHECK(stlink_last_error(sl) == (read_only ? STLINK_ERR_UNSUPPORTED : STLINK_ERR_PARAM));
     CHECK(mt.loader_runs == 0);
 
     // STM32F0/F1/F3 check the range after unlocking, and lock the flash again
@@ -1965,8 +1972,8 @@ static void check_ob_written(const struct ob_family *f, uint32_t addr, uint32_t 
     case OB_ONE_WORD:
         CHECK(find_reg_write(f->value_reg, &val) && (val & f->value_mask) == (words[0] & f->value_mask));
         break;
-    case OB_WORD_AT_ADDR:
-        CHECK(find_reg_write(addr, &val) && val == words[0]);
+    case OB_READ_ONLY:
+        CHECK(!"option bytes that are read-only"); // see check_ob_rejected()
         break;
     case OB_WORDS:
         for(uint32_t i = 0; i < len / 4; i++) {
@@ -1998,7 +2005,10 @@ static void check_option_family(void) {
     uint32_t base = f->base;
 
     // valid ranges: written as before
-    if(f->layout == OB_F0) {
+    if(f->layout == OB_READ_ONLY) {
+        check_ob_rejected(f, base, 4, 4, __LINE__);
+        check_ob_rejected(f, base + 8, 4, 4, __LINE__);
+    } else if(f->layout == OB_F0) {
         check_ob_written(f, base, 16);
         check_ob_written(f, base, 12);
     } else {
@@ -2009,7 +2019,7 @@ static void check_option_family(void) {
         check_ob_written(f, base, 8);  // documented: only the first word is written
     }
 
-    if((f->layout == OB_WORDS || f->layout == OB_WORD_AT_ADDR) && f->offset != 0) {
+    if(f->layout == OB_WORDS && f->offset != 0) {
         check_ob_written(f, base + f->offset, 4);
     }
 
@@ -2764,6 +2774,44 @@ static void check_f4_option_register(void) {
 
 /**
   * @brief  Private Helper Function
+  *         STM32L1: the option byte area of all chip descriptions holds the
+  *         write protection, WRP1 can be written.
+  * @retval None
+  * @note   The area ended after RDP and USER (8 bytes), so the range check of
+  *         stlink_write_option_bytes() refused WRP1 at offset 0x08.
+  */
+static void check_l1_write_protection(void) {
+    static const uint32_t ids[] = {STM32_CHIPID_L1_MD, STM32_CHIPID_L1_CAT2, STM32_CHIPID_L1_MD_PLUS,
+                                   STM32_CHIPID_L1_MD_PLUS_HD, STM32_CHIPID_L152_RE};
+    const uint32_t wrp1[] = {0xfffe0001U, 0xffff0000U}; // half words of value and complement: WRP01, WRP23
+
+    for(uint32_t k = 0; k < sizeof(ids) / sizeof(ids[0]); k++) {
+        const struct stlink_chipid_params *params = chip_setup(ids[k], 128);
+        int32_t failures_before = failures;
+        uint32_t val = 0;
+        stlink_t *sl;
+
+        CHECK(params != NULL);
+        if(params == NULL) { continue; }
+
+        sl = open_chip();
+        CHECK(sl != NULL);
+        if(sl == NULL) { continue; }
+
+        CHECK(stlink_get_option_base(sl) == 0x1ff80000U && stlink_get_option_size(sl) == 0x20U);
+        mt.n_reg_writes = 0;
+        CHECK(write_ob_words(sl, 0x1ff80008U, wrp1, sizeof(wrp1)) == 0);
+        CHECK(find_reg_write(0x1ff80008U, &val) && val == wrp1[0]);
+        CHECK(find_reg_write(0x1ff8000cU, &val) && val == wrp1[1]);
+
+        if(failures != failures_before) { fprintf(stderr, "  %s (chip id %#x)\n", params->dev_type, ids[k]); }
+
+        stlink_close(sl);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
   *         Read the device ids of the chip descriptions in TEST_CHIPS_DIR.
   * @param  ids Receives the ids
   * @param  max Size of @p ids
@@ -3222,6 +3270,7 @@ static void check_busy_timeouts(void) {
         uint32_t unit;  // bytes written before the first wait
     } direct[] = {
         {"WB", STM32_FLASH_WB_SR, 1U << STM32_FLASH_WB_SR_BSY, 64, 8},
+        {"WB", STM32_FLASH_WB_SR, 1U << STM32_FLASH_WB_SR_PESD, 64, 8},
         {"G0", STM32_FLASH_Gx_SR, 1U << STM32_FLASH_Gx_SR_BSY, 64, 8},
         {"G4", STM32_FLASH_Gx_SR, 1U << STM32_FLASH_Gx_SR_BSY, 64, 8},
         {"C0", STM32_FLASH_C0_SR, 1U << STM32_FLASH_C0_SR_BSY, 64, 8},
@@ -3330,6 +3379,63 @@ static void check_busy_timeouts(void) {
     mt.fail_read_skip = 1; // the wait before the erase passes
     CHECK(stlink_erase_flash_mass(sl) == -1);
     stlink_close(sl);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         STM32WB/WL with suspended program and erase operations (PESD): the
+  *         page erase, the start of the programming and the option byte
+  *         functions end with a timeout and do not write FLASH_CR.
+  * @retval None
+  * @note   Only BSY was checked. A write to FLASH_CR while PESD is set results
+  *         in a bus error (RM0434, RM0461).
+  */
+static void check_wb_suspended(void) {
+    const struct ob_family *f = find_ob_family("WB");
+    const uint32_t word = 0x00a100a3U;
+    flash_loader_t fl;
+
+    CHECK(f != NULL);
+    if(f == NULL) { return; }
+
+    for(uint32_t op = 0; op < 4; op++) {
+        stlink_t *sl = open_ob_family(f);
+        int32_t failures_before = failures;
+        int32_t ret = 0;
+        uint32_t val = 0;
+
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        memset(&fl, 0, sizeof(fl));
+        mt.reg_read_addr[0] = STM32_FLASH_WB_SR;
+        mt.reg_read_val[0] = 1U << STM32_FLASH_WB_SR_PESD;
+        mt.n_reg_reads = 1;
+        mt.n_reg_writes = 0;
+        stlink_clear_error(sl);
+
+        switch(op) {
+        case 0:
+            ret = stlink_erase_flash_page(sl, FL_BASE);
+            break;
+        case 1:
+            ret = stlink_flashloader_start(sl, &fl);
+            break;
+        case 2:
+            ret = write_ob_words(sl, f->base, &word, 4);
+            break;
+        case 3:
+            ret = stlink_write_option_control_register32(sl, word);
+            break;
+        }
+
+        CHECK(ret == -1 && stlink_last_error(sl) == STLINK_ERR_TIMEOUT);
+        CHECK(!find_reg_write(STM32_FLASH_WB_CR, &val));
+
+        if(failures != failures_before) { fprintf(stderr, "  operation %u, result %d\n", op, ret); }
+
+        stlink_close(sl);
+    }
 }
 
 /**
@@ -3852,11 +3958,13 @@ int main(void) {
     run_guarded("STM32L0 without a flash loader", check_l0_without_loader);
     run_guarded("STM32F7 option byte word", check_f7_option_word);
     run_guarded("STM32F401xB/C, F410, F412, F413 option register", check_f4_option_register);
+    run_guarded("STM32L1 write protection option bytes", check_l1_write_protection);
     run_guarded("flash loader of every chip description", check_loader_selection);
     run_guarded("page size by bank mode", check_bank_mode_page_size);
     run_guarded("memories of chip descriptions", check_chip_memories);
     run_guarded("failed register reads", check_read_failures);
     run_guarded("busy flash controller", check_busy_timeouts);
+    run_guarded("STM32WB suspended flash operations", check_wb_suspended);
     run_guarded("STM32WB0 mass erase refused", check_wb0_mass_erase);
     run_guarded("failed start of the programming", check_failed_start);
     run_guarded("failed register read or unlock", check_failed_read_unlock);

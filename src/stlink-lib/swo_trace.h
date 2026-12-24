@@ -123,7 +123,7 @@ int32_t stlink_trace_configure_dbgmcu(stlink_t *sl);
  *         ACPR, FFCR, SPPR). The H7 has no TPIU there; its SWO at 0x5C003000
  *         (prescaler in SWO_CODR) and the SWTF funnel at 0x5C004000 are
  *         unlocked and configured instead (verified on H753). H7A3/7B0/7B3 and
- *         H72x/H73x have no SWO funnel, the two SWTF writes have no effect there.
+ *         H72x/H73x have no SWTF funnel, only the SWO is configured there.
  */
 STLINK_API
 int32_t stlink_trace_configure_port(stlink_t *sl, uint32_t core_frequency,

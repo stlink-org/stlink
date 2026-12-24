@@ -406,14 +406,12 @@ int32_t stlink_read_option_bytes_f7(stlink_t *sl, uint32_t *option_byte) {
 
 /**
   * @brief  Private Helper Function
-  *         Write one option byte word of STM32F7.
+  *         Write an option register of STM32F7.
   * @param  sl   Pointer to the stlink context
-  * @param  addr Address of the word, inside the option byte area (checked by the caller)
+  * @param  addr FLASH_OPTCR or FLASH_OPTCR1 (checked by the caller)
   * @param  base Option bytes, the first 32 bit word is written
   * @param  len  Number of bytes, for the log output only
   * @retval 0 on success, -1 on failure
-  * @note   FLASH_OPTCR and FLASH_OPTCR1 are programmed with optcr_start().
-  *         Another address is written as given, without the start bit.
   */
 static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     const uint32_t option_byte = stlink_buf_read_u32(base, 0);
@@ -425,13 +423,7 @@ static int32_t stlink_write_option_bytes_f7(stlink_t *sl, stm32_addr_t addr, uin
     ILOG("Asked to write option byte %#10x to %#010x.\n", option_byte, addr);
     ILOG("Write %d option bytes %#010x to %#010x!\n", len, option_byte, addr);
 
-    if(addr == STM32_FLASH_F7_OPTCR || addr == STM32_FLASH_F7_OPTCR1) {
-        ret = optcr_start(sl, addr, option_byte);
-    } else {
-        WLOG("WIP: write %#010x to address %#010x\n", option_byte, addr);
-        stlink_write_debug32(sl, addr, option_byte);
-        ret = wait_flash_busy_checked(sl) ? -1 : check_flash_error(sl);
-    }
+    ret = optcr_start(sl, addr, option_byte);
 
     if(!ret) {
         ILOG("Wrote %d option bytes %#010x to %#010x!\n", len, option_byte, addr);
@@ -908,9 +900,9 @@ static int32_t stlink_write_option_bytes_h5_c5(stlink_t *sl, uint8_t *base) {
   *           another address was written into the option register, and of fewer
   *           bytes the word was read beyond the data. Further bytes are not
   *           written (documented, logged as a warning).
-  *         - STM32F7 writes one 32 bit word at @p addr with
-  *           stlink_write_debug32(), which takes word aligned addresses: word
-  *           aligned, at least 4 bytes, further bytes are not written (warning).
+  *         - STM32F7 writes one 32 bit word: word aligned, at least 4 bytes,
+  *           further bytes are not written (warning). The address has to be an
+  *           option register, see stlink_write_option_bytes().
   *         - STM32F0/F1/F3: stlink_write_option_bytes_f0() checks the range.
   *         - All others (STM32H7, L0/L1, WB/WL, L5, U3, U5) program 32 bit words
   *           from @p addr with stlink_write_debug32(): word aligned and a
@@ -1026,6 +1018,11 @@ static int32_t unlock_option_bytes(stlink_t *sl) {
   *         error is recorded as STLINK_ERR_PARAM (see stlink_last_error()). On
   *         STM32F0/F1/F3 stlink_write_option_bytes_f0() checks the start and the
   *         length after unlocking, before the option bytes are erased.
+  * @note   STM32F7: the option bytes are programmed through FLASH_OPTCR and
+  *         FLASH_OPTCR1 only (RM0410). A write to the memory mapped option bytes
+  *         (stlink_t::option_base of the chip descriptions) is refused and
+  *         recorded as STLINK_ERR_UNSUPPORTED. It is not redirected to
+  *         FLASH_OPTCR, whose bits are arranged differently.
   */
 int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_t len) {
     int32_t ret = -1;
@@ -1036,6 +1033,13 @@ int32_t stlink_write_option_bytes(stlink_t *sl, stm32_addr_t addr, uint8_t *base
     }
 
     if(check_option_bytes_range(sl, addr, len)) {
+        return (-1);
+    }
+
+    if(sl->flash_type == STM32_FLASH_TYPE_F7 && addr != STM32_FLASH_F7_OPTCR && addr != STM32_FLASH_F7_OPTCR1) {
+        ELOG("STM32F7: the option bytes at %#010x are read-only, write FLASH_OPTCR or FLASH_OPTCR1 instead "
+             "(st-flash --area=optcr, --area=optcr1)\n", addr);
+        stlink_set_error(sl, STLINK_ERR_UNSUPPORTED);
         return (-1);
     }
 

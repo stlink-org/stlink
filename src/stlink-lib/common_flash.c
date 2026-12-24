@@ -149,7 +149,8 @@ static const struct flash_ctrl flash_ctrl[STM32_FLASH_TYPE_U3 + 1] = {
         {.cr = STM32_FLASH_WB_CR, .sr = STM32_FLASH_WB_SR, .sr_clr = STM32_FLASH_WB_SR, .keyr = STM32_FLASH_WB_KEYR,
          .optcr = STM32_FLASH_WB_CR, .optkeyr = STM32_FLASH_WB_OPT_KEYR, .err_mask = STM32_FLASH_WB_SR_ERROR_MASK,
          .wrperr = 1u << STM32_FLASH_WB_SR_WRPERR, .progerr = 1u << STM32_FLASH_WB_SR_PROGERR,
-         .pgaerr = 1u << STM32_FLASH_WB_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_WB_SR_BSY,
+         .pgaerr = 1u << STM32_FLASH_WB_SR_PGAERR,
+         .sr_busy = (1u << STM32_FLASH_WB_SR_BSY) | (1u << STM32_FLASH_WB_SR_PESD),
          .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_WB_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
          .cr_strt = STM32_FLASH_WB_CR_STRT, .optcr_lock = STM32_FLASH_WB_CR_OPTLOCK},
     // commands instead of a control register, no lock; "busy" is derived from the interrupt flags
@@ -782,6 +783,9 @@ uint32_t read_flash_sr(stlink_t *sl, uint32_t bank) {
   *         is still set results in PGSERR (see #1473). STM32C5 is idle when the
   *         controller and both internal buffers are. STM32WB0 has no busy flag:
   *         it is busy until CMDDONE or an error flag is set.
+  * @note   STM32WB/WL: PESD counts as busy. It is set while the program and erase
+  *         operations are suspended (PES, on dual-core devices of either core); a
+  *         write to FLASH_CR results in a bus error then (RM0434, RM0461).
   */
 uint32_t is_flash_busy(stlink_t *sl) {
     const struct flash_ctrl *fc = get_flash_ctrl(sl);

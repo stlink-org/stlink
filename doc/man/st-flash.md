@@ -119,7 +119,9 @@ The value of an option can also be given as \--option=*VALUE*.
 
 \--area *AREA*
 :   Area to access, one of: main (default), system, otp, option,
-    option_boot_add, optcr, optcr1, optcr2
+    option_boot_add, optcr, optcr1, optcr2.
+    Experimental: optcr1 on STM32F4 and optcr2. On STM32F7 option can only be
+    read; the option bytes are written with optcr and optcr1
 
 \--help, -h
 :   Show help

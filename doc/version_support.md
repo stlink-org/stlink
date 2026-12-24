@@ -40,7 +40,7 @@ Other Linux-/Unix-based Operating Systems:
 ¹ `stlink-gui` requires GTK 4.6 or newer and is not built on this system.
 
 
-## Unsupported Operating Systems (as of Release v1.9.0)
+## Unsupported Operating Systems (as of Release v1.9.1)
 
 Systems with highlighted versions remain compatible with this toolset until further notice.
 

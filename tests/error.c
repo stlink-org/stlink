@@ -425,11 +425,18 @@ static void check_more_categories(stlink_t *sl) {
 /**
   * @brief  Private Helper Function
   *         stlink_trace_configure_port() reports a failed register write and
-  *         still writes all registers.
+  *         still writes all registers. On STM32H7 the SWTF funnel is written
+  *         for the chip id 0x450 only.
   * @param  sl Pointer to the stlink context with the mock backend
   * @retval None
+  * @note   The devices with the chip ids 0x480 and 0x483 have no SWTF funnel: a
+  *         bus fault of the write to its address failed the whole trace setup.
   */
 static void check_trace_port(stlink_t *sl) {
+    static const uint32_t no_swtf_ids[] = {STM32_CHIPID_H7Ax, STM32_CHIPID_H72x};
+    static const uint32_t swtf_regs[] = {STM32_REG_H7_SWTF_LAR, STM32_REG_H7_SWTF_CTRL};
+    const uint32_t chip_id = sl->chip_id;
+
     sl->flash_type = STM32_FLASH_TYPE_F2_F4;
 
     mock_writes = 0;
@@ -443,14 +450,31 @@ static void check_trace_port(stlink_t *sl) {
     CHECK(stlink_trace_configure_port(sl, 72000000, 2000000, true) == -1); // force: prescaler only
 
     sl->flash_type = STM32_FLASH_TYPE_H7;
+    sl->chip_id = STM32_CHIPID_H74xxx;
     mock_writes = 0;
     mock_write_fail_addr = STM32_REG_H7_SWO_LAR;
     CHECK(stlink_trace_configure_port(sl, 0, 2000000, false) == -1);
     CHECK(mock_writes == 4); // SWO_LAR, SWO_SPPR, SWTF_LAR, SWTF_CTRL
 
+    // SWTF funnel: written on 0x450, a failed write is reported; not accessed on the other chip ids
+    for(uint32_t r = 0; r < sizeof(swtf_regs) / sizeof(swtf_regs[0]); r++) {
+        mock_write_fail_addr = swtf_regs[r];
+        sl->chip_id = STM32_CHIPID_H74xxx;
+        CHECK(stlink_trace_configure_port(sl, 0, 2000000, false) == -1);
+
+        for(uint32_t i = 0; i < sizeof(no_swtf_ids) / sizeof(no_swtf_ids[0]); i++) {
+            sl->chip_id = no_swtf_ids[i];
+            mock_writes = 0;
+            CHECK(stlink_trace_configure_port(sl, 0, 2000000, false) == 0);
+            CHECK(mock_writes == 2); // SWO_LAR, SWO_SPPR
+        }
+    }
+
     mock_write_fail_addr = 0;
+    sl->chip_id = STM32_CHIPID_H74xxx;
     CHECK(stlink_trace_configure_port(sl, 0, 2000000, false) == 0);
     sl->flash_type = STM32_FLASH_TYPE_F2_F4;
+    sl->chip_id = chip_id;
 }
 
 /**
