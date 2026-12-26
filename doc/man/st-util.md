@@ -72,6 +72,21 @@ flash loader. This step is skipped with \--no-reset and \--connect-under-reset.
 \--remote *host[:port]*
 :   Drive an ST-LINK served by st-server on another machine.
 
+# SIGNALS
+
+On Unix, *SIGINT* (Ctrl+C) and *SIGTERM* ask *st-util* to shut down.
+It lets the current ST-LINK access finish, tries to resume the core and
+closes the ST-LINK. It exits with status 1 for *SIGINT* and 0 for *SIGTERM*.
+With \--remote, a blocking read may delay shutdown until data arrives.
+*SIGPIPE* is ignored: if GDB closes the connection during a reply, *st-util*
+handles it like any other disconnect. It tries to resume the core, then waits
+for the next connection with \--multi or in extended mode, or else closes the
+ST-LINK and exits.
+
+During flash erase and programming, *st-util* checks for a signal before
+each page. The flash may be only partly programmed. If a forced kill or a
+crash leaves the ST-LINK unresponsive, unplug it and plug it back in.
+
 # EXAMPLES
 
 Run GDB server on port 4500 and connect to it

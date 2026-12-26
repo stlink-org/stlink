@@ -16,6 +16,7 @@
 #ifndef GDB_REMOTE_H
 #define GDB_REMOTE_H
 
+#include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,8 @@
 #endif // _WIN32
 
 
+extern volatile sig_atomic_t gdb_stop_signal;
+int32_t gdb_wait_readable(int32_t fd);
 int32_t gdb_send_packet(int32_t fd, const char* data);
 int32_t gdb_recv_packet(int32_t fd, char** buffer);
 int32_t gdb_check_for_interrupt(int32_t fd);
