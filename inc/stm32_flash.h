@@ -110,6 +110,7 @@ extern "C" {
 #define STM32_FLASH_C0_SR_WRPERR 4
 #define STM32_FLASH_C0_SR_PGAERR 5
 #define STM32_FLASH_C0_SR_BSY 16
+#define STM32_FLASH_C0_SR_CFGBSY 18    /* Program/erase configuration busy */
 
 // == STM32F0 ==
 #define STM32_FLASH_F0_OPTKEY1 0x45670123
@@ -687,6 +688,7 @@ extern "C" {
 #define STM32_FLASH_WB_SR_WRPERR (4)  /* Write protection error */
 #define STM32_FLASH_WB_SR_PGAERR (5)  /* Programming error */
 #define STM32_FLASH_WB_SR_BSY (16)    /* Busy */
+#define STM32_FLASH_WB_SR_CFGBSY (18) /* Program/erase configuration busy */
 #define STM32_FLASH_WB_SR_PESD (19)   /* Program/erase operation suspended */
 
 /*

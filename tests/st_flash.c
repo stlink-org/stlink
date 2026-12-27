@@ -72,6 +72,8 @@
  *  - a flash controller that stays busy ends the programming, the erase and
  *    the option byte functions with an error; no stop of the flash loader is
  *    missing after a failed start
+ *  - page erase of STM32C0/U0, WB/WL and G0: PER is written together with the page number, the
+ *    erase waits for CFGBSY
  *  - STM32WB/WL: nothing is written to FLASH_CR while the program and erase
  *    operations are suspended (PESD)
  *  - page erase, mass erase, start and stop of the programming: nothing is
@@ -3288,9 +3290,12 @@ static void check_busy_timeouts(void) {
     } direct[] = {
         {"WB", STM32_FLASH_WB_SR, 1U << STM32_FLASH_WB_SR_BSY, 64, 8},
         {"WB", STM32_FLASH_WB_SR, 1U << STM32_FLASH_WB_SR_PESD, 64, 8},
+        {"WB", STM32_FLASH_WB_SR, 1U << STM32_FLASH_WB_SR_CFGBSY, 64, 8},
         {"G0", STM32_FLASH_Gx_SR, 1U << STM32_FLASH_Gx_SR_BSY, 64, 8},
+        {"G0", STM32_FLASH_Gx_SR, 1U << STM32_FLASH_G0_SR_CFGBSY, 64, 8},
         {"G4", STM32_FLASH_Gx_SR, 1U << STM32_FLASH_Gx_SR_BSY, 64, 8},
         {"C0", STM32_FLASH_C0_SR, 1U << STM32_FLASH_C0_SR_BSY, 64, 8},
+        {"C0", STM32_FLASH_C0_SR, 1U << STM32_FLASH_C0_SR_CFGBSY, 64, 8},
         {"C5", STM32_FLASH_C5_SR, 1U << STM32_FLASH_C5_SR_BSY, 64, 16},
         {"H7", STM32_FLASH_H7_SR1, 1U << STM32_FLASH_H7_SR_QW, 192, 64},
         {"L0", STM32_FLASH_L0_REGS_ADDR + FLASH_SR_OFF, 1U << FLASH_SR_BSY, 16, 4},
@@ -3396,6 +3401,61 @@ static void check_busy_timeouts(void) {
     mt.fail_read_skip = 1; // the wait before the erase passes
     CHECK(stlink_erase_flash_mass(sl) == -1);
     stlink_close(sl);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Page erase of the devices with CFGBSY: PER and the page number are written
+  *         together, and the erase is only finished once CFGBSY is cleared.
+  * @retval None
+  * @note   The mock sets CFGBSY with the first write to FLASH_CR and does not clear it.
+  */
+static void check_cfgbsy_page_erase(void) {
+    static const struct {
+        const char *name;
+        uint32_t cr, sr, cfgbsy;
+    } dev[] = {
+        {"C0", STM32_FLASH_C0_CR, STM32_FLASH_C0_SR, 1U << STM32_FLASH_C0_SR_CFGBSY},
+        {"U073/U083", STM32_FLASH_C0_CR, STM32_FLASH_C0_SR, 1U << STM32_FLASH_C0_SR_CFGBSY},
+        {"WB", STM32_FLASH_WB_CR, STM32_FLASH_WB_SR, 1U << STM32_FLASH_WB_SR_CFGBSY},
+        {"G0", STM32_FLASH_Gx_CR, STM32_FLASH_Gx_SR, 1U << STM32_FLASH_G0_SR_CFGBSY},
+    };
+    const uint32_t page = 3;
+
+    for(uint32_t c = 0; c < sizeof(dev) / sizeof(dev[0]); c++) {
+        const struct ob_family *f = find_ob_family(dev[c].name);
+        int32_t failures_before = failures;
+
+        CHECK(f != NULL);
+        if(f == NULL) { continue; }
+
+        for(uint32_t busy = 0; busy < 2; busy++) {
+            stlink_t *sl = open_ob_family(f);
+            uint32_t first_per = 0;
+
+            CHECK(sl != NULL);
+            if(sl == NULL) { return; }
+
+            mt.flag_reg = busy ? dev[c].sr : 0;
+            mt.flag_val = dev[c].cfgbsy;
+            mt.flag_set_addr = dev[c].cr;
+            mt.n_reg_writes = 0;
+            stlink_clear_error(sl);
+            CHECK(stlink_erase_flash_page(sl, FL_BASE + page * sl->flash_pgsz) == (busy ? -1 : 0));
+            CHECK(stlink_last_error(sl) == (busy ? STLINK_ERR_TIMEOUT : STLINK_ERR_NONE));
+
+            for(uint32_t i = 0; i < mt.n_reg_writes && i < MAX_REG_WRITES && first_per == 0; i++) {
+                if(mt.reg_write_addr[i] == dev[c].cr && (mt.reg_write_val[i] & (1U << FLASH_CR_PER))) {
+                    first_per = mt.reg_write_val[i];
+                }
+            }
+
+            CHECK(((first_per >> 3) & 0x7f) == page); // PNB starts at bit 3 on all of them
+            stlink_close(sl);
+        }
+
+        if(failures != failures_before) { fprintf(stderr, "  %s\n", f->name); }
+    }
 }
 
 /**
@@ -3588,8 +3648,8 @@ static void check_failed_read_unlock(void) {
         {"L5", STM32_FLASH_L5_U3_U5_NSCR, 0, 2, ERASE},
         {"U3", STM32_FLASH_L5_U3_U5_NSCR, 0, 2, ERASE},
         {"U5", STM32_FLASH_L5_U3_U5_NSCR, 0, 2, ERASE},
-        {"WB", STM32_FLASH_WB_CR, 0, 2, ERASE},
-        {"C0", STM32_FLASH_C0_CR, 0, 2, ERASE},
+        {"WB", STM32_FLASH_WB_CR, 0, 1, ERASE},
+        {"C0", STM32_FLASH_C0_CR, 0, 1, ERASE},
         {"C5", STM32_FLASH_C5_CR, 0, 2, ERASE},
         {"C5", STM32_FLASH_C5_OPTSR_CUR, 0, 0, ERASE},
         {"H5", STM32_FLASH_H5_OPTSR_CUR, 0, 0, ERASE},
@@ -3597,7 +3657,7 @@ static void check_failed_read_unlock(void) {
         {"H5", STM32_FLASH_H5_NSCR, 0, 2, ERASE},
         {"H5", STM32_FLASH_H5_NSCR, 0, 3, ERASE},
         // the start bit of the page erase, the mass erase bit and its start bit
-        {"C0", STM32_FLASH_C0_CR, 0, 3, ERASE},
+        {"C0", STM32_FLASH_C0_CR, 0, 2, ERASE},
         {"C5", STM32_FLASH_C5_CR, 0, 3, ERASE},
         {"F0/F1/F3", FLASH_CR, 0, 3, ERASE},
         {"F2/F4", STM32_FLASH_F4_CR, 0, 2, ERASE | MASS},
@@ -3607,7 +3667,7 @@ static void check_failed_read_unlock(void) {
         {"H7", STM32_FLASH_H7_CR1, 0, 2, ERASE | MASS},
         {"L4", REG_L4_CR, 0, 2, ERASE | MASS},
         {"L5", STM32_FLASH_L5_U3_U5_NSCR, 0, 3, ERASE},
-        {"WB", STM32_FLASH_WB_CR, 0, 3, ERASE},
+        {"WB", STM32_FLASH_WB_CR, 0, 2, ERASE},
         {"C0", STM32_FLASH_C0_CR, 1U << STM32_FLASH_C0_CR_LOCK, 0, LOCKED},
         {"F0/F1/F3", FLASH_CR, (1U << FLASH_CR_LOCK) | (1U << FLASH_CR_OPTWRE), 0, LOCKED},
         {"F2/F4", STM32_FLASH_F4_CR, 1U << STM32_FLASH_F4_CR_LOCK, 0, LOCKED},
@@ -4033,6 +4093,7 @@ int main(void) {
     run_guarded("memories of chip descriptions", check_chip_memories);
     run_guarded("failed register reads", check_read_failures);
     run_guarded("busy flash controller", check_busy_timeouts);
+    run_guarded("page erase with CFGBSY", check_cfgbsy_page_erase);
     run_guarded("STM32WB suspended flash operations", check_wb_suspended);
     run_guarded("STM32WB0 mass erase refused", check_wb0_mass_erase);
     run_guarded("failed start of the programming", check_failed_start);

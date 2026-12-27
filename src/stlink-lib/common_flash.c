@@ -102,7 +102,8 @@ static const struct flash_ctrl flash_ctrl[STM32_FLASH_TYPE_U3 + 1] = {
         {.cr = STM32_FLASH_C0_CR, .sr = STM32_FLASH_C0_SR, .sr_clr = STM32_FLASH_C0_SR, .keyr = STM32_FLASH_C0_KEYR,
          .optcr = STM32_FLASH_C0_CR, .optkeyr = STM32_FLASH_C0_OPT_KEYR, .err_mask = STM32_FLASH_C0_SR_ERROR_MASK,
          .wrperr = 1u << STM32_FLASH_C0_SR_WRPERR, .progerr = 1u << STM32_FLASH_C0_SR_PROGERR,
-         .pgaerr = 1u << STM32_FLASH_C0_SR_PGAERR, .sr_busy = 1u << STM32_FLASH_C0_SR_BSY, .cr_mer = 1u << FLASH_CR_MER,
+         .pgaerr = 1u << STM32_FLASH_C0_SR_PGAERR,
+         .sr_busy = (1u << STM32_FLASH_C0_SR_BSY) | (1u << STM32_FLASH_C0_SR_CFGBSY), .cr_mer = 1u << FLASH_CR_MER,
          .cr_lock = STM32_FLASH_C0_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
          .cr_strt = STM32_FLASH_C0_CR_STRT, .optcr_lock = STM32_FLASH_C0_CR_OPTLOCK},
     [STM32_FLASH_TYPE_F0_F1_F3] = FLASH_CTRL_F0_F1_F3,
@@ -150,7 +151,8 @@ static const struct flash_ctrl flash_ctrl[STM32_FLASH_TYPE_U3 + 1] = {
          .optcr = STM32_FLASH_WB_CR, .optkeyr = STM32_FLASH_WB_OPT_KEYR, .err_mask = STM32_FLASH_WB_SR_ERROR_MASK,
          .wrperr = 1u << STM32_FLASH_WB_SR_WRPERR, .progerr = 1u << STM32_FLASH_WB_SR_PROGERR,
          .pgaerr = 1u << STM32_FLASH_WB_SR_PGAERR,
-         .sr_busy = (1u << STM32_FLASH_WB_SR_BSY) | (1u << STM32_FLASH_WB_SR_PESD),
+         .sr_busy = (1u << STM32_FLASH_WB_SR_BSY) | (1u << STM32_FLASH_WB_SR_CFGBSY) |
+                    (1u << STM32_FLASH_WB_SR_PESD),
          .cr_mer = 1u << FLASH_CR_MER, .cr_lock = STM32_FLASH_WB_CR_LOCK, .cr_pg = FLASH_CR_PG, .cr_per = FLASH_CR_PER,
          .cr_strt = STM32_FLASH_WB_CR_STRT, .optcr_lock = STM32_FLASH_WB_CR_OPTLOCK},
     // commands instead of a control register, no lock; "busy" is derived from the interrupt flags
@@ -780,7 +782,8 @@ uint32_t read_flash_sr(stlink_t *sl, uint32_t bank) {
   * @note   STM32G0 (RM0444 sec. 3.3.7/3.3.8): an operation is only finished
   *         once BSY1, BSY2 (bank 2 on dual-bank devices, reads as 0 otherwise)
   *         and CFGBSY are all cleared; starting the next operation while CFGBSY
-  *         is still set results in PGSERR (see #1473). STM32C5 is idle when the
+  *         is still set results in PGSERR (see #1473). STM32C0, U0, WB and WL have
+  *         CFGBSY as well, it is polled by the ST HAL after BSY. STM32C5 is idle when the
   *         controller and both internal buffers are. STM32WB0 has no busy flag:
   *         it is busy until CMDDONE or an error flag is set.
   * @note   STM32WB/WL: PESD counts as busy. It is set while the program and erase
@@ -1328,8 +1331,8 @@ static inline void write_flash_cr_snb(stlink_t *sl, uint32_t n, uint32_t bank) {
   * @param  bank BANK_1 or BANK_2
   * @retval 0 on success, -1 if the register cannot be read, see
   *         set_flash_cr_bits()
-  * @note   Not called for STM32G0/G4: their page erase sets PER together with
-  *         the page number.
+  * @note   Not called for STM32G0/G4, C0/U0 and WB/WL: their page erase sets PER
+  *         together with the page number.
   */
 static int32_t set_flash_cr_per(stlink_t *sl, uint32_t bank) {
     return (set_flash_cr_bits(sl, bank, 1u << get_flash_ctrl(sl)->cr_per));
@@ -1565,9 +1568,10 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
             return (-1);
         }
 
-        // STM32G0/G4 set PER together with PNB/BKER in a single write below (as
-        // the ST HAL does): on G0, setting PER already sets CFGBSY (RM0444).
+        // STM32G0/G4, C0/U0 and WB/WL set PER together with PNB/BKER in a single write below:
+        // on G0, setting PER already sets CFGBSY (RM0444).
         if(sl->flash_type != STM32_FLASH_TYPE_G0 && sl->flash_type != STM32_FLASH_TYPE_G4 &&
+           sl->flash_type != STM32_FLASH_TYPE_C0 && sl->flash_type != STM32_FLASH_TYPE_WB_WL &&
            set_flash_cr_per(sl, BANK_1)) { // set the 'enable Flash erase' bit
             return (-1);
         }
@@ -1665,6 +1669,7 @@ int32_t stlink_erase_flash_page(stlink_t *sl, stm32_addr_t flashaddr) {
 
             clear = pnb_mask << STM32_FLASH_C0_CR_PNB;
             set = (((flashaddr - STM32_FLASH_BASE) / sl->flash_pgsz) & pnb_mask) << STM32_FLASH_C0_CR_PNB;
+            set |= 1u << FLASH_CR_PER;
         }
 
         if(read_flash_reg(sl, flash_cr_reg(sl, BANK_1), &val)) {
