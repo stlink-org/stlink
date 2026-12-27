@@ -792,7 +792,7 @@ int32_t stlink_mwrite_sram(stlink_t *sl, uint8_t* data, uint32_t length, stm32_a
  * file (01), extended linear address (04) and start linear address (05, ignored).
  * Segment address records (02, 03) are rejected. Data records of length 0 are
  * ignored; a file without data, a record beyond the 32 bit address space and
- * an image of 4 GiB are rejected.
+ * an image of more than 64 MiB, gaps included, are rejected.
  *
  * @param path           Intel HEX file
  * @param erased_pattern fill value for gaps, see stlink_get_erased_pattern()

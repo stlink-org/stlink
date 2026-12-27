@@ -17,6 +17,39 @@
 #include <sys/types.h>
 #include "semihosting.h"
 
+#if !defined(_WIN32)
+#include "gdb-remote.h"
+
+#define STDIN_POLL_MS 100 // check for a stop even if the signal arrived just before poll()
+
+/**
+  * @brief  Read standard input, checking for a stop while waiting for data.
+  * @param  buffer Receives the input bytes
+  * @param  len    Maximum number of bytes to read
+  * @retval Number of bytes read, 0 at EOF or for an empty request, -1 on error (EINTR on stop)
+  * @note   Use read() for both SYS_READC and SYS_READ. poll() cannot see bytes buffered by getchar().
+  */
+static ssize_t read_stdin(void *buffer, size_t len) {
+    struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+    int32_t ready = 0;
+
+    if(len == 0) { return (0); }
+
+    /* Do not wait for readiness on nonblocking stdin. Let read() return EAGAIN. */
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if(flags == -1) { return (-1); }
+
+    while (!gdb_stop_signal) {
+        if(ready > 0 || (flags & O_NONBLOCK) != 0) { return (read(STDIN_FILENO, buffer, len)); }
+        ready = poll(&input, 1, STDIN_POLL_MS);
+        if(ready < 0 && errno != EINTR) { return (-1); }
+    }
+
+    errno = EINTR;
+    return (-1);
+}
+#endif
+
 
 /**
   * @brief  Read one byte from the target memory.
@@ -462,7 +495,11 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         DLOG("Semihosting: read(%d, target_addr:0x%08x, %u)\n", fd, buffer_address,
              buffer_len);
 
+#if defined(_WIN32)
         read_result = read(fd, buffer, buffer_len);
+#else
+        read_result = fd == STDIN_FILENO ? read_stdin(buffer, buffer_len) : read(fd, buffer, buffer_len);
+#endif
         saved_errno = errno;
 
         if(read_result == -1) {
@@ -559,7 +596,14 @@ int32_t do_semihosting (stlink_t *sl, uint32_t r0, uint32_t r1, uint32_t *ret) {
         break;
     }
     case SEMIHOST_SYS_READC: {
+#if defined(_WIN32)
         uint8_t c = getchar();
+#else
+        uint8_t c;
+        ssize_t result = read_stdin(&c, 1);
+        if(result < 0) { saved_errno = errno; }
+        if(result != 1) { c = (uint8_t) EOF; }
+#endif
         *ret = c;
         break;
     }

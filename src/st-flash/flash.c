@@ -16,7 +16,8 @@
 #include "flash_opts.h"
 
 
-#define STOP_MESSAGE "\nStopping after the current operation, the same signal (Ctrl+C) again ends at once\n"
+#define STOP_MESSAGE "\nStopping after the current operation, please wait.\n" \
+                     "The same signal (Ctrl+C) again ends at once, but the ST-LINK may have to be plugged in again\n"
 
 static volatile sig_atomic_t stop_signal = 0; // SIGINT or SIGTERM after request_stop(), otherwise 0
 

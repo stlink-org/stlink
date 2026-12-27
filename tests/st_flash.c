@@ -1431,6 +1431,50 @@ static void check_otp_ihex(void) {
 
 /**
   * @brief  Private Helper Function
+  *         Range of the data in an Intel HEX file: 64 MiB are loaded, a larger range is rejected
+  *         and returns no image.
+  * @retval None
+  */
+static void check_ihex_range(void) {
+    static const struct {
+        uint32_t first, last; // addresses of the two data bytes
+        uint32_t size;        // of the image, 0 if the file is rejected
+    } cases[] = {
+        {0x08000000, 0x080000ff, 0x100},
+        {0x08000000, 0x0bffffff, 64U * 1024U * 1024U},
+        {0x08000000, 0x0c000000, 0}, // secure alias of the flash
+        {0x08000000, 0x1fff7800, 0}, // option bytes
+        {0x00000000, 0xffffffff, 0},
+    };
+    const uint8_t data = 0x5a;
+
+    for(uint32_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t *mem = NULL;
+        uint32_t size = 0, begin = 0;
+        FILE *f = fopen(tmp_path("range.hex"), "w");
+
+        CHECK(f != NULL);
+        if(f == NULL) { return; }
+        write_ihex_block(f, cases[i].first, &data, 1);
+        write_ihex_block(f, cases[i].last, &data, 1);
+        fputs(":00000001FF\n", f);
+        fclose(f);
+
+        CHECK(stlink_parse_ihex(tmp_path("range.hex"), 0xff, &mem, &size, &begin) == (cases[i].size ? 0 : -1));
+
+        if(cases[i].size) {
+            CHECK(mem != NULL && size == cases[i].size && begin == cases[i].first);
+            CHECK(mem != NULL && mem[0] == data && mem[1] == 0xff && mem[size - 1] == data);
+        } else {
+            CHECK(mem == NULL);
+        }
+
+        free(mem);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
   *         st-flash write of Intel HEX data and binary files to the option bytes.
   * @retval None
   * @note   The gap bytes were filled with the erased value (0xff) and written:
@@ -3405,6 +3449,36 @@ static void check_busy_timeouts(void) {
 
 /**
   * @brief  Private Helper Function
+  *         Page erase of STM32H5: it is only finished once BSY, WBNE and DBNE are cleared.
+  * @retval None
+  * @note   The mock sets one of the flags with the first write to FLASH_NSCR and does not clear it.
+  */
+static void check_h5_buffer_flags(void) {
+    static const uint32_t flags[] = {
+        0,
+        1U << STM32_FLASH_H5_NSSR_BSY,
+        1U << STM32_FLASH_H5_NSSR_WBNE,
+        1U << STM32_FLASH_H5_NSSR_DBNE,
+    };
+
+    for(uint32_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+        stlink_t *sl = open_ob_family(find_ob_family("H5"));
+
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        mt.flag_reg = flags[i] ? STM32_FLASH_H5_NSSR : 0;
+        mt.flag_val = flags[i];
+        mt.flag_set_addr = STM32_FLASH_H5_NSCR;
+        stlink_clear_error(sl);
+        CHECK(stlink_erase_flash_page(sl, FL_BASE) == (flags[i] ? -1 : 0));
+        CHECK(stlink_last_error(sl) == (flags[i] ? STLINK_ERR_TIMEOUT : STLINK_ERR_NONE));
+        stlink_close(sl);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
   *         Page erase of the devices with CFGBSY: PER and the page number are written
   *         together, and the erase is only finished once CFGBSY is cleared.
   * @retval None
@@ -4045,6 +4119,7 @@ int main(void) {
     run_guarded("core state", check_core_state);
     run_guarded("OTP from Intel HEX", check_otp_ihex);
     run_guarded("option bytes from Intel HEX", check_option_ihex);
+    run_guarded("Intel HEX data range", check_ihex_range);
     run_guarded("stlink_fread() Intel HEX write error", check_fread_ihex_write_error);
     run_guarded("page size 0: read loops", check_pgsz0_read);
     run_guarded("page size 0: flash loops", check_pgsz0_flash);
@@ -4094,6 +4169,7 @@ int main(void) {
     run_guarded("failed register reads", check_read_failures);
     run_guarded("busy flash controller", check_busy_timeouts);
     run_guarded("page erase with CFGBSY", check_cfgbsy_page_erase);
+    run_guarded("STM32H5 buffer flags", check_h5_buffer_flags);
     run_guarded("STM32WB suspended flash operations", check_wb_suspended);
     run_guarded("STM32WB0 mass erase refused", check_wb0_mass_erase);
     run_guarded("failed start of the programming", check_failed_start);
@@ -4111,7 +4187,7 @@ int main(void) {
                            "tail.hex", "tail.bin", "pg0.bin", "ob_gap.hex", "ob.hex", "ob_tail.hex",
                            "ob_tail.bin", "ob_byte1.hex", "ob_short.bin", "ob_byte1.bin", "chk.bin",
                            "chk_bad.bin", "chk_end.bin", "fs.bin", "ob_rd.bin", "msg.hex", "msg.bin",
-                           "sram_img.bin", "ob_g4.bin", "stop.bin"};
+                           "sram_img.bin", "ob_g4.bin", "stop.bin", "range.hex"};
 
     for(uint32_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) { remove(tmp_path(files[i])); }
 

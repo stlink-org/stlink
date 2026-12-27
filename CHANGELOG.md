@@ -1,8 +1,14 @@
 # stlink Changelog
 
-# v1.9.1
+# v1.9.1-rc1
 
-Release date: 2026-12-31 (RC)
+Release date: 2026-12-27
+
+Please note before updating:
+- `st-util` only accepts local connections now. For GDB on another computer start it with `--bind=0.0.0.0`, in a trusted network only, or use an SSH tunnel.
+- Semihosting only has access to files in the working directory of `st-util` and below.
+- `st-server` and the tools have to be of the same release.
+- Ctrl+C in `st-flash` completes an erase, a write or a read that has begun. A second Ctrl+C ends it at once, but the ST-LINK may have to be plugged in again then.
 
 Updated system requirements:
 - `libgtk-4-dev` >= 4.6
@@ -36,14 +42,14 @@ Updates & changes:
 
 Fixes:
 
-- [stlink-lib] Erase and programming end with an error if the flash cannot be unlocked, stays busy or cannot be accessed, instead of continuing or waiting without end; they also wait while the flash configuration is busy (CFGBSY; STM32C0/U0 and WB/WL, as on STM32G0) and while flash operations are suspended (STM32WB/WL) ([#1473](https://github.com/stlink-org/stlink/issues/1473), [#1519](https://github.com/stlink-org/stlink/issues/1519))
-- [st-trace] Trace port configuration corrected for STM32H7, C5/H5 and L5/U5; `-t` is accepted as `--trace`; read errors set the exit code ([#1513](https://github.com/stlink-org/stlink/issues/1513), [#1518](https://github.com/stlink-org/stlink/pull/1518), [#1519](https://github.com/stlink-org/stlink/issues/1519), commits [#d2db168](https://github.com/stlink-org/stlink/commit/d2db168b72e3c3f460a4abf99b7703bcb4b4162f), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
+- [stlink-lib] Erase and programming end with an error if the flash cannot be unlocked, stays busy or cannot be accessed, instead of continuing or waiting without end; they also wait while the flash configuration is busy (CFGBSY; STM32C0/U0 and WB/WL, as on STM32G0), while the buffers of the flash controller are not empty (STM32H5) and while flash operations are suspended (STM32WB/WL) ([#1473](https://github.com/stlink-org/stlink/issues/1473), [#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [st-trace] Trace port configuration corrected for STM32H7, C5/H5 and L5/U5; `-t` is accepted as `--trace`; read errors set the exit code; a crash ends st-trace instead of hanging it ([#1513](https://github.com/stlink-org/stlink/issues/1513), [#1518](https://github.com/stlink-org/stlink/pull/1518), [#1519](https://github.com/stlink-org/stlink/issues/1519), commits [#d2db168](https://github.com/stlink-org/stlink/commit/d2db168b72e3c3f460a4abf99b7703bcb4b4162f), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
 - [stlink-lib] Register constants, DMA clock gating, flash error masks and chip data corrected for several families, e.g. SRAM and system memory sizes and option byte areas of STM32F4, F7, L1, C0 and WB0x/WL3x; watchdogs are frozen during debug through the correct registers, on STM32F1 this is kept when the trace is configured ([#1513](https://github.com/stlink-org/stlink/issues/1513), [#1519](https://github.com/stlink-org/stlink/issues/1519), commits [#d2db168](https://github.com/stlink-org/stlink/commit/d2db168b72e3c3f460a4abf99b7703bcb4b4162f), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a), [#898bc10](https://github.com/stlink-org/stlink/commit/898bc10e78eaa0b529329b8e072bc29be015fd4c), [#9bedf36](https://github.com/stlink-org/stlink/commit/9bedf3621ea687f1f9a333447223483842561333))
 - [stlink-lib] [st-flash] Option bytes: range check before the flash is unlocked, wrong values on STM32L5/U3/U5 (`--area=optcr`), read addresses on STM32F76x/F77x and U0, no writes after failed register reads; `--area=option write` is refused on STM32F7 (use `--area=optcr` or `--area=optcr1`) ([#1513](https://github.com/stlink-org/stlink/issues/1513), [#1519](https://github.com/stlink-org/stlink/issues/1519), commits [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a), [#898bc10](https://github.com/stlink-org/stlink/commit/898bc10e78eaa0b529329b8e072bc29be015fd4c))
 - [st-util] GDB server: no crash on malformed packets, failed accesses are reported, breakpoints, watchpoints and semihosting corrected, replies without delay; memory map corrected for many families, STM32WB0x/WL3x can be programmed with GDB ([#1513](https://github.com/stlink-org/stlink/issues/1513), [#1519](https://github.com/stlink-org/stlink/issues/1519), commit [#19e59b3](https://github.com/stlink-org/stlink/commit/19e59b308a5fb87ff06017e44700e5bfb220371a))
 - [stlink-lib] Flash erase: bank, sector and page selection corrected for STM32F2/F4, F76x/F77x, H7A3/H7B0/H7B3, L4, L5 and C0/U0 ([#1513](https://github.com/stlink-org/stlink/issues/1513), [#1519](https://github.com/stlink-org/stlink/issues/1519), [#1521](https://github.com/stlink-org/stlink/pull/1521), commits [#2f609b8](https://github.com/stlink-org/stlink/commit/2f609b81fb78106fa7f660594925950844818294), [#d66dc18](https://github.com/stlink-org/stlink/commit/d66dc185b5e7f2049a3feb5fa8b56e87772e544d), [#c5685d2](https://github.com/stlink-org/stlink/commit/c5685d2d71c0952489916724b9f4133cfde6f8e1))
 - [stlink-lib] Flash and OTP programming: odd lengths and partial words, flash loader of STM32U5, STM32L0/L1 without flash loader, bank 2 of STM32F1 XL density; the core is only started after a successful flash write ([#1519](https://github.com/stlink-org/stlink/issues/1519))
-- [stlink-lib] [st-flash] Intel HEX: parser errors fixed; OTP area and option bytes are written with the parsed data, data with gaps is rejected there ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [stlink-lib] [st-flash] Intel HEX: parser errors fixed, a data range of more than 64 MiB is rejected; OTP area and option bytes are written with the parsed data, data with gaps is rejected there ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] [tools] Failed transfers and resets are reported (also by st-server); functions a backend does not support return an error instead of crashing; the ST-LINK is also closed on error paths; no spurious debug messages and warnings ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-flash] `--flash` option, size of SRAM reads and exit codes after failed operations corrected ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [st-server] Connections on Windows fixed (also `--remote` of the tools); `--freq` no longer always selects the highest frequency ([#1519](https://github.com/stlink-org/stlink/issues/1519))
@@ -53,8 +59,7 @@ Fixes:
 - [general] The RPM package no longer claims the /lib directories ([#1524](https://github.com/stlink-org/stlink/issues/1524), commit [#82ad892](https://github.com/stlink-org/stlink/commit/82ad892d71e909f74a579cb7f980fa902dd0e0ce))
 - [st-flash] [st-util] The target is reset and halted before writing, as the flash loader faulted on firmware that forbids execution from SRAM (st-flash: not with `--hot-plug` or `--connect-under-reset`); GDB unwinds exception frames from the process stack ([#1530](https://github.com/stlink-org/stlink/issues/1530), commits [#465e0ae](https://github.com/stlink-org/stlink/commit/465e0aea31d65f62c903c3e92eb2acb115db4e0c), [#2cd8129](https://github.com/stlink-org/stlink/commit/2cd81297be79a19a9303a0bb60e26361692e5864))
 - [st-server] Security: out-of-bounds write on the stack by client requests with an invalid register index ([#1535](https://github.com/stlink-org/stlink/issues/1535))
-- [st-flash] Ctrl+C and SIGTERM no longer access the ST-LINK during a pending USB transfer, after which it could stop responding until it was unplugged; an erase, a write or a read that has begun is completed first ([#1538](https://github.com/stlink-org/stlink/issues/1538))
-
+- [st-flash] [st-util] Ctrl+C and SIGTERM no longer access the ST-LINK during a pending USB transfer, after which it could stop responding until it was unplugged; st-flash completes an erase, a write or a read that has begun, st-util completes the current access and stops flash erase and programming before the next page; st-util is no longer ended by SIGPIPE if GDB closes the connection during a reply, and ends while a semihosting call waits for input (not on Windows) ([#1538](https://github.com/stlink-org/stlink/issues/1538), [#1540](https://github.com/stlink-org/stlink/pull/1540))
 
 # v1.9.0
 

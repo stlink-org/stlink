@@ -58,42 +58,36 @@ typedef struct _st_state_t {
 int32_t serve(stlink_t *sl, st_state_t *st);
 char* make_memory_map(stlink_t *sl);
 
-static void _cleanup() {
-    if(connected_stlink) {
-        // Switch back to mass storage mode before closing
-        stlink_run(connected_stlink, RUN_NORMAL);
-        stlink_exit_debug_mode(connected_stlink);
-        stlink_close(connected_stlink);
-    }
+#if !defined(_WIN32)
+/**
+  * @brief  Private Helper Function
+  *         Signal handler (SIGINT, SIGTERM): ask the main thread to end st-util.
+  * @param  signum Number of the signal
+  * @retval None
+  * @note   No access to the ST-LINK here: the signal may interrupt a USB transfer.
+  */
+static void request_stop(int32_t signum) {
+    gdb_stop_signal = signum;
 }
-
-static void cleanup(int32_t signum) {
-    printf("Receive signal %i. Exiting...\n", signum);
-    _cleanup();
-    // if asked to gracefully terminate
-    if(signum == SIGTERM){
-        // return 0
-        exit(0);
-    }else{
-        exit(1);
-    }
-}
+#endif
 
 #if defined(_WIN32)
 /**
   * @brief  Private Helper Function
-  *         Console control handler (Ctrl+C, Ctrl+Break, closing the console): cleans up.
-  * @param  fdwCtrlType type of the control signal
-  * @retval FALSE, so that the next handler is called and finally the default one, which
-  *         terminates the process
-  *         (https://learn.microsoft.com/en-us/windows/console/handlerroutine)
+  *         Console control handler: ask the main thread to end st-util.
+  * @param  fdwCtrlType Type of the control signal
+  * @retval TRUE for Ctrl+C and Ctrl+Break; otherwise wait for the process to end.
   * @note   Registered with SetConsoleCtrlHandler(); only used in this file, so it is static
   *         and needs no prototype.
   */
 static BOOL WINAPI CtrlHandler(DWORD fdwCtrlType) {
-    printf("Receive signal %i. Exiting...\r\n", (int32_t) fdwCtrlType);
-    _cleanup();
-    return FALSE;
+    gdb_stop_signal = SIGINT;
+
+    /* closing the console, logoff, shutdown: Windows ends the process when the handler returns,
+     * so leave the time to the main thread, which closes the ST-LINK and ends the process */
+    if(fdwCtrlType != CTRL_C_EVENT && fdwCtrlType != CTRL_BREAK_EVENT) { Sleep(INFINITE); }
+
+    return TRUE;
 }
 #endif
 
@@ -237,9 +231,9 @@ static int32_t parse_options(int32_t argc, char** argv, st_state_t *st) {
   * @brief  Entry point of st-util: open the ST-LINK and serve GDB connections.
   * @param  argc Number of command line arguments
   * @param  argv Command line arguments
-  * @retval 0 after the last GDB connection, 1 if no ST-LINK can be opened, the
-  *         target is not supported, the debug output cannot be configured, the
-  *         TCP port cannot be used or (Windows) Winsock cannot be initialised
+  * @retval 0 after the last GDB connection or on SIGTERM, 1 on SIGINT, if no ST-LINK
+  *         can be opened, the target is not supported, the debug output cannot be
+  *         configured, the TCP port cannot be used or (Windows) Winsock cannot be initialised
   * @note   The target description is read with the accessor functions of the
   *         library (stlink_get_chip_id(), stlink_get_core_id()).
   */
@@ -260,6 +254,24 @@ int32_t main(int32_t argc, char** argv) {
 
     stlink_init_chipids(NULL);
 
+#if defined(_WIN32)
+    SetConsoleCtrlHandler((PHANDLER_ROUTINE) CtrlHandler, TRUE);
+#else
+    signal(SIGPIPE, SIG_IGN); // GDB closing the connection during a reply must not kill st-util
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sigemptyset(&sa.sa_mask);
+    sa.sa_handler = request_stop;
+    /* Do not restart an interrupted system call. With --remote, restart an interrupted
+     * recv() so the exchange with st-server stays in sync. */
+    sa.sa_flags = (state.remote != NULL) ? SA_RESTART : 0;
+    if(sigaction(SIGINT, &sa, NULL) || sigaction(SIGTERM, &sa, NULL)) {
+        perror("sigaction");
+        return (1);
+    }
+#endif
+
     sl = cmdline_open(state.logging_level, state.remote, state.serial, state.connect_mode, state.freq);
     if(sl == NULL) { return (1); }
 
@@ -278,14 +290,6 @@ int32_t main(int32_t argc, char** argv) {
 
     connected_stlink = sl;
 
-#if defined(_WIN32)
-    SetConsoleCtrlHandler((PHANDLER_ROUTINE) CtrlHandler, TRUE);
-#else
-    signal(SIGINT, &cleanup);
-    signal(SIGTERM, &cleanup);
-    signal(SIGSEGV, &cleanup);
-#endif
-
     DLOG("Chip ID is %#010x, Core ID is %#08x.\n", stlink_get_chip_id(sl), stlink_get_core_id(sl));
 
 #if defined(_WIN32)
@@ -302,7 +306,7 @@ int32_t main(int32_t argc, char** argv) {
     int32_t ret; // result of the last serve()
 
     do { // don't go beserk if serve() returns with error
-        ret = serve(sl, &state);
+        ret = gdb_stop_signal ? 0 : serve(sl, &state);
 
         if(ret) { usleep (1 * 1000); }
 
@@ -310,7 +314,10 @@ int32_t main(int32_t argc, char** argv) {
         state.current_memory_map = NULL;
         sl = connected_stlink;      // in case serve() changed the connection
         stlink_run(sl, RUN_NORMAL); // continue
-    } while (state.persistent && ret > 0);
+    } while (state.persistent && ret > 0 && !gdb_stop_signal);
+
+    const int32_t signum = gdb_stop_signal;
+    if(signum) { printf("Receive signal %i. Exiting...\n", signum); }
 
 #if defined(_WIN32)
     WSACleanup();
@@ -319,6 +326,8 @@ int32_t main(int32_t argc, char** argv) {
     // switch back to mass storage mode before closing
     stlink_exit_debug_mode(sl);
     stlink_close(sl);
+
+    if(signum) { return (signum == SIGTERM ? 0 : 1); } // SIGTERM: asked to end gracefully
 
     return (ret < 0 ? 1 : 0);
 }
@@ -902,6 +911,7 @@ static int32_t flash_populate(stm32_addr_t addr, uint8_t* data, uint32_t length)
   * @param  sl Pointer to the stlink context
   * @param  st State of st-util (connection mode)
   * @retval 0 on success, -1 if the reset, the erase or the programming fails
+  *         or st-util is asked to end
   * @note   The blocks are released in any case. stlink_flashloader_stop() is called after a failed
   *         start or write as well: it locks the flash and restores the DMA and the interrupts.
   */
@@ -930,6 +940,11 @@ static int32_t flash_go(stlink_t *sl, st_state_t *st) {
         ILOG("flash_erase: block %08x -> %04x\n", fb->addr, fb->length);
 
         for(stm32_addr_t page = fb->addr; page < fb->addr + fb->length; page += pagesize) {
+            if(gdb_stop_signal) {
+                WLOG("Stopped by a signal, the flash is not completely programmed\n");
+                goto error;
+            }
+
             pagesize = stlink_calculate_pagesize(sl, page);
 
             ILOG("flash_erase: page %08x\n", page);
@@ -948,6 +963,12 @@ static int32_t flash_go(stlink_t *sl, st_state_t *st) {
         ILOG("flash_do: block %08x -> %04x\n", fb->addr, fb->length);
 
         for(stm32_addr_t page = fb->addr; page < fb->addr + fb->length; page += pagesize) {
+            if(gdb_stop_signal) {
+                stlink_flashloader_stop(sl, &fl);
+                WLOG("Stopped by a signal, the flash is not completely programmed\n");
+                goto error;
+            }
+
             uint32_t length = fb->length - (page - fb->addr);
 
             pagesize = stlink_calculate_pagesize(sl, page);
@@ -1482,6 +1503,7 @@ static bool semihosting_call(stlink_t *sl) {
 
     if(insn[0] != 0xAB || insn[1] != 0xBE || has_breakpoint(pc)) { return (false); } // BKPT 0xAB, little endian
 
+    if(gdb_stop_signal) { return (false); }
     if(do_semihosting(sl, reg.r[0], reg.r[1], &reg.r[0])) { DLOG("Semihost: do_semihosting failed\n"); }
 
     // write return value
@@ -1504,7 +1526,7 @@ static bool semihosting_call(stlink_t *sl) {
   * @param  sl     Pointer to the stlink context
   * @param  st     State of st-util (semihosting setting)
   * @param  client Socket of the GDB connection
-  * @retval The reply "S05" (TRAP), NULL if the connection is lost
+  * @retval The reply "S05" (TRAP), NULL if the connection is lost or a stop is requested
   * @note   With semihosting enabled, a core that halts at a semihosting call is resumed after
   *         the call (semihosting_call()).
   */
@@ -1514,10 +1536,12 @@ static const char *handle_continue(stlink_t *sl, st_state_t *st, SOCKET client) 
     if(stlink_run(sl, RUN_NORMAL)) { DLOG("Semihost: run failed\n"); }
 
     while (1) {
+        if(gdb_stop_signal) { return (NULL); }
+
         int32_t status = gdb_check_for_interrupt(client);
 
         if(status < 0) {
-            ELOG("cannot check for int: %d\n", status);
+            if(!gdb_stop_signal) { ELOG("cannot check for int: %d\n", status); }
             return (NULL);
         }
 
@@ -1814,7 +1838,6 @@ static const char *handle_breakpoint(stlink_t *sl, char *packet) {
   * @param  st State of st-util (command line settings)
   * @retval The new stlink context
   * @note   The program ends if the ST-LINK cannot be opened again or the target is unknown.
-  *         connected_stlink is set before, so that cleanup() does not use the closed context.
   */
 static stlink_t *handle_kill(stlink_t *sl, st_state_t *st) {
     if(stlink_run(sl, RUN_NORMAL)) { DLOG("Kill: stlink_run failed\n"); }
@@ -1826,7 +1849,14 @@ static stlink_t *handle_kill(stlink_t *sl, st_state_t *st) {
     sl = cmdline_open(st->logging_level, st->remote, st->serial, st->connect_mode, st->freq);
     connected_stlink = sl;
 
-    if(sl == NULL || stlink_get_chip_id(sl) == STM32_CHIPID_UNKNOWN) { cleanup(0); }
+    if(sl == NULL || stlink_get_chip_id(sl) == STM32_CHIPID_UNKNOWN) {
+        if(sl) {
+            stlink_run(sl, RUN_NORMAL);
+            stlink_exit_debug_mode(sl);
+            stlink_close(sl);
+        }
+        exit(1);
+    }
 
     if(stlink_force_debug(sl)) { DLOG("Kill: stlink_force_debug failed\n"); }
 
@@ -1840,9 +1870,8 @@ static stlink_t *handle_kill(stlink_t *sl, st_state_t *st) {
   * @brief  Wait for a GDB connection and process its packets until the connection ends.
   * @param  sl Pointer to the stlink context
   * @param  st State of st-util (command line settings, memory map)
-  * @retval 1 when the connection ends: GDB closed the connection, a reply
-  *         cannot be sent or a critical error of the target; the packet loop
-  *         has no other exit; also if the connection cannot be accepted
+  * @retval 1 when st-util is asked to end, a connection cannot be accepted, GDB closes
+  *         the connection, a reply cannot be sent or a critical target error occurs
   * @retval -1 if the address is invalid or the TCP port cannot be used, e.g. it is in use
   * @note   Each group of packets has a handler (handle_query() etc.), which returns the
   *         reply: a constant string, the buffer for the registers or a buffer that the
@@ -1895,10 +1924,16 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
 
     ILOG("Listening at *:%d (address %s)...\n", st->listen_port, st->bind_addr);
 
+    if(gdb_wait_readable(sock)) {
+        if(!gdb_stop_signal) { perror("poll"); }
+        close(sock);
+        return (1);
+    }
+
     SOCKET client = accept(sock, NULL, NULL);
 
     if(!IS_SOCK_VALID(client)) {
-        perror("accept");
+        if(!gdb_stop_signal) { perror("accept"); }
         close(sock);
         return (1);
     }
@@ -1934,7 +1969,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
     // if a critical error is detected, break from the loop
     bool critical_error = false;
 
-    while (!critical_error) {
+    while (!critical_error && !gdb_stop_signal) {
         char *packet;
         char *buf = NULL;            // reply that a handler has allocated
         char regs[REGS_REPLY_SIZE];  // reply to 'g' and 'p'
@@ -1942,7 +1977,7 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
         int32_t length = gdb_recv_packet(client, &packet);
 
         if(length < 0) {
-            ELOG("cannot recv: %d\n", length);
+            if(!gdb_stop_signal) { ELOG("cannot recv: %d\n", length); }
             break;
         }
 
@@ -2019,13 +2054,13 @@ int32_t serve(stlink_t *sl, st_state_t *st) {
             break;
         }
 
-        if(reply) {
+        if(reply && !gdb_stop_signal) {
             DLOG("send: %s\n", reply);
 
             int32_t result = gdb_send_packet(client, reply);
 
             if(result != 0) {
-                ELOG("cannot send: %d\n", result);
+                if(!gdb_stop_signal) { ELOG("cannot send: %d\n", result); }
                 critical_error = true;
             }
         }

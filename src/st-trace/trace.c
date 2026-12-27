@@ -495,7 +495,6 @@ int32_t main(int32_t argc, char **argv) {
 #else
     signal(SIGINT, &abort_trace);
     signal(SIGTERM, &abort_trace);
-    signal(SIGSEGV, &abort_trace);
     signal(SIGPIPE, &abort_trace);
 #endif
 
