@@ -32,6 +32,11 @@ The suffix k or M multiplies the number by 1024 or 1024 x 1024.
 
 The STLink device to use can be specified using the \--serial parameter.
 
+Ctrl+C and *SIGTERM* do not interrupt an erase, a write or a read that has
+begun: st-flash completes it, closes the STLink device and ends with an error.
+A second Ctrl+C ends st-flash at once, the STLink device may have to be plugged
+in again then.
+
 # COMMANDS
 
 write *FILE* *ADDR*

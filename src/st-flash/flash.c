@@ -16,18 +16,30 @@
 #include "flash_opts.h"
 
 
-static stlink_t *connected_stlink = NULL;
+#define STOP_MESSAGE "\nStopping after the current operation, the same signal (Ctrl+C) again ends at once\n"
 
-static void cleanup(int32_t signum) {
-    (void)signum;
+static volatile sig_atomic_t stop_signal = 0; // SIGINT or SIGTERM after request_stop(), otherwise 0
 
-    if(connected_stlink) { // switch back to mass storage mode before closing
-        stlink_run(connected_stlink, RUN_NORMAL);
-        stlink_exit_debug_mode(connected_stlink);
-        stlink_close(connected_stlink);
-    }
+/**
+  * @brief  Private Helper Function
+  *         Signal handler for SIGINT and SIGTERM: stores the request to stop.
+  * @param  signum Signal
+  * @retval None
+  * @note   The ST-LINK must not be accessed here. The signal may have interrupted a USB transfer:
+  *         libusb refuses another one meanwhile (LIBUSB_ERROR_BUSY), and an ST-LINK that is closed
+  *         then may not respond any more until it is unplugged.
+  * @note   The default action is restored, so the same signal again ends st-flash at once.
+  * @note   Only async-signal-safe functions are allowed, so write() instead of printf().
+  */
+static void request_stop(int32_t signum) {
+    const int32_t saved_errno = errno;
 
-    exit(1);
+    signal(signum, SIG_DFL);
+    stop_signal = signum;
+
+    if(write(STDERR_FILENO, STOP_MESSAGE, sizeof(STOP_MESSAGE) - 1) < 0) { /* no output possible */ }
+
+    errno = saved_errno;
 }
 
 static void usage(void) {
@@ -152,6 +164,9 @@ static int32_t ihex_reject_gaps(const char *path, const uint8_t *mem, uint32_t s
   *         the second time while it was running.
   * @note   Without a size, a read in the SRAM ends at the end of the SRAM; from an
   *         address above the SRAM base it read the size of the SRAM beyond its end.
+  * @note   Ctrl+C and SIGTERM do not interrupt an erase, a write or a read that has begun: it is
+  *         completed, then st-flash closes the ST-LINK and ends with an error. An operation that
+  *         has not begun is skipped, also the write after a mass erase.
   * @note   The target description is read with the accessor functions of the library
   *         (stlink_get_flash_base() etc.). --flash is set with stlink_set_flash_size(),
   *         which rejects a size that makes the flash end beyond the 32 bit address
@@ -208,10 +223,8 @@ int32_t main(int32_t ac, char** av) {
     const enum erase_type_t erase_type = o.mass_erase ? MASS_ERASE : SECTION_ERASE;
     const struct flash_area_info *area = &flash_areas[o.area]; // read32 and write32 are NULL for the memory areas
 
-    connected_stlink = sl;
-    signal(SIGINT, &cleanup);
-    signal(SIGTERM, &cleanup);
-    signal(SIGSEGV, &cleanup);
+    signal(SIGINT, &request_stop);
+    signal(SIGTERM, &request_stop);
 
     // core must be halted to use RAM based flashloaders
     if(stlink_force_debug(sl)) {
@@ -234,6 +247,8 @@ int32_t main(int32_t ac, char** av) {
         goto on_error;
     }
 
+    if(stop_signal != 0) { goto on_error; } // before the first access to the flash
+
     if(o.cmd == FLASH_CMD_WRITE) {
         uint32_t size = 0;
 
@@ -244,6 +259,8 @@ int32_t main(int32_t ac, char** av) {
                 goto on_error;
             }
         }
+
+        if(stop_signal != 0) { goto on_error; } // after a mass erase: nothing is written
 
         // write
         if(o.format == FLASH_FORMAT_IHEX) {
@@ -507,6 +524,11 @@ int32_t main(int32_t ac, char** av) {
     err = 0; // success
 
 on_error:
+    if(stop_signal != 0) {
+        printf("Stopped by signal %d\n", (int32_t) stop_signal);
+        err = -1;
+    }
+
     stlink_exit_debug_mode(sl);
     stlink_close(sl);
     free(mem);

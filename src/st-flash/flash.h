@@ -15,6 +15,7 @@
 #ifndef FLASH_H
 #define FLASH_H
 
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>

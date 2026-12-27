@@ -64,6 +64,7 @@ Fixes:
 - [stlink-gui] Loading and exporting files, memory view and search path of the UI file corrected ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [tools] No spurious debug messages and warnings; the ST-LINK is also closed on error paths ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [general] Correct byte order on big endian hosts ([#1519](https://github.com/stlink-org/stlink/issues/1519))
+- [st-flash] Ctrl+C and SIGTERM no longer access the ST-LINK during a pending USB transfer, after which it could stop responding until it was unplugged; an erase, a write or a read that has begun is completed first ([#1538](https://github.com/stlink-org/stlink/issues/1538))
 - [general] Build fixes for link time optimization, 32 bit MinGW and a relative `STLINK_INCLUDE_PATH` ([#1519](https://github.com/stlink-org/stlink/issues/1519))
 - [stlink-lib] Only ST-LINK devices are opened, other ST USB devices are skipped; errors in the USB device list and the comparison of serial numbers fixed ([#1519](https://github.com/stlink-org/stlink/issues/1519), [#1531](https://github.com/stlink-org/stlink/issues/1531), commit [#17289dd](https://github.com/stlink-org/stlink/commit/17289ddd293301ea473e054a5db4df388b31a579))
 - [general] The RPM package no longer claims the /lib directories ([#1524](https://github.com/stlink-org/stlink/issues/1524), commit [#82ad892](https://github.com/stlink-org/stlink/commit/82ad892d71e909f74a579cb7f980fa902dd0e0ce))

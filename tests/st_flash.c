@@ -79,6 +79,8 @@
  *    a failed unlock, nor without the bank mode of STM32G0/G4 and L4; PG of
  *    bank 2 of STM32F1 XL density is cleared in FLASH_CR2;
  *    stlink_read_option_bytes_f7() without an option byte word
+ *  - Ctrl+C: a write is completed, a mass erase is not followed by the write, before the first access
+ *    nothing is erased; the ST-LINK is closed once and the exit code is an error
  *  - byte order: the option bytes of STM32F0/F1/F3 written with the option
  *    control register and the OTP words of STM32WB0, as the target holds them;
  *    the emulated memory is little endian on every host
@@ -207,6 +209,9 @@ struct mock_target {
     uint32_t n_reg_reads;          ///< number of entries in reg_read_addr
     uint32_t loader_target;        ///< r1 of the last loader run
     uint32_t loader_count;         ///< r2 of the last loader run
+    uint32_t stop_cr;              ///< the first write to FLASH_CR with these bits set raises SIGINT, 0 for none
+    bool stop_halt;                ///< stlink_backend_t::force_debug raises SIGINT
+    uint32_t n_close;              ///< calls of stlink_backend_t::close
 };
 
 
@@ -447,6 +452,11 @@ static int32_t mock_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
     } else if(addr == STM32_REG_AIRCR) {
         if((data & 0xffff0000U) == AIRCR_KEY && (data & STM32_REG_AIRCR_SYSRESETREQ)) { mock_reset(); }
     } else if(addr == REG_L4_CR) {
+        if(data & mt.stop_cr) {
+            mt.stop_cr = 0;
+            raise(SIGINT);
+        }
+
         mt.l4_cr_writes++;
         mt.optstrt_writes += (data & L4_OPTSTRT) ? 1 : 0;
     } else if(addr == REG_L4_OPTR) {
@@ -654,6 +664,12 @@ static int32_t mock_status(stlink_t *sl) {
   */
 static int32_t mock_force_debug(stlink_t *sl) {
     (void) sl;
+
+    if(mt.stop_halt) {
+        mt.stop_halt = false;
+        raise(SIGINT);
+    }
+
     mt.c_debugen = true;
     mt.c_halt = true;
     mt.halted = true;
@@ -740,6 +756,7 @@ static int32_t mock_ok(stlink_t *sl) {
   */
 static void mock_close(stlink_t *sl) {
     (void) sl;
+    mt.n_close++;
 }
 
 static uint64_t now_ms = 0; // clock of clock_gettime() and usleep()
@@ -3874,6 +3891,58 @@ static void check_wb0_otp(void) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Ctrl+C while st-flash programs the flash: the write is completed and st-flash ends with
+  *         an error.
+  * @retval None
+  * @note   The request is kept until the process ends, so each check of it has a process of its own.
+  */
+static void check_stop_write(void) {
+    uint8_t data[FL_PGSZ + 8];
+    char args[256];
+
+    for(uint32_t i = 0; i < sizeof(data); i++) { data[i] = (uint8_t) (i * 5 + 1); }
+
+    write_file(tmp_path("stop.bin"), data, sizeof(data));
+    mock_setup();
+    mt.stop_cr = 1U << STM32_FLASH_L4_CR_PG;
+    snprintf(args, sizeof(args), "write %s %#010x", tmp_path("stop.bin"), FL_BASE);
+    CHECK(run_st_flash(args) == -1);
+    CHECK(mt.stop_cr == 0 && mt.loader_runs > 0 && mt.n_close == 1);
+    CHECK(memcmp(mt.flash, data, sizeof(data)) == 0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Ctrl+C during the mass erase of `st-flash --mass-erase write`: nothing is written.
+  * @retval None
+  */
+static void check_stop_mass_erase(void) {
+    const uint8_t data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    char args[256];
+
+    write_file(tmp_path("stop.bin"), data, sizeof(data));
+    mock_setup();
+    mt.stop_cr = 1U << STM32_FLASH_L4_CR_MER1;
+    snprintf(args, sizeof(args), "--mass-erase write %s %#010x", tmp_path("stop.bin"), FL_BASE);
+    CHECK(run_st_flash(args) == -1);
+    CHECK(mt.stop_cr == 0 && mt.loader_runs == 0 && mt.n_close == 1);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Ctrl+C while the core is halted for `st-flash erase`: nothing is erased.
+  * @retval None
+  */
+static void check_stop_before_erase(void) {
+    mock_setup();
+    mt.stop_halt = true;
+    mt.l4_cr_writes = 0;
+    CHECK(run_st_flash("erase") == -1);
+    CHECK(!mt.stop_halt && mt.l4_cr_writes == 0 && mt.n_close == 1);
+}
+
+/**
   * @brief  Run all tests.
   * @retval 0 if all checks passed, 1 otherwise
   */
@@ -3973,12 +4042,15 @@ int main(void) {
     run_guarded("STM32F7 option bytes without a word", check_f7_option_size);
     run_guarded("STM32F1 option control register", check_f0_option_register);
     run_guarded("STM32WB0 OTP area", check_wb0_otp);
+    run_guarded("Ctrl+C during a write", check_stop_write);
+    run_guarded("Ctrl+C during a mass erase", check_stop_mass_erase);
+    run_guarded("Ctrl+C before an erase", check_stop_before_erase);
 
     const char *files[] = {"sram.bin", "fl.bin", "end.bin", "img.bin", "rd.bin", "gap.hex",
                            "tail.hex", "tail.bin", "pg0.bin", "ob_gap.hex", "ob.hex", "ob_tail.hex",
                            "ob_tail.bin", "ob_byte1.hex", "ob_short.bin", "ob_byte1.bin", "chk.bin",
                            "chk_bad.bin", "chk_end.bin", "fs.bin", "ob_rd.bin", "msg.hex", "msg.bin",
-                           "sram_img.bin", "ob_g4.bin"};
+                           "sram_img.bin", "ob_g4.bin", "stop.bin"};
 
     for(uint32_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) { remove(tmp_path(files[i])); }
 
