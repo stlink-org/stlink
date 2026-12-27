@@ -30,6 +30,13 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
 
     set(CPACK_GENERATOR "DEB;RPM") # RPM requires package `rpm`
 
+    # A pre-release (v1.2.3-rc1) has to sort before its release: only a version part after '~' does
+    # so in both formats, with '-' or '_' the release would be a downgrade. Not for the versions of
+    # development builds (1.2.3-45-gabcdef0, 1.2.3-dirty), which are newer than the release.
+    string(REGEX REPLACE "^([0-9.]+)-(alpha|beta|rc)" "\\1~\\2" PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_DEBIAN_PACKAGE_VERSION ${PACKAGE_VERSION})
+    set(CPACK_RPM_PACKAGE_VERSION ${PACKAGE_VERSION})
+
     ###
     # Package changelogs
     ###
@@ -77,7 +84,7 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # <PackageName>_<VersionNumber>-<DebianRevisionNumber>_<DebianArchitecture>.deb
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
-    # CPACK_DEBIAN_PACKAGE_VERSION       --> Default: CPACK_PACKAGE_VERSION
+    # CPACK_DEBIAN_PACKAGE_VERSION       --> see PACKAGE_VERSION above
 
     ## Set debian_revision number
     # Convention: Restart the debian_revision at 1 each time the upstream_version is increased.
@@ -117,7 +124,7 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # Allow rpmbuild to generate package file name
     set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 
-    # CPACK_RPM_PACKAGE_VERSION          --> Default: CPACK_PACKAGE_VERSION
+    # CPACK_RPM_PACKAGE_VERSION          --> see PACKAGE_VERSION above
     # CPACK_RPM_PACKAGE_ARCHITECTURE     --> Default: Native architecture output by uname -m
 
     ## Set rpm revision number
