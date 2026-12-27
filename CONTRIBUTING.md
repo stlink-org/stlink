@@ -35,9 +35,13 @@ To read code written by other contributors can turn out to be quite demanding - 
 
 ### Coding Style
 * Use 4 spaces for indentation rather than tabs (the latter results in inconsistent appearance on different platforms)
+* Limit the line length to a maximum of 120 characters.
 * Use `/* your comment */` formatting for multi-line comments or section titles and `// your comment` for inline comments.
 * Please try to avoid special characters where possible, as they are interpreted differently on particular platforms and systems. Otherwise these may result in mojibake within the sourcecode or cause translation errors when compiling.
 * Use state-of-the-art UTF-8 encoding whereever possible.
+
+Commits which only reformat whitespace are listed in `.git-blame-ignore-revs`.
+To skip them in `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once in your local clone.
 
 
 ## Github Flow
@@ -45,11 +49,11 @@ We Use [Github Flow](https://guides.github.com/introduction/flow/index.html) whi
 They are the best way to propose changes to the codebase and we actively welcome your own ones:
 
 1. PRs should focus on _one_ single topic.
-2. Fork the repo and create your branch from `develop`.
+2. Fork the repo and create your branch from `testing`.
 3. Begin to implement your changes on a local or personal branch.
 4. Take a look at existing PR and check if these target the same part of the codebase.
    Should this be the case, you are encouraged to get in touch with the respective author and discuss on how to proceed.
-5. Keep your personal feature-branch up to date with the current development branch, by merging in recent changes regularly.
+5. Keep your personal feature-branch up to date with the current testing branch, by merging in recent changes regularly.
 6. Don't open a PR unless your contribution has evolved to a somehow completed set of changes.
 7. If you've changed major features, update the documentation.
 8. Ensure your PR passes our travis CI tests.

@@ -1,0 +1,12 @@
+# Revisions to be skipped by git blame (whitespace-only changes).
+# Usage: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# Only add commits for which "git diff -w --ignore-blank-lines <commit>^ <commit>" is empty.
+
+# Apply the coding conventions to the whole code base (whitespace only)
+0e63cc903602837c696c1bfe8c6473aab5741602
+
+# indent
+19facc978911790e4f363e4466e7a9d22e7c519a
+
+# Fix code style alignment
+7e4540aa7ddf478fca44aad140c3af04bfbaee5a

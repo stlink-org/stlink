@@ -12,7 +12,8 @@
      *        NSCR PG bit before running, and clears it afterwards)
      *
      * The H5 NVM is programmed one 128-bit quad-word (16 bytes) at a time.
-     * FLASH_NSSR is at 0x40022020, with BSY in bit 0 (RM0481).
+     * FLASH_NSSR is at 0x40022020, with BSY in bit 0, WBNE in bit 1 and DBNE in
+     * bit 3 (RM0481).
      */
 
     .global copy
@@ -43,8 +44,8 @@ wait:
     # get FLASH_NSSR
     ldr r4, [r10]
 
-    # wait until the BUSY flag (bit 0) is reset
-    tst r4, #0x1
+    # wait until BSY, WBNE and DBNE are reset
+    tst r4, #0xb
     bne wait
 
     # loop while bytes remain

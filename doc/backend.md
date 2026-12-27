@@ -1,13 +1,14 @@
 # stlink-lib backend notes
 
-This directory contains the transport backends used by the common stlink code.
+`src/stlink-lib` contains the transport backends used by the common stlink code.
 The common code drives targets through `stlink_backend_t` function pointers;
 backend implementations translate those operations into the actual transport.
 
 The main backends are:
 
 - `usb.c`: native USB/libusb ST-LINK backend.
-- `sg_legacy.c`: legacy SCSI passthrough backend.
+- `sg_legacy.c`: legacy ST-LINK/V1 backend (SCSI commands in USB mass storage
+  transfers via libusb; deprecated, `usb.c` supports the ST-LINK/V1 as well).
 - `remote.c`: TCP backend used by `st-server` and client-side `--remote`.
 
 ## Remote Backend
@@ -47,8 +48,8 @@ on one probe cannot block another probe behind the same server process.
 
 ## Protocol
 
-All integer fields are little-endian and encoded with `read_uint32()` and
-`write_uint32()`.
+All integer fields are little-endian and encoded with `stlink_buf_read_u32()` and
+`stlink_buf_write_u32()`.
 
 Handshake, server to client:
 
@@ -125,6 +126,10 @@ When common code calls `backend->init_ap()`, the remote backend sends
 Therefore AP selection decisions stay client-side, while ST-LINK USB commands
 are executed server-side.
 
+The DAP register functions `stlink_read_dap_reg()` and `stlink_write_dap_reg()`
+have no backend operation and no RPC: they use the USB backend directly and
+fail with `STLINK_ERR_UNSUPPORTED` on a remote (or ST-LINK/V1) handle.
+
 ## Connect Mode And Reset
 
 Connect mode (normal, hot-plug, connect-under-reset) is handled by the client
@@ -155,7 +160,9 @@ target on each server start. This still relies on `NRST` being wired, as local
 SWO/SWV trace works over the remote backend. `trace_enable`/`trace_disable` are
 plain RPCs; `trace_read` is a variable-length read where the reply's `ret` is
 the captured byte count and the payload carries the bytes (0 = none available).
-`st-trace --remote HOST:PORT` then behaves like the local tool.
+`st-trace --remote HOST:PORT` then behaves like the local tool. Applications
+call them through `stlink_trace_enable()`, `stlink_trace_disable()` and
+`stlink_trace_read()` (`swo_trace.h`), locally and remotely alike.
 
 Unlike flash and debug, trace is **best-effort**. It is a continuous stream and
 the ST-LINK has a finite trace FIFO, so every `trace_read` poll is a network

@@ -1,8 +1,16 @@
-/*
- * File: win32_socket.c
- *
- *
- */
+/**
+  ******************************************************************************
+  * @file             win32_socket.c
+  * @brief            Socket functions and poll() for Windows (Winsock)
+  * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
+  * @date             2026-10-08
+  * SPDX-License-Identifier: BSD-3-Clause
+  *
+  * This file is licensed under the BSD 3-Clause License.
+  * See the LICENSE file in the project root for full license information.
+  ******************************************************************************
+  */
+
 
 #if defined(_WIN32)
 
@@ -19,6 +27,21 @@
 #include <errno.h>
 #include <assert.h>
 
+#include "logging.h"
+
+/**
+  * @brief  poll() for sockets, implemented with select().
+  * @param  fds  Sockets with the events to wait for (POLLIN, POLLPRI, POLLOUT); receives the events that occurred
+  * @param  nfds Number of entries of @p fds
+  * @param  timo Time to wait in milliseconds, 0 to return at once, negative to wait without limit
+  * @retval The result of select(): the number of ready sockets, counted once for each of the sets (read, write,
+  *         exception) a socket is ready in, 0 if the time has passed, SOCKET_ERROR (-1) on error (see
+  *         WSAGetLastError(); errno is not set)
+  * @note   revents: POLLIN if the socket is readable (data, or the connection has been closed or reset), POLLOUT
+  *         if it is writable, POLLHUP if select() reports it in the exception set (out-of-band data, failed
+  *         connection attempt).
+  *         (https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-select)
+  */
 int32_t win32_poll(struct pollfd *fds, uint32_t nfds, int32_t timo) {
     struct timeval timeout, *toptr;
     fd_set ifds, ofds, efds, *ip, *op;
@@ -64,14 +87,14 @@ int32_t win32_poll(struct pollfd *fds, uint32_t nfds, int32_t timo) {
     }
 
 #ifdef DEBUG_POLL
-    printf("Entering select() sec=%ld usec=%ld ip=%lx op=%lx\n",
-           (long)timeout.tv_sec, (long)timeout.tv_usec, (long)ip, (long)op);
+    DLOG("Entering select() sec=%ld usec=%ld ip=%lx op=%lx\n",
+         (long)timeout.tv_sec, (long)timeout.tv_usec, (long)ip, (long)op);
 #endif
 
     rc = select(0, ip, op, &efds, toptr);
 
 #ifdef DEBUG_POLL
-    printf("Exiting select rc=%d\n", rc);
+    DLOG("Exiting select rc=%d\n", rc);
 #endif
 
     if(rc <= 0) { return (rc); }
@@ -94,11 +117,11 @@ int32_t win32_poll(struct pollfd *fds, uint32_t nfds, int32_t timo) {
             }
 
 #ifdef DEBUG_POLL
-    printf("%d %d %d revent = %x\n",
-           FD_ISSET(fd, &ifds),
-           FD_ISSET(fd, &ofds),
-           FD_ISSET(fd, &efds),
-           fds[i].revents);
+            DLOG("%d %d %d revent = %x\n",
+                 FD_ISSET(fd, &ifds),
+                 FD_ISSET(fd, &ofds),
+                 FD_ISSET(fd, &efds),
+                 fds[i].revents);
 #endif
 
         }
@@ -144,7 +167,7 @@ SOCKET win32_socket(int32_t domain, int32_t type, int32_t protocol) {
     return (fd);
 }
 
-/* 
+/*
  * A wrapper around the connect() function.
  * The purpose of this wrapper is to ensure that the global errno symbol is set if an error occurs,
  * even if we are using winsock.
@@ -223,8 +246,9 @@ char * win32_strtok_r(char *s, const char *delim, char **lasts) {
 cont:
     c = *s++;
 
-    for(spanp = (char *)delim; (sc = *spanp++) != 0;)
+    for(spanp = (char *)delim; (sc = *spanp++) != 0;) {
         if(c == sc) { goto cont; }
+    }
 
 
     if(c == 0) { // no non-delimiter characters

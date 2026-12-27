@@ -1,9 +1,9 @@
 /**
   ******************************************************************************
-  * @file           : libusb_settings.h
-  * @brief          : Settings for libusb library
-  * @copyright      : Copyright (c) 2026 stlink-org. All rights reserved.
-  * @date           : 2026-07-27
+  * @file             libusb_settings.h
+  * @brief            Settings for libusb library
+  * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
+  * @date             2026-07-27
   * SPDX-License-Identifier: BSD-3-Clause
   *
   * This file is licensed under the BSD 3-Clause License.
@@ -11,11 +11,16 @@
   ******************************************************************************
   */
 
+
 #ifndef LIBUSB_SETTINGS_H
 #define LIBUSB_SETTINGS_H
 
 #include <libusb.h>
 
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /*
  *  libusb ver | LIBUSB_API_VERSION
@@ -34,5 +39,9 @@
 #if(LIBUSB_API_VERSION < MINIMAL_API_VERSION)
     #error unsupported libusb version
 #endif
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // LIBUSB_SETTINGS_H

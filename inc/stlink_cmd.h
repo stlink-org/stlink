@@ -1,9 +1,9 @@
 /**
   ******************************************************************************
-  * @file           : stlink_cmd.h
-  * @brief          : stlink commands
-  * @copyright      : Copyright (c) 2026 stlink-org. All rights reserved.
-  * @date           : 2026-07-27
+  * @file             stlink_cmd.h
+  * @brief            stlink commands
+  * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
+  * @date             2026-07-27
   * SPDX-License-Identifier: BSD-3-Clause
   *
   * This file is licensed under the BSD 3-Clause License.
@@ -11,8 +11,13 @@
   ******************************************************************************
   */
 
+
 #ifndef STLINK_CMD_H
 #define STLINK_CMD_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 enum stlink_commands {
     STLINK_GET_VERSION                   = 0xF1,
@@ -66,10 +71,12 @@ enum stlink_debug_commands {
     STLINK_DEBUG_APIV2_STOP_TRACE_RX     = 0x41,
     STLINK_DEBUG_APIV2_GET_TRACE_NB      = 0x42,
     STLINK_DEBUG_APIV2_SWD_SET_FREQ      = 0x43,
+    STLINK_DEBUG_APIV2_READ_DAP_REG      = 0x45, // read a DP or AP register (STLINK_F_HAS_DAP_REG)
+    STLINK_DEBUG_APIV2_WRITE_DAP_REG     = 0x46, // write a DP or AP register (STLINK_F_HAS_DAP_REG)
     STLINK_DEBUG_APIV2_INIT_AP           = 0x4b,
     STLINK_DEBUG_APIV3_SET_COM_FREQ      = 0x61,
     STLINK_DEBUG_APIV3_GET_COM_FREQ      = 0x62,
-    
+
     STLINK_DEBUG_ENTER_SWD               = 0xa3,
     STLINK_DEBUG_ENTER_JTAG_NO_RESET     = 0xa4,
 };
@@ -77,5 +84,9 @@ enum stlink_debug_commands {
 enum stlink_dfu_commands {
     STLINK_DFU_EXIT                      = 0x07
 };
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // STLINK_CMD_H

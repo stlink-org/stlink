@@ -1,9 +1,9 @@
 /**
   ******************************************************************************
-  * @file           : version.h
-  * @brief          : stlink project version
-  * @copyright      : Copyright (c) 2026 stlink-org. All rights reserved.
-  * @date           : 2026-07-27
+  * @file             version.h
+  * @brief            stlink project version
+  * @copyright        Copyright (c) 2026 stlink-org. All rights reserved.
+  * @date             2026-07-27
   * SPDX-License-Identifier: BSD-3-Clause
   *
   * This file is licensed under the BSD 3-Clause License.
@@ -11,12 +11,21 @@
   ******************************************************************************
   */
 
+
 #ifndef VERSION_H
 #define VERSION_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 #define STLINK_VERSION       "@PROJECT_VERSION@"
 #define STLINK_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
 #define STLINK_VERSION_MINOR @PROJECT_VERSION_MINOR@
 #define STLINK_VERSION_PATCH @PROJECT_VERSION_PATCH@
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
 
 #endif // VERSION_H

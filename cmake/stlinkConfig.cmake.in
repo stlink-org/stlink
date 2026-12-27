@@ -1,0 +1,39 @@
+# CMake package configuration file of stlink
+#
+# Usage:
+#   find_package(stlink CONFIG REQUIRED)
+#   target_link_libraries(app PRIVATE stlink::stlink-shared)  # or stlink::stlink-static
+
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# Dependencies in the link interface of the libraries (see stlinkTargets.cmake)
+
+# Threads::Threads, not used on Windows
+if (NOT WIN32)
+    find_dependency(Threads)
+endif()
+
+# libusb::libusb, unless the application already defines the target. The installed
+# headers include libusb.h. Found with the find module the library was built with,
+# Findlibusb.cmake, installed next to this file: it searches libusb the same way as the
+# build did, with vcpkg (MSVC) in the vcpkg installation of the target triplet, as the
+# libusb port of vcpkg installs pkg-config files only, no CMake package configuration.
+# The module path of the application is restored before returning, also on failure.
+if (NOT TARGET libusb::libusb)
+    set(_stlink_module_path "${CMAKE_MODULE_PATH}")
+    set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}" ${CMAKE_MODULE_PATH})
+    find_package(libusb MODULE QUIET)
+    set(CMAKE_MODULE_PATH "${_stlink_module_path}")
+    unset(_stlink_module_path)
+    if (NOT libusb_FOUND)
+        set(stlink_FOUND FALSE)
+        set(stlink_NOT_FOUND_MESSAGE "stlink requires libusb-1.0, which was not found.")
+        return()
+    endif()
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/stlinkTargets.cmake")
+
+check_required_components(stlink)

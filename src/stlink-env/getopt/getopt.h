@@ -1,8 +1,10 @@
 /*
  * File: getopt.h
  *
- *
+ * SPDX-License-Identifier: BSD-3-Clause
+ * For copyright and license terms see LICENSE.txt in this directory.
  */
+
 
 #ifndef GETOPT_H
 #define GETOPT_H

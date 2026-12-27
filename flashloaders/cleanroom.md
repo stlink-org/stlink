@@ -123,3 +123,54 @@ Copy one word each time. No wait for write.
 Copy one double word each time (More than one register is allowed).
 
 How to wait for the write process: read a half word from `FLASH_BSY`, loop until the busy bit is reset.
+
+## stm32l5.s
+
+`flash_base_ns`: 0x40022000
+`flash_base_s`: 0x50022000
+`FLASH_NSSR`: offset from `flash_base_ns`/`flash_base_s` is 0x20
+`FLASH_SECSR`: offset from `flash_base_ns`/`flash_base_s` is 0x24
+
+**Reference**: [https://www.st.com/resource/en/reference_manual/rm0438-stm32l5-series-advanced-armbased-32bit-mcus-stmicroelectronics.pdf](https://www.st.com/resource/en/reference_manual/rm0438-stm32l5-series-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
+
+**Special Requirements**:
+
+Copy one double-word each time. Address must be aligned on double-word boundary.
+
+How to wait for the write process: read a word from `FLASH_NSSR` or `FLASH_SECSR`, loop until the `BSY` bit is reset.
+
+If TrustZone is enabled and a secure address alias is used, `flash_base_s` and `FLASH_SECSR` need to be used instead of `flash_base_ns` and `FLASH_NSSR`.
+
+## stm32u3.s
+
+`flash_base_ns`: 0x40022000
+`flash_base_s`: 0x50022000
+`FLASH_SR`: offset from `flash_base_ns`/`flash_base_s` is 0x20
+`FLASH_SSR`: offset from `flash_base_ns`/`flash_base_s` is 0x24
+`FLASH_CR`: offset from `flash_base_ns`/`flash_base_s` is 0x28
+`FLASH_SCR`: offset from `flash_base_ns`/`flash_base_s` is 0x2c
+
+**Reference**: [https://www.st.com/resource/en/reference_manual/rm0487-stm32u3-series-armbased-32bit-mcus-stmicroelectronics.pdf](https://www.st.com/resource/en/reference_manual/rm0487-stm32u3-series-armbased-32bit-mcus-stmicroelectronics.pdf)
+
+**Special Requirements**:
+
+Copy one double-word each time (address must be aligned on double-word boundary) if the address is not aligned on a 128 byte boundary or less than 128 bytes need to be written. Otherwise copy 16 double-words at a time (burst programming). Before burst programming can be used, the `PG` bit in `FLASH_CR`/`FLASH_SCR` needs be cleared and set again together with the `BWR` bit.
+
+How to wait for the write process: read a word from `FLASH_NSSR` or `FLASH_SECSR`, check that the `WDW` bit is not set anymore and loop until the `BSY` bit is reset.
+
+If TrustZone is enabled and a secure address alias is used, `flash_base_s` and `FLASH_SSR` need to be used instead of `flash_base_ns` and `FLASH_SR`.
+
+## stm32u5.s
+
+`flash_base_ns`: 0x40022000
+`flash_base_s`: 0x50022000
+`FLASH_NSSR`: offset from `flash_base_ns`/`flash_base_s` is 0x20
+`FLASH_SECSR`: offset from `flash_base_ns`/`flash_base_s` is 0x24
+`FLASH_NSCR`: offset from `flash_base_ns`/`flash_base_s` is 0x28
+`FLASH_SECCR`: offset from `flash_base_ns`/`flash_base_s` is 0x2c
+
+**Reference**: [https://www.st.com/resource/en/reference_manual/rm0456-stm32u5-series-armbased-32bit-mcus-stmicroelectronics.pdf](https://www.st.com/resource/en/reference_manual/rm0456-stm32u5-series-armbased-32bit-mcus-stmicroelectronics.pdf)
+
+**Special Requirements**:
+
+Same as stm32u3.s, but for regular programming copy one quad-word at a time (address must be aligned on a quad-word boundary). Burst programming still copies 128 bytes (8 quad-words) at a time.
