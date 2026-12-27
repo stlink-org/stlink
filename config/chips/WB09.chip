@@ -7,8 +7,8 @@ flash_type WB0
 flash_size_reg 0x40001014
 flash_pagesize 0x800         // 2 KB
 sram_size 0x10000            // 64 KB
-bootrom_base 0x0
-bootrom_size 0x4000          // 16 KB
+bootrom_base 0x10000000      // SYSTEM_MEMORY_BASE of the ST device headers (cmsis-device-wb0: stm32wb09.h)
+bootrom_size 0x1800          // 6 KB, up to SYSTEM_MEMORY_END_ADDR 0x100017ff; the OTP area follows
 option_base 0x0              // protection via FLASH controller commands
 option_size 0x0
 otp_base 0x10001800

@@ -26,6 +26,10 @@
 #include <sys/types.h>
 #include <time.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include <getopt.h>
 #include <unistd.h>
 
@@ -33,15 +37,12 @@
 #include <stm32_register.h>
 
 #include <chipid.h>
+#include <cmdline.h>
 #include <logging.h>
 #include <read_write.h>
-#include <remote.h>
 #include <swo_trace.h>
-#include <usb.h>
 
 
-#define DEFAULT_LOGGING_LEVEL 50
-#define DEBUG_LOGGING_LEVEL 100
 #define REMOTE_OPTION 0x100 /* long-only option id for --remote */
 
 #define APP_RESULT_SUCCESS 0
@@ -106,16 +107,5 @@ typedef struct {
     uint8_t unknown_opcodes[256 / 8];
     uint32_t unknown_sources;
 } st_trace_t;
-
-
-static void usage(void);
-static bool parse_frequency(char* text, uint32_t* result);
-bool parse_options(int32_t argc, char **argv, st_settings_t *settings);
-static stlink_t *stlink_connect(const st_settings_t *settings);
-static bool enable_trace(stlink_t *stlink, const st_settings_t *settings, uint32_t trace_frequency);
-static trace_state update_trace_idle(st_trace_t *trace, uint8_t c);
-static trace_state update_trace(st_trace_t *trace, uint8_t c);
-static bool read_trace(stlink_t *stlink, st_trace_t *trace);
-static void check_for_configuration_error(stlink_t *stlink, st_trace_t *trace, uint32_t trace_frequency);
 
 #endif // TRACE_H

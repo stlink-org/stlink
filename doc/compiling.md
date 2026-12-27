@@ -54,8 +54,8 @@ Each version uses a separate build directory so that switching versions does not
 | VS 18 (2026)  | `build/msvc-vcpkg-vs18` |
 | VS 17 (2022)  | `build/msvc-vcpkg-vs17` |
 
-During configuration, vcpkg installs `libusb` and `pthreads` from `vcpkg.json` into the selected build directory's `vcpkg_installed` subdirectory.
-CMake selects PThreads4W for MSVC and links the matching Release or Debug dependency libraries. The Windows compatibility headers supply the required POSIX types.
+During configuration, vcpkg installs `libusb` from `vcpkg.json` into the selected build directory's `vcpkg_installed` subdirectory.
+CMake links the matching Release or Debug library of it. Threads use the Win32 API, a pthreads library is not required. The Windows compatibility headers supply the required POSIX types.
 
 The equivalent manual commands for VS 18 are below. For VS 17, replace the generator with `Visual Studio 17 2022` and use `build/msvc-vcpkg-vs17` in the commands below.
 
@@ -83,7 +83,7 @@ If an existing build directory was configured with a different generator, archit
 **NOTE:**
 
 1. [ST-LINK drivers](https://www.st.com/en/development-tools/stsw-link009.html) are required for programmers to work with `stlink`.
-2. Package generation for MSVC is not yet implemented/tested.
+2. The script also creates the binary package (zip archive) in the `dist` subdirectory of the build directory.
 
 ## Linux
 
@@ -92,13 +92,13 @@ If an existing build directory was configured with a different generator, archit
 Install the following packages from your package repository:
 
 - `git`
-- `gcc` and `g++` or `clang` (C-compiler)
+- `gcc` or `clang` (C-compiler)
 - `make` (Build tool)
 - `build-essential` (_recommended_, on Debian based distros, contains `gcc`, `g++`, `libc6-dev`, `make`)
-- `cmake` (Software development tool)
+- `cmake` >= 3.21 (Software development tool)
 - `libusb-1.0-0` and `libusb-1.0-0-dev` (libusb and related development headers)
 - `libgtk-4-dev` >= 4.6 (_optional_, needed for `stlink-gui`)
-- `rpm` (on Debian based distros, needed for package build with `make package`)
+- `rpm`, `dpkg-dev` and `file` (on Debian based distros, needed for package build with `make package`)
 - `pandoc` (_optional_, needed for generating manpages from markdown)
 
 ### Installation
@@ -118,10 +118,15 @@ Install the following packages from your package repository:
 4. Run `make install` to full install the package with complete system integration. This might require sudo permissions.
 5. Run `make debug` to create the _Debug_ target (_optional_)<br />
    The debug target is only necessary in order to modify the sources and to run under a debugger.
-6. Run `make package`to build a Debian Package. The generated packages can be found in the subdirectory `./build/Release/dist`.
+6. Run `make package` to build a Debian and an RPM package (on Debian based distros). The generated packages can be found in the subdirectory `./build/Release/dist`.
 7. Installing system-wide (`sudo make install`) requires the dynamic library cache to be updated with `sudo ldconfig` afterwards.
 
 As an option you may also install to an individual user-defined folder e.g `$HOME` with `make install DESTDIR=$HOME`.
+
+#### Tests:
+
+Run `make test` to create the _Debug_ target and to run the tests with `ctest`. They need no ST-LINK.
+The programs `test-usb` and `test-sg_legacy` in `build/Debug/bin` are built as well, but not run: these are manual tests which need a connected ST-LINK and a target (`test-sg_legacy`: an ST-LINK/V1).
 
 #### Removal:
 
@@ -134,13 +139,13 @@ Install the following packages from your package repository:
 
 - `mingw-w64`, `autotools-dev` and `libtool`
 
-After following the steps for installation above, proceed with from the build dircetory itself:
+After following the steps for installation above, proceed with from the project source directory:
 
 ```sh
 $ sudo sh ./gen_binaries_win.sh
 ```
 
-The generated zip-packages can be found in the subdirectory `./build/dist`.
+The generated zip-packages can be found in the subdirectory `./build/Release/dist`.
 
 ### Set device access permissions and the role of udev
 
@@ -169,26 +174,41 @@ Choose one of the following options _before_ connecting the device to your compu
   1. `echo "options usb-storage quirks=483:3744:i" >> /etc/modprobe.conf`
   2. `modprobe -r usb-storage && modprobe usb-storage`
 - _OR_
-  1. `cp stlink_v1.modprobe.conf /etc/modprobe.d`
+  1. `cp config/modprobe.d/stlink_v1.conf /etc/modprobe.d` (done by `make install`)
   2. `modprobe -r usb-storage && modprobe usb-storage`
 
 ## Build options
 
+The cmake options below are passed to `cmake` directly or, with the Makefile, in `CMAKEFLAGS`,
+e.g. `make release CMAKEFLAGS="-DCMAKE_INSTALL_PREFIX=$HOME/.local"`.
+
 ### Build using a different directory for shared libs
 
 To put the compiled shared libs into a different directory during installation,
-you can use the cmake option `cmake -DLIB_INSTALL_DIR:PATH="/usr/lib64" ..`.
+you can use the cmake option `cmake -DCMAKE_INSTALL_LIBDIR=lib64 ..` (relative to the installation prefix).
 
 ### Standard installation directories
 
 The cmake build system of this toolset includes `GNUInstallDirs` to define GNU standard installation directories.
 This module provides install directory variables as defined by the GNU Coding Standards.
 
-Below are the preset default cmake options, which apply if none of these options are redefined:
+Below is the preset default cmake option, which applies if it is not redefined:
 
-- `-DCMAKE_INSTALL_SYSCONFDIR=/etc`
 - `-DCMAKE_INSTALL_PREFIX=/usr/local`
 
 Please refer to the related [cmake documentation](https://cmake.org/cmake/help/latest/variable/CMAKE_INSTALL_PREFIX.html) for details.
+
+### Options of this project
+
+| Option                     | Default             | Description                                                              |
+| ---                        | ---                 | ---                                                                      |
+| `STLINK_GENERATE_MANPAGES` | `OFF`               | Generate the manpages from `doc/man/*.md` with `pandoc`                  |
+| `STLINK_GENERATE_API_DOCS` | `OFF`               | Add the target `doc-api` (API documentation of stlink-lib, with Doxygen) |
+| `STLINK_API_DOCS_INTERNAL` | `OFF`               | Include the internal functions in the API documentation                  |
+| `STLINK_INCLUDE_PATH`      | `include/stlink` ¹  | Installation directory of the header files                               |
+| `STLINK_UDEV_RULES_DIR`    | `/lib/udev/rules.d` | Installation directory of the udev rules (Linux)                         |
+| `STLINK_MODPROBED_DIR`     | `/etc/modprobe.d`   | Installation directory of `stlink_v1.conf` (Linux)                       |
+
+¹ `include` on Windows; a relative path is below the installation prefix
 
 Author: nightwalker-87

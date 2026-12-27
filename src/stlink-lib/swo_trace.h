@@ -51,7 +51,9 @@ extern "C" {
  * @retval 0  on success
  * @retval -1 on error or if the backend does not implement it
  * @note   Needs an ST-LINK with STLINK_F_HAS_TRACE. stlink_backend_t::trace_enable
- *         is optional and NULL in the legacy ST-LINK/V1 backend.
+ *         is optional and NULL in the legacy ST-LINK/V1 backend; a missing
+ *         member is recorded as STLINK_ERR_UNSUPPORTED (see stlink_last_error()).
+ *         The same applies to stlink_trace_disable() and stlink_trace_read().
  */
 STLINK_API
 int32_t stlink_trace_enable(stlink_t *sl, uint32_t frequency);
@@ -84,7 +86,7 @@ int32_t stlink_trace_read(stlink_t *sl, uint8_t *buf, uint32_t size);
  * @brief  Enable the trace clock and pins in the family-specific DBGMCU_CR of the target.
  * @param  sl device handle of a connected target (stlink_t::flash_type is evaluated)
  * @retval 0  on success
- * @retval -1 if the register write failed
+ * @retval -1 if the register read or write failed
  * @note   DBGMCU address and bit layout per family:
  *           F/G4/L4/WB (and all other flash types): DBGMCU_CR at 0xE0042004,
  *                       TRACE_IOEN at bit 5, asynchronous trace mode
@@ -93,12 +95,14 @@ int32_t stlink_trace_read(stlink_t *sl, uint8_t *buf, uint32_t size);
  *           H7:         DBGMCU_CR at 0x5C001004, no TRACE_IOEN; TRACECLKEN,
  *                       D1DBGCKEN and D3DBGCKEN are set (verified on H753)
  *         DBG_STOP and DBG_STANDBY are set as well, DBG_SLEEP except on
- *         H5, L5, U3 and U5, where bit 0 is reserved.
- * @note   The register is written, not modified: all other bits of DBGMCU_CR
- *         are cleared.
+ *         H5, L5, U3 and U5, where bit 0 is reserved (C5 has DBG_SLEEP).
+ * @note   Read-modify-write: TRACE_MODE[1:0] is cleared (asynchronous mode)
+ *         where the field exists, all other bits of DBGMCU_CR are kept, e.g.
+ *         the watchdog stop bits that stlink_force_debug() sets in the
+ *         DBGMCU_CR of the STM32F1. Nothing is written if the read fails.
  */
 STLINK_API
-int32_t stlink_trace_configure_DBGMCU(stlink_t *sl);
+int32_t stlink_trace_configure_dbgmcu(stlink_t *sl);
 
 /**
  * @brief  Configure the trace port of the target for asynchronous NRZ (UART-like) SWO output.
@@ -108,15 +112,18 @@ int32_t stlink_trace_configure_DBGMCU(stlink_t *sl);
  * @param  trace_frequency trace (SWO) frequency in Hz, as for stlink_trace_enable();
  *                         must not be 0 if @p core_frequency is given
  * @param  force           write the prescaler even if it is out of range and return 0
- * @retval 0  on success; failed register writes are not detected
+ * @retval 0  on success
  * @retval -1 if the prescaler (core_frequency / trace_frequency - 1) exceeds
- *            STM32_REG_TPI_ACPR_MAX and @p force is not set, or if
- *            @p trace_frequency is 0 while @p core_frequency is given
+ *            STM32_REG_TPI_ACPR_MAX and @p force is not set, if
+ *            @p trace_frequency is 0 while @p core_frequency is given, or if a
+ *            register write failed (all registers are written nevertheless;
+ *            @p force does not change this result, and the failed write
+ *            records its category, see stlink_last_error())
  * @note   On most families this is the Cortex-M TPIU at 0xE0040000 (CSPSR,
  *         ACPR, FFCR, SPPR). The H7 has no TPIU there; its SWO at 0x5C003000
  *         (prescaler in SWO_CODR) and the SWTF funnel at 0x5C004000 are
  *         unlocked and configured instead (verified on H753). H7A3/7B0/7B3 and
- *         H72x/H73x have no SWO funnel, the two SWTF writes have no effect there.
+ *         H72x/H73x have no SWTF funnel, only the SWO is configured there.
  */
 STLINK_API
 int32_t stlink_trace_configure_port(stlink_t *sl, uint32_t core_frequency,

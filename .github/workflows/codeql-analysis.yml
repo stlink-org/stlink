@@ -20,10 +20,16 @@ on:
   schedule:
     - cron: "00 20 * * 1"
 
+permissions:
+  contents: read
+
 jobs:
   analyze:
     name: Analyze
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # required to upload the results of the analysis
 
     strategy:
       fail-fast: false
@@ -35,7 +41,7 @@ jobs:
 
     steps:
       - name: Install dependencies
-        run: sudo apt update && sudo apt-get install gcc-14 libusb-1.0.0-dev libgtk-4-dev rpm
+        run: sudo apt update && sudo apt-get install gcc-14 libusb-1.0-0-dev libgtk-4-dev rpm
       - name: Checkout repository
         uses: actions/checkout@v4
 

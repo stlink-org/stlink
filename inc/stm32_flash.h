@@ -93,6 +93,9 @@ extern "C" {
 
 // C0 Flash control register
 #define STM32_FLASH_C0_CR_PNB 3
+// PNB is 4 bits wide on STM32C011/C031, 6 bits on C071 and 7 bits on C051/C091/C092 and on
+// STM32U0 (FLASH_CR_PNB_Msk of the device headers of ST); the bits above the field of a device are reserved
+#define STM32_FLASH_C0_CR_PNB_MASK 0x7F
 #define STM32_FLASH_C0_CR_STRT 16
 #define STM32_FLASH_C0_CR_OPTSTRT 17
 #define STM32_FLASH_C0_CR_OBL_LAUNCH 27
@@ -107,6 +110,7 @@ extern "C" {
 #define STM32_FLASH_C0_SR_WRPERR 4
 #define STM32_FLASH_C0_SR_PGAERR 5
 #define STM32_FLASH_C0_SR_BSY 16
+#define STM32_FLASH_C0_SR_CFGBSY 18    /* Program/erase configuration busy */
 
 // == STM32F0 ==
 #define STM32_FLASH_F0_OPTKEY1 0x45670123
@@ -217,7 +221,7 @@ extern "C" {
 #define STM32_FLASH_Gx_CR_MER1 (2)        /* Mass erase */
 #define STM32_FLASH_Gx_CR_PNB (3)         /* Page number */
 #define STM32_FLASH_G0_CR_PNB_LEN (10)    /* STM32G0: PNB[9:0] (RM0444) */
-#define STM32_FLASH_G4_CR_PNB_LEN (7)     /* STM32G4 Cat.2/Cat.3: PNB[6:0] (RM0440) */
+#define STM32_FLASH_G4_CR_PNB_LEN (7)     /* STM32G4 Cat.3: PNB[6:0] (RM0440); Cat.2: PNB[5:0], bit 9 stays 0 */
 #define STM32_FLASH_G4_CAT4_CR_PNB_LEN (8) /* STM32G4 Cat.4: PNB[7:0] (RM0440) */
 #define STM32_FLASH_G0_CR_BKER (13)       /* Bank selection for erase operation on G0*/
 #define STM32_FLASH_G4_CR_BKER (11)       /* Bank selection for erase operation on G4*/
@@ -231,7 +235,7 @@ extern "C" {
 #define STM32_FLASH_Gx_CR_OPTLOCK (30)    /* Options Lock */
 #define STM32_FLASH_Gx_CR_LOCK (31)       /* FLASH_CR Lock */
 
-// G0/G4 Flash status register
+// G0/G4 Flash status register (RM0444 Rev 6 and RM0454 Rev 6 section 3.7.4, RM0440 Rev 9 sections 3.7.5/4.7.5/5.7.5)
 // RDERR [14] is missing on the G0x0 value lines, which share their chip ids with G0x1
 #define STM32_FLASH_G0_SR_ERROR_MASK (0x83fa) // OPTVERR, [9:3], OPERR
 #define STM32_FLASH_G4_SR_ERROR_MASK (0xc3fa) // OPTVERR, RDERR, [9:3], OPERR
@@ -359,7 +363,9 @@ extern "C" {
 #define STM32_FLASH_L0_OPTKEY2 0x24252627
 
 #define STM32_FLASH_L0_PELOCK (0)
+#define STM32_FLASH_L0_PRGLOCK (1) /* Program memory lock (L0 and L1) */
 #define STM32_FLASH_L0_OPTLOCK (2)
+#define STM32_FLASH_L0_ERASE (9)   /* Page or mass erase requested (L0 and L1) */
 #define STM32_FLASH_L0_OBL_LAUNCH (18)
 
 // L0 Flash status register
@@ -519,10 +525,11 @@ extern "C" {
 #define STM32_FLASH_H5_NSCR_SER  2   /* Sector erase */
 #define STM32_FLASH_H5_NSCR_BER  3   /* Bank erase */
 #define STM32_FLASH_H5_NSCR_STRT 5   /* Start */
-// Sector number within the bank: [12:6] (7 bits, up to 128 sectors per bank)
-// on H56x/H57x/H52x/H53x (RM0481), [13:6] (8 bits, up to 256 sectors per bank)
-// on H5Ex/H5Fx. Bit 13 is reserved on the 7-bit parts and is never set there,
-// since their banks never hold more than 128 sectors.
+// Sector number within the bank, from bit 6: 3 bits on H503, 5 bits on H523/H533,
+// 6 bits on H543/H553, 7 bits on H562/H563/H573 and 8 bits (up to 256 sectors
+// per bank) on H5E4/H5E5/H5F4/H5F5 (FLASH_CR_SNB of the ST device headers). The
+// bits above the field of a part are reserved; they are never set, as a sector
+// number is refused unless it is below the number of sectors of a bank.
 #define STM32_FLASH_H5_NSCR_SNB  6
 #define STM32_FLASH_H5_NSCR_SNB_MASK (0xFFu << STM32_FLASH_H5_NSCR_SNB)
 #define STM32_FLASH_H5_NSCR_MER  15  /* Mass erase */
@@ -681,7 +688,115 @@ extern "C" {
 #define STM32_FLASH_WB_SR_WRPERR (4)  /* Write protection error */
 #define STM32_FLASH_WB_SR_PGAERR (5)  /* Programming error */
 #define STM32_FLASH_WB_SR_BSY (16)    /* Busy */
+#define STM32_FLASH_WB_SR_CFGBSY (18) /* Program/erase configuration busy */
 #define STM32_FLASH_WB_SR_PESD (19)   /* Program/erase operation suspended */
+
+/*
+ * Deprecated, kept for source compatibility with v1.9.0.
+ * Names installed with v1.9.0 that have been renamed or removed since. Renamed
+ * names are aliases of their successors; removed names keep their v1.9.0 values.
+ * Two values were wrong in v1.9.0 and follow the corrected successor, as noted.
+ * Do not use them in new code.
+ */
+
+// G0/G4 (v1.9.0: STM32_FLASH_Gx_SR_ERROR_MASK, split per family)
+/**
+ * @deprecated Use STM32_FLASH_G0_SR_ERROR_MASK or STM32_FLASH_G4_SR_ERROR_MASK.
+ *             The v1.9.0 value 0x3fa lacked OPTVERR; this alias holds the error
+ *             flags that both families have (0x83fa).
+ */
+#define STM32_FLASH_Gx_SR_ERROR_MASK (STM32_FLASH_G0_SR_ERROR_MASK & STM32_FLASH_G4_SR_ERROR_MASK)
+
+// L1 (v1.9.0: STM32_FLASH_Lx_*, the L1 flash registers)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR. */
+#define STM32_FLASH_Lx_REGS_ADDR STM32_FLASH_L1_REGS_ADDR
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_ACR_OFF. */
+#define STM32_FLASH_Lx_ACR (STM32_FLASH_L1_REGS_ADDR + FLASH_ACR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_PECR_OFF. */
+#define STM32_FLASH_Lx_PECR (STM32_FLASH_L1_REGS_ADDR + FLASH_PECR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_PDKEYR_OFF. */
+#define STM32_FLASH_Lx_PDKEYR (STM32_FLASH_L1_REGS_ADDR + FLASH_PDKEYR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_PEKEYR_OFF. */
+#define STM32_FLASH_Lx_PEKEYR (STM32_FLASH_L1_REGS_ADDR + FLASH_PEKEYR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_PRGKEYR_OFF. */
+#define STM32_FLASH_Lx_PRGKEYR (STM32_FLASH_L1_REGS_ADDR + FLASH_PRGKEYR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_OPTKEYR_OFF. */
+#define STM32_FLASH_Lx_OPTKEYR (STM32_FLASH_L1_REGS_ADDR + FLASH_OPTKEYR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_SR_OFF. */
+#define STM32_FLASH_Lx_SR (STM32_FLASH_L1_REGS_ADDR + FLASH_SR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_OBR_OFF. */
+#define STM32_FLASH_Lx_OBR (STM32_FLASH_L1_REGS_ADDR + FLASH_OBR_OFF)
+/** @deprecated Use STM32_FLASH_L1_REGS_ADDR + FLASH_WRPR_OFF. */
+#define STM32_FLASH_Lx_WRPR (STM32_FLASH_L1_REGS_ADDR + FLASH_WRPR_OFF)
+
+// L5 (v1.9.0: STM32_FLASH_L5_*, renamed to STM32_FLASH_L5_U3_U5_*)
+/** @deprecated Use STM32_FLASH_L5_U3_U5_REGS_ADDR. */
+#define STM32_FLASH_L5_REGS_ADDR STM32_FLASH_L5_U3_U5_REGS_ADDR
+/** @deprecated No successor, not used by the library: FLASH_ACR of STM32L5/U3/U5. */
+#define STM32_FLASH_L5_ACR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x00)
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSKEYR. */
+#define STM32_FLASH_L5_NSKEYR STM32_FLASH_L5_U3_U5_NSKEYR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_OPTKEYR. */
+#define STM32_FLASH_L5_OPTKEYR STM32_FLASH_L5_U3_U5_OPTKEYR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR. */
+#define STM32_FLASH_L5_NSSR STM32_FLASH_L5_U3_U5_NSSR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR. */
+#define STM32_FLASH_L5_NSCR STM32_FLASH_L5_U3_U5_NSCR
+/** @deprecated No successor, not used by the library: FLASH_ECCR of STM32L5/U3/U5. */
+#define STM32_FLASH_L5_ECCR (STM32_FLASH_L5_U3_U5_REGS_ADDR + 0x30)
+/** @deprecated Use STM32_FLASH_L5_U3_U5_OPTR. */
+#define STM32_FLASH_L5_OPTR STM32_FLASH_L5_U3_U5_OPTR
+
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSPG. */
+#define STM32_FLASH_L5_NSCR_NSPG STM32_FLASH_L5_U3_U5_NSCR_NSPG
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSPER. */
+#define STM32_FLASH_L5_NSCR_NSPER STM32_FLASH_L5_U3_U5_NSCR_NSPER
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSMER1. */
+#define STM32_FLASH_L5_NSCR_NSMER1 STM32_FLASH_L5_U3_U5_NSCR_NSMER1
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSPNB. */
+#define STM32_FLASH_L5_NSCR_NSPNB STM32_FLASH_L5_U3_U5_NSCR_NSPNB
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSBKER. */
+#define STM32_FLASH_L5_NSCR_NSBKER STM32_FLASH_L5_U3_U5_NSCR_NSBKER
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSMER2. */
+#define STM32_FLASH_L5_NSCR_NSMER2 STM32_FLASH_L5_U3_U5_NSCR_NSMER2
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSSTRT. */
+#define STM32_FLASH_L5_NSCR_NSSTRT STM32_FLASH_L5_U3_U5_NSCR_NSSTRT
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSOPTSTRT. */
+#define STM32_FLASH_L5_NSCR_NSOPTSTRT STM32_FLASH_L5_U3_U5_NSCR_NSOPTSTRT
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSEOPIE. */
+#define STM32_FLASH_L5_NSCR_NSEOPIE STM32_FLASH_L5_U3_U5_NSCR_NSEOPIE
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSERRIE. */
+#define STM32_FLASH_L5_NSCR_NSERRIE STM32_FLASH_L5_U3_U5_NSCR_NSERRIE
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_OBL_LAUNCH. */
+#define STM32_FLASH_L5_NSCR_OBL_LAUNCH STM32_FLASH_L5_U3_U5_NSCR_OBL_LAUNCH
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_OPTLOCK. */
+#define STM32_FLASH_L5_NSCR_OPTLOCK STM32_FLASH_L5_U3_U5_NSCR_OPTLOCK
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSCR_NSLOCK. */
+#define STM32_FLASH_L5_NSCR_NSLOCK STM32_FLASH_L5_U3_U5_NSCR_NSLOCK
+
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSEOP. */
+#define STM32_FLASH_L5_NSSR_NSEOP STM32_FLASH_L5_U3_U5_NSSR_NSEOP
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSOPERR. */
+#define STM32_FLASH_L5_NSSR_NSOPERR STM32_FLASH_L5_U3_U5_NSSR_NSOPERR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSPROGERR. */
+#define STM32_FLASH_L5_NSSR_NSPROGERR STM32_FLASH_L5_U3_U5_NSSR_NSPROGERR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSWRPERR. */
+#define STM32_FLASH_L5_NSSR_NSWRPERR STM32_FLASH_L5_U3_U5_NSSR_NSWRPERR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSPGAERR. */
+#define STM32_FLASH_L5_NSSR_NSPGAERR STM32_FLASH_L5_U3_U5_NSSR_NSPGAERR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSSIZERR. */
+#define STM32_FLASH_L5_NSSR_NSSIZERR STM32_FLASH_L5_U3_U5_NSSR_NSSIZERR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_NSPGSERR. */
+#define STM32_FLASH_L5_NSSR_NSPGSERR STM32_FLASH_L5_U3_U5_NSSR_NSPGSERR
+/**
+ * @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_OPTWERR. The v1.9.0 value 12 was wrong:
+ *             OPTWERR is bit 13, as already in STM32_FLASH_L5_NSSR_ERROR_MASK (0x20fa).
+ */
+#define STM32_FLASH_L5_NSSR_OPTWERR STM32_FLASH_L5_U3_U5_NSSR_OPTWERR
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_BSY. */
+#define STM32_FLASH_L5_NSSR_BSY STM32_FLASH_L5_U3_U5_NSSR_BSY
+/** @deprecated Use STM32_FLASH_L5_U3_U5_NSSR_ERROR_MASK. */
+#define STM32_FLASH_L5_NSSR_ERROR_MASK STM32_FLASH_L5_U3_U5_NSSR_ERROR_MASK
 
 #ifdef __cplusplus
 }

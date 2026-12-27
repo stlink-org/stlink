@@ -2,7 +2,7 @@
 #
 dev_type STM32U5Fx_U5Gx
 ref_manual_id 0456
-chip_id 0x476                // STM32_CHIPID_U5Fx5_5Gx
+chip_id 0x476                // STM32_CHIPID_U5Fx_U5Gx
 flash_type U5
 flash_size_reg 0x0bfa07a0
 flash_pagesize 0x2000        // 8 KB

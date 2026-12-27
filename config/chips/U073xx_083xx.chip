@@ -8,7 +8,7 @@ flash_size_reg 0x1fff6ea0
 flash_pagesize 0x800         // 2 KB
 sram_size 0xa000             // 40 KB
 bootrom_base 0x1fff0000
-bootrom_size 0x1400          // 5 KB
-option_base 0x1fff7000       // STM32_U0_OPTION_BYTES_BASE
+bootrom_size 0x6800          // 26 KB (RM0503)
+option_base 0x1fff7000       // option byte area (RM0503)
 option_size 0x1000           // 4 KB
 flags none

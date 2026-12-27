@@ -36,8 +36,9 @@ extern "C" {
  * Unless documented otherwise, the functions return 0 on success and -1 on
  * error. Data is transferred through stlink_t::q_buf. Members documented as
  * optional may be NULL. Callers must check that. The library does so before
- * every call: the stlink_* functions and the request dispatch of st-server
- * (stlink_remote_serve()) report a NULL member as not supported (-1).
+ * every call: the stlink_* functions report a NULL optional member as not
+ * supported (-1). The request dispatch of st-server (stlink_remote_serve())
+ * checks every member and answers a request for a NULL member with -1.
  *
  * @ingroup api_backend
  */

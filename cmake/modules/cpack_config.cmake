@@ -30,6 +30,49 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
 
     set(CPACK_GENERATOR "DEB;RPM") # RPM requires package `rpm`
 
+    # A pre-release (v1.2.3-rc1) has to sort before its release: only a version part after '~' does
+    # so in both formats, with '-' or '_' the release would be a downgrade. Not for the versions of
+    # development builds (1.2.3-45-gabcdef0, 1.2.3-dirty), which are newer than the release.
+    string(REGEX REPLACE "^([0-9.]+)-(alpha|beta|rc)" "\\1~\\2" PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_DEBIAN_PACKAGE_VERSION ${PACKAGE_VERSION})
+    set(CPACK_RPM_PACKAGE_VERSION ${PACKAGE_VERSION})
+
+    ###
+    # Package changelogs
+    ###
+
+    # Derived from CHANGELOG.md: one entry for each release with a date (YYYY-MM-DD), back to
+    # v1.6.1 as the first one packaged with CPack. DEB and RPM need the date in different formats.
+    set(PACKAGE_MAINTAINER "Nightwalker-87 <stlink-org>")
+    set(PACKAGE_CHANGELOG_DEB "")
+    set(PACKAGE_CHANGELOG_RPM "")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/CHANGELOG.md")
+    file(STRINGS "${CMAKE_SOURCE_DIR}/CHANGELOG.md" CHANGELOG_LINES REGEX "^(# v|Release date: )[0-9]")
+
+    foreach (CHANGELOG_LINE IN LISTS CHANGELOG_LINES)
+        if (CHANGELOG_LINE MATCHES "^# v([0-9.]+)")
+            set(RELEASE ${CMAKE_MATCH_1})
+        elseif (CHANGELOG_LINE MATCHES "([0-9]+-[0-9]+-[0-9]+)" AND RELEASE VERSION_GREATER_EQUAL 1.6.1)
+            execute_process(
+                COMMAND ${CMAKE_COMMAND} -E env LC_ALL=C
+                        date -u -d ${CMAKE_MATCH_1} "+%a, %d %b %Y %T %z;%a %b %d %Y"
+                OUTPUT_VARIABLE RELEASE_DATES
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY
+                )
+            list(GET RELEASE_DATES 0 RELEASE_DATE_DEB)
+            list(GET RELEASE_DATES 1 RELEASE_DATE_RPM)
+            string(APPEND PACKAGE_CHANGELOG_DEB
+                "stlink (${RELEASE}) unstable; urgency=medium\n\n  * Release v${RELEASE}\n\n"
+                " -- ${PACKAGE_MAINTAINER}  ${RELEASE_DATE_DEB}\n\n")
+            string(APPEND PACKAGE_CHANGELOG_RPM
+                "* ${RELEASE_DATE_RPM} ${PACKAGE_MAINTAINER} - ${RELEASE}\n- Release v${RELEASE}\n\n")
+        endif()
+    endforeach()
+
+    file(WRITE "${CMAKE_BINARY_DIR}/packaging/deb/changelog" "${PACKAGE_CHANGELOG_DEB}")
+    file(WRITE "${CMAKE_BINARY_DIR}/packaging/rpm/changelog" "${PACKAGE_CHANGELOG_RPM}")
+
     ###
     # Debian (DEB)
     ###
@@ -41,33 +84,31 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # <PackageName>_<VersionNumber>-<DebianRevisionNumber>_<DebianArchitecture>.deb
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
-    # CPACK_DEBIAN_PACKAGE_VERSION       --> Default: CPACK_PACKAGE_VERSION
+    # CPACK_DEBIAN_PACKAGE_VERSION       --> see PACKAGE_VERSION above
 
     ## Set debian_revision number
     # Convention: Restart the debian_revision at 1 each time the upstream_version is increased.
     set(CPACK_DEBIAN_PACKAGE_RELEASE "1")
 
     # CPACK_DEBIAN_PACKAGE_ARCHITECTURE  --> Default: Output of dpkg --print-architecture
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "pkg-config, build-essential, debhelper (>=9), cmake (>= 3.19), libusb-1.0-0-dev (>= 1.0.24)")
-    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Nightwalker-87 <stlink-org>")
+    # Run-time dependencies: the packages of the shared libraries the binaries are linked to (dpkg-shlibdeps)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${PACKAGE_MAINTAINER}")
     # CPACK_DEBIAN_PACKAGE_DESCRIPTION   --> Default: CPACK_DEBIAN_PACKAGE_DESCRIPTION (as it is set)
     # CPACK_DEBIAN_PACKAGE_SECTION       --> Default: “devel”
     # CPACK_DEBIAN_ARCHIVE_TYPE          --> Default: “gnutar”
     # CPACK_DEBIAN_COMPRESSION_TYPE      --> Default: “gzip”
     # CPACK_DEBIAN_PACKAGE_PRIORITY      --> Default: “optional”
     # CPACK_DEBIAN_PACKAGE_HOMEPAGE      --> Default: CMAKE_PROJECT_HOMEPAGE_URL
-    set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libgtk-4-dev, pandoc")
 
     ## Additional package files in Debian-specific format:
-    # * changelog (package changelog)
+    # * changelog (package changelog, see above)
     # * copyright (license file)
     # * rules
-    # * postinst-script
     set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
-        "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/changelog"
+        "${CMAKE_BINARY_DIR}/packaging/deb/changelog"
         "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/copyright"
         "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/rules"
-        "${CMAKE_SOURCE_DIR}/cmake/packaging/deb/postinst"
         )
 
     ###
@@ -83,7 +124,7 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # Allow rpmbuild to generate package file name
     set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 
-    # CPACK_RPM_PACKAGE_VERSION          --> Default: CPACK_PACKAGE_VERSION
+    # CPACK_RPM_PACKAGE_VERSION          --> see PACKAGE_VERSION above
     # CPACK_RPM_PACKAGE_ARCHITECTURE     --> Default: Native architecture output by uname -m
 
     ## Set rpm revision number
@@ -94,10 +135,10 @@ elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Pa
     # CPACK_RPM_PACKAGE_GROUP            --> Default: “unknown” (RPM Groups are deprecated on Fedora)
     # CPACK_RPM_PACKAGE_VENDOR           --> Default: CPACK_PACKAGE_VENDOR (as it is set)
     # CPACK_RPM_PACKAGE_URL              --> Default: CMAKE_PROJECT_HOMEPAGE_URL
-    set(CPACK_RPM_PACKAGE_DESCRIPTION CPACK_DEBIAN_PACKAGE_DESCRIPTION)
+    set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
 
-    ## Add package changelog in rpm-specific format
-    set(CPACK_RPM_CHANGELOG_FILE "${CMAKE_SOURCE_DIR}/cmake/packaging/rpm/changelog")
+    ## Add package changelog in rpm-specific format (see above)
+    set(CPACK_RPM_CHANGELOG_FILE "${CMAKE_BINARY_DIR}/packaging/rpm/changelog")
 
     ## Exclude system directories from the package file list
     # The udev rules are installed to /lib/udev/rules.d. Without this exclusion CPack lists

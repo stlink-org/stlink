@@ -80,7 +80,8 @@ void stlink_log_set_handler(stlink_log_handler_t handler, void *user);
 /**
  * Set the log level: messages with a higher level are dropped.
  * Once set with this function, the level is no longer changed by the verbose
- * argument of stlink_open_usb(), stlink_open_remote() or stlink_v1_open().
+ * argument of stlink_open_usb(), stlink_open_usb_at(), stlink_open_remote() or
+ * stlink_v1_open().
  * The level is STLINK_LOG_DEBUG until it is set here or by an open function.
  * @param level STLINK_LOG_ERROR, STLINK_LOG_WARN, STLINK_LOG_INFO or STLINK_LOG_DEBUG
  */
@@ -176,20 +177,20 @@ int32_t ugly_log(int32_t level, const char *tag, const char *format, ...) PRINTF
 int32_t ugly_libusb_log_level(enum ugly_loglevel v);
 
 /**
- * Log a message regardless of the log level, for errors the user has to see in
- * any case (ELOG_ALWAYS()).
- * @param level  log level passed to the handler
- * @param tag    origin of the message
- * @param format printf() style format, followed by its arguments
- * @return       1
+ * @brief  Log a message regardless of the log level, for errors the user has to see in
+ *         any case (ELOG_ALWAYS()).
+ * @param  level  log level passed to the handler
+ * @param  tag    origin of the message
+ * @param  format printf() style format, followed by its arguments
+ * @retval 1
  */
 STLINK_LOCAL
 int32_t stlink_log_unfiltered(int32_t level, const char *tag, const char *format, ...) PRINTF_ARRT;
 
 /**
- * Apply the verbose argument of the open functions as log level, unless the
- * application has set one with stlink_log_set_level().
- * @param level the log level
+ * @brief  Apply the verbose argument of the open functions as log level, unless the
+ *         application has set one with stlink_log_set_level().
+ * @param  level the log level
  */
 STLINK_LOCAL
 void stlink_log_open_level(int32_t level);
@@ -200,8 +201,8 @@ void stlink_log_open_level(int32_t level);
                        strrchr(__FILE__, '/')  + 1 : strstr(__FILE__, "\\") != NULL ? \
                        strrchr(__FILE__, '\\') + 1 : __FILE__)
 
-// TODO: we need to write this in a more generic way, for now this should compile
-// on visual studio (See http://stackoverflow.com/a/8673872/1836746)
+// The *_HELPER variants take the format as a named parameter (see
+// http://stackoverflow.com/a/8673872/1836746); the library does not use them.
 #define DLOG_HELPER(format, ...)   stlink_log_message(UDEBUG, UGLY_LOG_FILE, format, __VA_ARGS__)
 #define DLOG(...) stlink_log_message(UDEBUG, UGLY_LOG_FILE, __VA_ARGS__)
 #define ILOG_HELPER(format, ...)   stlink_log_message(UINFO, UGLY_LOG_FILE, format, __VA_ARGS__)

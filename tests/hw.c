@@ -28,10 +28,8 @@
 #include <stlink_hw.h>
 #include <usb.h>
 
+#include "test_util.h"
 
-static int32_t failures = 0;
-
-#define CHECK(cond) do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 static uint32_t caps(uint16_t pid, uint32_t jtag_v) {
     return (stlink_hw_capabilities(stlink_hw_lookup(pid), jtag_v));
@@ -206,11 +204,5 @@ int32_t main(void) {
     check_capabilities();
     check_parse_version();
 
-    if(failures) {
-        fprintf(stderr, "%d check(s) failed\n", failures);
-        return (1);
-    }
-
-    printf("all checks passed\n");
-    return (0);
+    return (test_result("test-hw", stdout));
 }

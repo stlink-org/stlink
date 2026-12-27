@@ -22,6 +22,7 @@
 #include <logging.h>
 
 #include "libusb_settings.h"
+#include "test_util.h"
 
 
 #define MAX_ENTRIES 16
@@ -36,9 +37,6 @@ static struct entry entries[MAX_ENTRIES];
 static int32_t entry_count = 0;
 static int32_t libusb_count = 0;
 static int32_t libusb_bad = 0;
-static int32_t failures = 0;
-
-#define CHECK(cond) do { if(!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 static void handler(void *user, int32_t level, const char *tag, const char *message) {
     CHECK(user == (void *) &entries);
@@ -225,6 +223,5 @@ int32_t main(void) {
         failures++;
     }
 
-    printf("%s\n", failures ? "test-logging FAILED" : "test-logging passed");
-    return (failures ? 1 : 0);
+    return (test_result("test-logging", stdout));
 }

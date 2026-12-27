@@ -2,7 +2,8 @@
  * @defgroup api_device Device handling
  * @brief List the ST-LINKs connected via USB, open ST-LINK devices via USB or st-server, probe all devices, close them.
  *
- * stlink_list_USB() lists the ST-LINKs without connecting to them. Every other
+ * stlink_list_usb() lists the ST-LINKs without connecting to them;
+ * stlink_open_usb_at() opens one of them by its bus and address. Every other
  * function works on a handle (stlink_t) returned by the open or probe functions.
  */
 
@@ -24,19 +25,26 @@
  * flash type and geometry, SRAM, system memory, option bytes and OTP area,
  * chip flags, serial number, version and trace frequency of the ST-LINK and
  * the last read core state. The setters change the verbosity of a device,
- * skipping of trailing erased bytes (st-flash --opt) and the flash size
- * (st-flash --flash=). All functions accept NULL as handle and then return
- * the documented default.
+ * skipping of trailing erased bytes (st-flash --opt), the flash size
+ * (st-flash --flash=) and the flash page size (restored by st-util after
+ * stlink_calculate_pagesize()). All functions accept NULL as handle and then
+ * return the documented default.
  */
 
 /**
  * @defgroup api_memory Memory and register access
- * @brief Read and write target memory and core registers.
+ * @brief Read and write target memory, core registers and DAP registers.
  *
  * The block functions transfer their data through stlink_t::q_buf: copy the
  * data there before a write, take it from there after a read.
  * stlink_read_mem() reads any number of bytes from any address into a buffer
- * of the application instead.
+ * of the application instead, stlink_write_mem() writes them from one.
+ *
+ * stlink_read_dap_reg() and stlink_write_dap_reg() (usb.h) access the
+ * registers of the debug port and of the access ports directly. They need the
+ * USB backend and an ST-LINK with STLINK_F_HAS_DAP_REG (ST-LINK/V2 and V2-1
+ * from firmware J24, STLINK-V3); the support on ST-LINK/V2 and V2-1 has not
+ * been verified on hardware.
  */
 
 /**
@@ -69,7 +77,7 @@
  * TPIU or the SWO and SWTF of the STM32H7) are handled by the library.
  *
  * Sequence as in st-trace: halt the core with stlink_force_debug(), set TRCENA
- * in DEMCR, stlink_trace_configure_DBGMCU(), stlink_trace_enable(),
+ * in DEMCR, stlink_trace_configure_dbgmcu(), stlink_trace_enable(),
  * stlink_trace_configure_port(), enable the ITM (and the DWT if needed), start
  * the core with stlink_run(), poll stlink_trace_read() and finish with
  * stlink_trace_disable(). DEMCR, ITM and DWT have the same addresses on all
@@ -137,7 +145,8 @@
  *
  * Also lists the names of public functions without the stlink_ prefix
  * (e.g. init_chipids(), map_file(), ugly_log()). Each of them names the
- * function to use instead, which behaves the same unless noted otherwise.
+ * function to use instead, which behaves the same unless noted otherwise,
+ * or the reason why the library has none (e.g. arg_parse_freq()).
  */
 
 /** @cond STLINK_INTERNAL */

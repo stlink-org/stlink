@@ -87,6 +87,8 @@ static bool execute_test(const struct Test * test) {
         ret &= (opts.log_level == test->opts.log_level);
         ret &= (opts.freq == test->opts.freq);
         ret &= (opts.format == test->opts.format);
+        ret &= (opts.area == test->opts.area);
+        ret &= (opts.flash_size == test->opts.flash_size);
     }
 
     printf("[%s] (%d) %s\n", ret ? "OK" : "ERROR", res, test->cmd_line);
@@ -256,6 +258,37 @@ static struct Test tests[] = {
         .freq = 0,
         .format = FLASH_FORMAT_BINARY }
     },
+    // --serial: an argument shorter than a serial is copied up to its end, a longer one is cut
+    { "--serial ABC123 erase", 0,
+      { .cmd = FLASH_CMD_ERASE, .serial = "ABC123", .log_level = STND_LOG_LEVEL }
+    },
+    { "--serial=ABC123 erase", 0,
+      { .cmd = FLASH_CMD_ERASE, .serial = "ABC123", .log_level = STND_LOG_LEVEL }
+    },
+    { "--serial ABCEFF544851717867216044FFFF erase", 0,
+      { .cmd = FLASH_CMD_ERASE, .serial = "ABCEFF544851717867216044", .log_level = STND_LOG_LEVEL }
+    },
+    // --flash: both forms, as the other options with a value
+    { "--flash=128k erase", 0,
+      { .cmd = FLASH_CMD_ERASE, .log_level = STND_LOG_LEVEL, .flash_size = 0x20000 }
+    },
+    { "--flash 128k erase", 0,
+      { .cmd = FLASH_CMD_ERASE, .log_level = STND_LOG_LEVEL, .flash_size = 0x20000 }
+    },
+    { "--flash 1M read test.bin 0x08000000 0x100", 0,
+      { .cmd = FLASH_CMD_READ, .filename = "test.bin", .addr = 0x08000000, .size = 0x100,
+        .log_level = STND_LOG_LEVEL, .flash_size = 0x100000 }
+    },
+    { "--flash erase", -1, FLASH_OPTS_INITIALIZER }, // no size
+    { "--flash", -1, FLASH_OPTS_INITIALIZER },
+    // --area=option read: an optional file, no size (the option bytes are read as one 32 bit value)
+    { "--area=option read", 0,
+      { .cmd = FLASH_CMD_READ, .log_level = STND_LOG_LEVEL, .area = FLASH_OPTION_BYTES }
+    },
+    { "--area=option read ob.bin", 0,
+      { .cmd = FLASH_CMD_READ, .filename = "ob.bin", .log_level = STND_LOG_LEVEL, .area = FLASH_OPTION_BYTES }
+    },
+    { "--area=option read ob.bin 4", -1, FLASH_OPTS_INITIALIZER },
 };
 
 int32_t main() {

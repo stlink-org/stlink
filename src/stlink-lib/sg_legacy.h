@@ -12,9 +12,6 @@
   */
 
 
-// TODO: CONTENT AND USE OF THIS SOURCE FILE IS TO BE VERIFIED
-// This file should be split up into new or existing modules
-
 #ifndef SG_LEGACY_H
 #define SG_LEGACY_H
 
@@ -91,15 +88,11 @@ struct stlink_libsg {
  * transport. Exported only because they are not static.
  */
 /** @{ */
-// static void clear_cdb(struct stlink_libsg *sl);
 /** Legacy ST-LINK/V1 backend: implementation of stlink_backend_t::close. */
 void _stlink_sg_close(stlink_t *sl);
-// static int32_t get_usb_mass_storage_status(libusb_device_handle *handle, uint8_t endpoint, uint32_t *tag);
-// static int32_t dump_CDB_command(uint8_t *cdb, uint8_t cdb_len);
 /** Send a SCSI command block wrapped in a USB mass storage command block wrapper; returns the tag, or -1. */
 int32_t send_usb_mass_storage_command(libusb_device_handle *handle, uint8_t endpoint_out, uint8_t *cdb, uint8_t cdb_length,
                                         uint8_t lun, uint8_t flags, uint32_t expected_rx_size);
-// static void get_sense(libusb_device_handle *handle, uint8_t endpoint_in, uint8_t endpoint_out);
 /** Send data on the OUT endpoint and read the mass storage status; returns the number of bytes sent, or -1. */
 int32_t send_usb_data_only(libusb_device_handle *handle, unsigned char endpoint_out,
                        unsigned char endpoint_in, unsigned char *cbuf, uint32_t length);
@@ -156,10 +149,6 @@ int32_t _stlink_sg_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data);
 /** Legacy ST-LINK/V1 backend: implementation of stlink_backend_t::exit_debug_mode. */
 int32_t _stlink_sg_exit_debug_mode(stlink_t *stl);
 /** @} */
-
-// static stlink_backend_t _stlink_sg_backend = { };
-
-// static stlink_t* stlink_open(const int32_t verbose);
 
 /**
  * Open the first ST-LINK/V1 with the legacy backend and bring it into a usable mode.

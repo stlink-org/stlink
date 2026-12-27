@@ -25,6 +25,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Not needed here: kept for source compatibility, v1.9.0 made the declarations of
+ * <sys/mman.h> (mmap(), PROT_*, MAP_*) available through this header. Without
+ * STLINK_HAVE_SYS_MMAN_H the replacement of v1.9.0 is used on Windows, which has
+ * no <sys/mman.h>. */
+#if defined(STLINK_HAVE_SYS_MMAN_H) || !defined(_WIN32)
+    #include <sys/mman.h> // use system-header
+#else
+    #include <sys_mmap.h> // implemented fallback
+#endif // STLINK_HAVE_SYS_MMAN_H || !_WIN32
+
 #include <unistd.h>
 
 #include <fcntl.h>
@@ -57,11 +67,11 @@ typedef struct mapped_file {
 /** @cond STLINK_INTERNAL */
 /**
  * Compare a mapped file with the target memory.
- * Reads in chunks of at most one flash page (max. 6 KiB).
+ * Reads in chunks of at most one flash page (max. 6 KiB) with stlink_read_mem().
  * @ingroup api_internal
  * @param sl   device handle
  * @param mf   the file
- * @param addr address of the first byte to compare
+ * @param addr address of the first byte to compare, no alignment needed
  * @return     0 if the memory matches, -1 at the first difference or if the
  *             target memory cannot be read
  */

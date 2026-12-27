@@ -59,79 +59,71 @@ struct stlink_hw_desc {
 };
 
 /**
- * Look up an ST-LINK variant by its USB product id.
- * @param pid USB product id (vendor id 0x0483)
- * @return    the descriptor, or NULL if the product id is not a supported ST-LINK
+ * @brief  Look up an ST-LINK variant by its USB product id.
+ * @param  pid USB product id (vendor id 0x0483)
+ * @retval the descriptor, or NULL if the product id is not a supported ST-LINK
  */
 STLINK_LOCAL
 const struct stlink_hw_desc *stlink_hw_lookup(uint16_t pid);
 
 /**
- * Descriptor of the ST-LINK described by a version.
- *
- * Looks up stlink_version_t::stlink_pid; for an unknown product id a generic
- * descriptor of the generation in stlink_version_t::stlink_v is returned.
- *
- * @param version version of the ST-LINK, see stlink_version()
- * @return        the descriptor, or NULL if neither the product id nor the generation is known
+ * @brief  Descriptor of the ST-LINK described by a version.
+ * @note   Looks up stlink_version_t::stlink_pid; for an unknown product id a generic
+ *         descriptor of the generation in stlink_version_t::stlink_v is returned.
+ * @param  version version of the ST-LINK, see stlink_version()
+ * @retval the descriptor, or NULL if neither the product id nor the generation is known
  */
 STLINK_LOCAL
 const struct stlink_hw_desc *stlink_hw_of(const stlink_version_t *version);
 
 /**
- * All supported ST-LINK variants.
- * @param count receives the number of entries
- * @return      the table, sorted by generation
+ * @brief  All supported ST-LINK variants.
+ * @param  count receives the number of entries
+ * @retval the table, sorted by generation
  */
 STLINK_LOCAL
 const struct stlink_hw_desc *stlink_hw_table(uint32_t *count);
 
 /**
- * Generation number as reported by the ST-LINK firmware (stlink_version_t::stlink_v).
- * @param hw descriptor
- * @return   1, 2 (ST-LINK/V2 and V2-1) or 3
+ * @brief  Generation number as reported by the ST-LINK firmware (stlink_version_t::stlink_v).
+ * @param  hw descriptor
+ * @retval 1, 2 (ST-LINK/V2 and V2-1) or 3
  */
 STLINK_LOCAL
 uint32_t stlink_hw_major(const struct stlink_hw_desc *hw);
 
 /**
- * Decode the reply of the version command.
- *
- * Sets stlink_v, jtag_v, swim_v, st_vid, stlink_pid and jtag_api of
- * @p version; the feature flags are not changed (see stlink_hw_capabilities()).
- *
- * @param reply     the reply
- * @param len       length of the reply in bytes: at least 6, or 12 for the V3 format
- * @param v3_format the reply is the one of STLINK_GET_VERSION_APIV3 (STLINK-V3)
- * @param version   receives the decoded version
- * @return          0 on success, -1 if the reply is too short
+ * @brief  Decode the reply of the version command.
+ * @note   Sets stlink_v, jtag_v, swim_v, st_vid, stlink_pid and jtag_api of
+ *         @p version; the feature flags are not changed (see stlink_hw_capabilities()).
+ * @param  reply     the reply
+ * @param  len       length of the reply in bytes: at least 6, or 12 for the V3 format
+ * @param  v3_format the reply is the one of STLINK_GET_VERSION_APIV3 (STLINK-V3)
+ * @param  version   receives the decoded version
+ * @retval 0 on success, -1 if the reply is too short
  */
 STLINK_LOCAL
 int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_format,
                                  stlink_version_t *version);
 
 /**
- * Feature flags of an ST-LINK.
- *
- * Combines the hardware generation and the firmware version into STLINK_F_*
- * flags. All firmware thresholds are kept in this function.
- *
- * @param hw     descriptor of the ST-LINK, NULL gives no flags
- * @param jtag_v firmware version of the JTAG/SWD part (stlink_version_t::jtag_v)
- * @return       the STLINK_F_* flags
+ * @brief  Feature flags of an ST-LINK.
+ * @note   Combines the hardware generation and the firmware version into STLINK_F_*
+ *         flags. All firmware thresholds are kept in this function.
+ * @param  hw     descriptor of the ST-LINK, NULL gives no flags
+ * @param  jtag_v firmware version of the JTAG/SWD part (stlink_version_t::jtag_v)
+ * @retval the STLINK_F_* flags
  */
 STLINK_LOCAL
 uint32_t stlink_hw_capabilities(const struct stlink_hw_desc *hw, uint32_t jtag_v);
 
 /**
- * Decode the version reply in stlink_t::q_buf and derive the capabilities.
- *
- * Fills stlink_t::version (including the flags) and stlink_t::max_trace_freq.
- * The format of the reply is selected by stlink_version_t::stlink_v, which the
- * backend sets before reading the version (3 for an STLINK-V3).
- *
- * @param sl device handle, the reply of the version command in stlink_t::q_buf
- * @return   0 on success, -1 if the reply cannot be decoded
+ * @brief  Decode the version reply in stlink_t::q_buf and derive the capabilities.
+ * @note   Fills stlink_t::version (including the flags) and stlink_t::max_trace_freq.
+ *         The format of the reply is selected by stlink_version_t::stlink_v, which the
+ *         backend sets before reading the version (3 for an STLINK-V3).
+ * @param  sl device handle, the reply of the version command in stlink_t::q_buf
+ * @retval 0 on success, -1 if the reply cannot be decoded
  */
 STLINK_LOCAL
 int32_t stlink_hw_parse_version(stlink_t *sl);
@@ -143,7 +135,6 @@ int32_t stlink_hw_parse_version(stlink_t *sl);
  *             receives the STLINK_F_* flags in stlink_t::version and
  *             stlink_t::max_trace_freq
  * @param  slv receives the decoded version (usually &sl->version)
- * @retval None
  * @note   libstlink.so.1 exported this function up to v1.9.0 (without a
  *         declaration in the installed headers); it is kept for binary
  *         compatibility only. The library itself uses stlink_hw_parse_version().

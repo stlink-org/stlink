@@ -15,6 +15,15 @@
 #ifndef HELPER_H
 #define HELPER_H
 
+/* Not needed here: kept for source compatibility, v1.9.0 made the declarations of
+ * <sys/time.h> available through this header. Without STLINK_HAVE_SYS_TIME_H the
+ * replacement of v1.9.0 is used only on MSVC, which has no <sys/time.h>. */
+#if defined(STLINK_HAVE_SYS_TIME_H) || !defined(_MSC_VER)
+#include <sys/time.h>
+#else
+#include <sys_time.h>
+#endif // STLINK_HAVE_SYS_TIME_H || !_MSC_VER
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -43,22 +52,15 @@ uint32_t time_ms(void);
 
 /**
  * @brief  Parse a frequency given on the command line.
- * @ingroup api_util
+ * @deprecated Command line parsing belongs into the application, the library
+ *             has no successor for this function. The stlink tools use a copy
+ *             of their own.
+ * @ingroup api_legacy
  * @param  str decimal number in kHz, optionally followed by "k"/"K" (kHz) or "M" (MHz), e.g. "1800", "4M"
  * @retval the frequency in kHz, or -1 for NULL or an invalid suffix (an empty
  *         string gives 0, negative numbers are passed through)
  */
-STLINK_API
-int32_t stlink_arg_parse_freq(const char *str);
-
-/**
- * @brief  Parse a frequency given on the command line.
- * @deprecated Use stlink_arg_parse_freq().
- * @ingroup api_legacy
- * @param  str decimal number in kHz, optionally followed by "k"/"K" (kHz) or "M" (MHz)
- * @retval the frequency in kHz, or -1 for NULL or an invalid suffix
- */
-STLINK_DEPRECATED("use stlink_arg_parse_freq()")
+STLINK_DEPRECATED("command line parsing belongs into the application")
 STLINK_API
 int32_t arg_parse_freq(const char *str);
 

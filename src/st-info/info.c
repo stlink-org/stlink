@@ -17,14 +17,14 @@
 
 static void usage(void) {
     puts("st-info --version");
-    puts("st-info --probe [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --serial");
-    puts("st-info --flash  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --pagesize  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --sram  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --chipid  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --descr  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
-    puts("st-info --voltage  [--connect-under-reset] [--hot-plug] [--freq=<kHz>]");
+    puts("st-info --probe [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --serial [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --flash  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --pagesize  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --sram  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --chipid  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --descr  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
+    puts("st-info --voltage  [--connect-under-reset] [--hot-plug] [--freq=<kHz>] [--remote=<host[:port]>]");
 }
 
 /**
@@ -52,6 +52,20 @@ static void stlink_print_version(stlink_t *sl) {
 }
 
 /**
+  * @brief  Private Helper Function
+  *         Read the target voltage.
+  * @param  sl Pointer to the stlink context
+  * @retval The voltage in mV, a negative value if it is not supported or cannot be read
+  */
+static int32_t read_voltage(stlink_t *sl) {
+    stlink_version_t version;
+
+    if(stlink_get_version(sl, &version) != 0 || !(version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) { return (-1); }
+
+    return (stlink_target_voltage(sl));
+}
+
+/**
   * @brief  Print the information of an ST-LINK and its target (--probe).
   * @param  sl Pointer to the stlink context, nothing is printed if NULL
   * @retval None
@@ -60,23 +74,19 @@ static void stlink_print_version(stlink_t *sl) {
   */
 static void stlink_print_info(stlink_t *sl) {
     const struct stlink_chipid_params *params = NULL;
-    stlink_version_t version;
     if(!sl) { return; }
 
     printf("  version:    "); stlink_print_version(sl);
     printf("  serial:     %s\n", stlink_get_serial(sl));
     printf("  flash:      %u (pagesize: %u)\n", stlink_get_flash_size(sl), stlink_get_flash_pagesize(sl));
-    printf("  sram:       %u\n", stlink_get_SRAM_size(sl));
-    printf("  chipid:     0x%.3x\n", stlink_get_chip_ID(sl));
+    printf("  sram:       %u\n", stlink_get_sram_size(sl));
+    printf("  chipid:     0x%.3x\n", stlink_get_chip_id(sl));
 
-    params = stlink_chipid_get_params(stlink_get_chip_ID(sl));
+    params = stlink_chipid_get_params(stlink_get_chip_id(sl));
     if(params) { printf("  dev-type:   %s\n", params->dev_type); }
 
     // Print target voltage if supported
-    int32_t voltage_mv = -1;
-    if(stlink_get_version(sl, &version) == 0 && (version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) {
-        voltage_mv = stlink_target_voltage(sl);
-    }
+    int32_t voltage_mv = read_voltage(sl);
     if(voltage_mv >= 0) {
         printf("  voltage:    %d mV\n", voltage_mv);
     } else {
@@ -126,11 +136,15 @@ static int32_t is_info_command(const char *a) {
   *         cannot be read (--voltage)
   * @note   The target description is read with the accessor functions of the
   *         library (stlink_get_serial(), stlink_get_flash_size(), ...).
+  * @note   Once the ST-LINK is open, every command ends at the common exit,
+  *         which leaves the debug mode and closes the handle, also when it
+  *         fails (unknown device type, target voltage not readable).
   */
 static int32_t print_data(int32_t ac, char **av) {
     stlink_t* sl = NULL;
     enum connect_type connect = CONNECT_NORMAL;
     int32_t freq = 0;
+    int32_t ret = 0;
     const char *remote = NULL;
     const char *cmd = NULL;
 
@@ -141,11 +155,11 @@ static int32_t print_data(int32_t ac, char **av) {
         } else if(strcmp(av[i], "--hot-plug") == 0) {
             connect = CONNECT_HOT_PLUG;
         } else if(strcmp(av[i], "--freq") == 0) {
-            if(++i >= ac || (freq = stlink_arg_parse_freq(av[i])) < 0) {
+            if(++i >= ac || (freq = cmdline_parse_freq(av[i])) < 0) {
                 printf("Incorrect argument: --freq\n\n"); usage(); return (-1);
             }
         } else if(strncmp(av[i], "--freq=", 7) == 0) {
-            if((freq = stlink_arg_parse_freq(av[i] + 7)) < 0) {
+            if((freq = cmdline_parse_freq(av[i] + 7)) < 0) {
                 printf("Incorrect argument: %s\n\n", av[i]); usage(); return (-1);
             }
         } else if(strcmp(av[i], "--remote") == 0) {
@@ -169,7 +183,10 @@ static int32_t print_data(int32_t ac, char **av) {
         return (0);
     }
 
+    // stderr: messages about the chip description files as with the other tools, nothing about the ST-LINK
+    stlink_log_set_level(UINFO);
     stlink_init_chipids(NULL);
+    stlink_log_set_level(0);
 
     // probe needs all devices unclaimed (local only; a remote serves one device)
     if(strcmp(cmd, "--probe") == 0 && remote == NULL) {
@@ -178,11 +195,7 @@ static int32_t print_data(int32_t ac, char **av) {
     }
 
     // open first st-link device (or the remote one)
-    if(remote) {
-        sl = stlink_open_remote_str(0, remote, connect, freq);
-    } else {
-        sl = stlink_open_usb(0, connect, NULL, freq);
-    }
+    sl = cmdline_open(0, remote, NULL, connect, freq);
     if(sl == NULL) { return (-1); }
 
     if(strcmp(cmd, "--probe") == 0) {
@@ -194,49 +207,38 @@ static int32_t print_data(int32_t ac, char **av) {
     } else if(strcmp(cmd, "--pagesize") == 0) {
         printf("0x%x\n", stlink_get_flash_pagesize(sl));
     } else if(strcmp(cmd, "--sram") == 0) {
-        printf("0x%x\n", stlink_get_SRAM_size(sl));
+        printf("0x%x\n", stlink_get_sram_size(sl));
     } else if(strcmp(cmd, "--chipid") == 0) {
-        printf("0x%.4x\n", stlink_get_chip_ID(sl));
+        printf("0x%.4x\n", stlink_get_chip_id(sl));
     } else if(strcmp(cmd, "--descr") == 0) {
-        const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink_get_chip_ID(sl));
-        if(params == NULL) { return (-1); }
+        const struct stlink_chipid_params *params = stlink_chipid_get_params(stlink_get_chip_id(sl));
 
-        printf("%s\n", params->dev_type);
-    } else if(strcmp(cmd, "--voltage") == 0) {
-        int32_t voltage_mv = -1;
-        stlink_version_t version;
-        if(stlink_get_version(sl, &version) == 0 && (version.flags & STLINK_F_HAS_TARGET_VOLTAGE)) {
-            voltage_mv = stlink_target_voltage(sl);
+        if(params != NULL) {
+            printf("%s\n", params->dev_type);
+        } else {
+            ret = -1;
         }
+    } else if(strcmp(cmd, "--voltage") == 0) {
+        int32_t voltage_mv = read_voltage(sl);
         if(voltage_mv >= 0) {
             printf("%d\n", voltage_mv);
         } else {
             fprintf(stderr, "Failed to read target voltage\n");
-            if(sl) {
-                stlink_exit_debug_mode(sl);
-                stlink_close(sl);
-            }
-            return (-1);
+            ret = -1;
         }
     }
 
-    if(sl) {
-        stlink_exit_debug_mode(sl);
-        stlink_close(sl);
-    }
+    stlink_exit_debug_mode(sl);
+    stlink_close(sl);
 
-    return (0);
+    return (ret);
 }
 
 int32_t main(int32_t ac, char** av) {
-    int32_t err = -1;
-
     if(ac < 2) {
         usage();
         return (-1);
     }
 
-    err = print_data(ac, av);
-
-    return (err);
+    return (print_data(ac, av));
 }

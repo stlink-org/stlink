@@ -64,10 +64,7 @@ extern "C" {
 /*
  * Version of the remote protocol: the stlink release that last changed it,
  * encoded as (major << 16) | (minor << 8) | patch. Client and server must use
- * the same version. History:
- *   1      first version
- *   1.9.1  STLINK_F_* flags in the handshake derived from the ST-LINK hardware
- *          table (stlink_hw.c): new flags, more flags set
+ * the same version. The first version (v1.9.0) was the plain number 1.
  */
 #define STLINK_REMOTE_PROTOCOL_VERSION_ENCODE(major, minor, patch) \
     (((uint32_t) (major) << 16) | ((uint32_t) (minor) << 8) | (uint32_t) (patch))
@@ -142,7 +139,8 @@ enum stlink_remote_op {
  * the handshake. All high-level logic (chip identification, flash loaders,
  * erase and programming) runs on this side, only the backend operations
  * (stlink_backend_t) are sent over the network. The connection is not
- * encrypted or authenticated.
+ * encrypted or authenticated. On Windows the function initialises Winsock
+ * (WSAStartup()) and releases it (WSACleanup()) when the handle is closed.
  *
  * @param verbose log level, see stlink_open_usb()
  * @param host    host name or IPv4 address of the server
@@ -175,9 +173,10 @@ stlink_t *stlink_open_remote_str(int32_t verbose, const char *hostport,
  *
  * Sends the handshake, then executes the backend requests of the client on the
  * local device @p sl until the client disconnects. Used by st-server.
- * A request for an optional backend function that the backend of @p sl does
- * not implement (NULL in stlink_backend_t, e.g. enter_jtag_mode in the libusb
- * backend) is answered with the result -1.
+ * A request for a backend function that the backend of @p sl does not
+ * implement (NULL in stlink_backend_t, e.g. enter_jtag_mode in the libusb
+ * backend, or any member of a backend of the application) is answered with
+ * the result -1.
  *
  * @param sl        local device, opened with stlink_open_usb()
  * @param client_fd connected socket of the client; not closed by this function

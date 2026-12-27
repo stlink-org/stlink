@@ -1,48 +1,14 @@
 libstlink.so.1 libstlink1 #MINVER#
- calculate_F4_device_sectornum@Base 1.9.1
- calculate_F7_device_sectornum@Base 1.9.1
+#MISSING: 1.6.1# stlink_fwrite_option_bytes_32bit@Base 1.6.0
+#MISSING: 1.7.0# is_bigendian@Base 1.5.0
+#MISSING: 1.8.0# stlink_read_option_bytes_Gx@Base 1.6.1
+#MISSING: 1.8.0# stlink_read_option_control_register_Gx@Base 1.7.0
+#MISSING: 1.9.0# write_buffer_to_sram@Base 1.5.0
  Md5Calculate@Base 1.6.1
  Md5Finalise@Base 1.6.1
  Md5Initialise@Base 1.6.1
  Md5Update@Base 1.6.1
  _parse_version@Base 1.5.0
- stlink_arg_parse_freq@Base 1.9.1
- stlink_clear_error@Base 1.9.1
- stlink_error_string@Base 1.9.1
- stlink_get_chip_flags@Base 1.9.1
- stlink_get_chip_ID@Base 1.9.1
- stlink_get_core_ID@Base 1.9.1
- stlink_get_core_state@Base 1.9.1
- stlink_get_flash_base@Base 1.9.1
- stlink_get_flash_pagesize@Base 1.9.1
- stlink_get_flash_size@Base 1.9.1
- stlink_get_flash_type@Base 1.9.1
- stlink_get_max_trace_frequency@Base 1.9.1
- stlink_get_option_base@Base 1.9.1
- stlink_get_option_size@Base 1.9.1
- stlink_get_OTP_base@Base 1.9.1
- stlink_get_OTP_size@Base 1.9.1
- stlink_get_serial@Base 1.9.1
- stlink_get_SRAM_base@Base 1.9.1
- stlink_get_SRAM_size@Base 1.9.1
- stlink_get_system_memory_base@Base 1.9.1
- stlink_get_system_memory_size@Base 1.9.1
- stlink_get_version@Base 1.9.1
- stlink_init_chipids@Base 1.9.1
- stlink_last_error@Base 1.9.1
- stlink_lib_version@Base 1.9.1
- stlink_list_USB@Base 1.9.1
- stlink_list_USB_free@Base 1.9.1
- stlink_log_message@Base 1.9.1
- stlink_log_vmessage@Base 1.9.1
- stlink_map_file@Base 1.9.1
- stlink_md5_calculate@Base 1.9.1
- stlink_read_mem@Base 1.9.1
- stlink_read_uint16@Base 1.9.1
- stlink_read_uint32@Base 1.9.1
- stlink_set_flash_size@Base 1.9.1
- stlink_set_skip_erased_tail@Base 1.9.1
- stlink_set_verbose@Base 1.9.1
  _stlink_sg_close@Base 1.5.0
  _stlink_sg_core_id@Base 1.5.0
  _stlink_sg_current_mode@Base 1.5.0
@@ -65,10 +31,6 @@ libstlink.so.1 libstlink1 #MINVER#
  _stlink_sg_write_mem32@Base 1.5.0
  _stlink_sg_write_mem8@Base 1.5.0
  _stlink_sg_write_reg@Base 1.5.0
- stlink_trace_configure_DBGMCU@Base 1.9.1
- stlink_trace_configure_port@Base 1.9.1
- stlink_trace_read_prescaler@Base 1.9.1
- stlink_unmap_file@Base 1.9.1
  _stlink_usb_close@Base 1.5.0
  _stlink_usb_core_id@Base 1.5.0
  _stlink_usb_current_mode@Base 1.5.0
@@ -113,7 +75,6 @@ libstlink.so.1 libstlink1 #MINVER#
  dump_a_chip@Base 1.8.0
  get_stm32l0_flash_base@Base 1.8.0
  init_chipids@Base 1.8.0
-#MISSING: 1.7.0# is_bigendian@Base 1.5.0
  is_flash_busy@Base 1.8.0
  lock_flash@Base 1.8.0
  lock_flash_option@Base 1.8.0
@@ -128,6 +89,8 @@ libstlink.so.1 libstlink1 #MINVER#
  send_recv@Base 1.5.0
  send_usb_data_only@Base 1.5.0
  send_usb_mass_storage_command@Base 1.5.0
+ stlink_buf_read_u32@Base 1.9.1
+ stlink_buf_write_u32@Base 1.9.1
  stlink_calculate_pagesize@Base 1.5.0
  stlink_check_address_alignment@Base 1.8.0
  stlink_check_address_range_validity@Base 1.8.0
@@ -136,6 +99,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_checksum_calculate@Base 1.9.1
  stlink_chip_id@Base 1.5.0
  stlink_chipid_get_params@Base 1.5.0
+ stlink_clear_error@Base 1.9.1
  stlink_close@Base 1.5.0
  stlink_clr_hw_bp@Base 1.5.0
  stlink_core_id@Base 1.5.0
@@ -146,6 +110,7 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_erase_flash_mass@Base 1.5.0
  stlink_erase_flash_page@Base 1.5.0
  stlink_erase_flash_section@Base 1.8.0
+ stlink_error_string@Base 1.9.1
  stlink_exe_dir@Base 1.9.0
  stlink_exit_debug_mode@Base 1.5.0
  stlink_exit_dfu_mode@Base 1.5.0
@@ -162,21 +127,49 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_fwrite_finalize@Base 1.8.0
  stlink_fwrite_flash@Base 1.5.0
  stlink_fwrite_option_bytes@Base 1.6.0
-#MISSING: 1.6.1# stlink_fwrite_option_bytes_32bit@Base 1.6.0
  stlink_fwrite_sram@Base 1.5.0
+ stlink_get_chip_flags@Base 1.9.1
+ stlink_get_chip_id@Base 1.9.1
+ stlink_get_core_id@Base 1.9.1
+ stlink_get_core_state@Base 1.9.1
  stlink_get_erased_pattern@Base 1.5.0
+ stlink_get_flash_base@Base 1.9.1
+ stlink_get_flash_pagesize@Base 1.9.1
+ stlink_get_flash_size@Base 1.9.1
+ stlink_get_flash_type@Base 1.9.1
+ stlink_get_max_trace_frequency@Base 1.9.1
+ stlink_get_option_base@Base 1.9.1
+ stlink_get_option_size@Base 1.9.1
+ stlink_get_otp_base@Base 1.9.1
+ stlink_get_otp_size@Base 1.9.1
+ stlink_get_serial@Base 1.9.1
+ stlink_get_sram_base@Base 1.9.1
+ stlink_get_sram_size@Base 1.9.1
+ stlink_get_system_memory_base@Base 1.9.1
+ stlink_get_system_memory_size@Base 1.9.1
+ stlink_get_version@Base 1.9.1
+ stlink_init_chipids@Base 1.9.1
  stlink_is_core_halted@Base 1.5.0
  stlink_is_secure_flash_addr@Base 1.9.1
  stlink_jtag_reset@Base 1.5.0
+ stlink_last_error@Base 1.9.1
+ stlink_lib_version@Base 1.9.1
+ stlink_list_usb@Base 1.9.1
+ stlink_list_usb_free@Base 1.9.1
  stlink_load_device_params@Base 1.5.0
  stlink_log_get_level@Base 1.9.1
+ stlink_log_message@Base 1.9.1
  stlink_log_set_handler@Base 1.9.1
  stlink_log_set_level@Base 1.9.1
+ stlink_log_vmessage@Base 1.9.1
+ stlink_map_file@Base 1.9.1
+ stlink_md5_calculate@Base 1.9.1
  stlink_mwrite_flash@Base 1.5.0
  stlink_mwrite_sram@Base 1.5.0
  stlink_open_remote@Base 1.9.0
  stlink_open_remote_str@Base 1.9.0
  stlink_open_usb@Base 1.5.0
+ stlink_open_usb_at@Base 1.9.1
  stlink_parse_ihex@Base 1.5.0
  stlink_print_data@Base 1.5.0
  stlink_probe_usb@Base 1.5.0
@@ -184,10 +177,11 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_q@Base 1.5.0
  stlink_read_all_regs@Base 1.5.0
  stlink_read_all_unsupported_regs@Base 1.5.0
+ stlink_read_dap_reg@Base 1.9.1
  stlink_read_debug32@Base 1.5.0
  stlink_read_mem32@Base 1.5.0
+ stlink_read_mem@Base 1.9.1
  stlink_read_option_bytes32@Base 1.6.1
-#MISSING: 1.8.0# stlink_read_option_bytes_Gx@Base 1.6.1
  stlink_read_option_bytes_boot_add32@Base 1.7.0
  stlink_read_option_bytes_boot_add_f7@Base 1.7.0
  stlink_read_option_bytes_f2@Base 1.6.0
@@ -199,7 +193,6 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_read_option_control_register1_f7@Base 1.7.0
  stlink_read_option_control_register2_32@Base 1.9.1
  stlink_read_option_control_register32@Base 1.7.0
-#MISSING: 1.8.0# stlink_read_option_control_register_Gx@Base 1.7.0
  stlink_read_option_control_register_f0@Base 1.8.0
  stlink_read_option_control_register_f2@Base 1.7.0
  stlink_read_option_control_register_f4@Base 1.7.0
@@ -214,9 +207,13 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_run@Base 1.5.0
  stlink_run_at@Base 1.5.0
  stlink_serial@Base 1.7.0
+ stlink_set_flash_pagesize@Base 1.9.1
+ stlink_set_flash_size@Base 1.9.1
  stlink_set_hw_bp@Base 1.5.0
  stlink_set_progress_handler@Base 1.9.1
+ stlink_set_skip_erased_tail@Base 1.9.1
  stlink_set_swdclk@Base 1.5.0
+ stlink_set_verbose@Base 1.9.1
  stlink_soft_reset@Base 1.7.0
  stlink_stat@Base 1.5.0
  stlink_status@Base 1.5.0
@@ -225,19 +222,25 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_target_voltage@Base 1.5.0
  stlink_thread_create@Base 1.9.0
  stlink_thread_join@Base 1.9.0
+ stlink_trace_configure_dbgmcu@Base 1.9.1
+ stlink_trace_configure_port@Base 1.9.1
  stlink_trace_disable@Base 1.9.1
  stlink_trace_enable@Base 1.9.1
  stlink_trace_read@Base 1.9.1
+ stlink_trace_read_prescaler@Base 1.9.1
+ stlink_unmap_file@Base 1.9.1
  stlink_v1_open@Base 1.5.0
  stlink_v1_open_inner@Base 1.5.0
  stlink_verify_write_flash@Base 1.5.0
  stlink_version@Base 1.5.0
  stlink_write_buffer_to_sram@Base 1.9.0
+ stlink_write_dap_reg@Base 1.9.1
  stlink_write_debug32@Base 1.5.0
  stlink_write_dreg@Base 1.5.0
  stlink_write_flash@Base 1.5.0
  stlink_write_mem32@Base 1.5.0
  stlink_write_mem8@Base 1.5.0
+ stlink_write_mem@Base 1.9.1
  stlink_write_option_bytes32@Base 1.6.1
  stlink_write_option_bytes@Base 1.6.0
  stlink_write_option_bytes_boot_add32@Base 1.7.0
@@ -246,8 +249,6 @@ libstlink.so.1 libstlink1 #MINVER#
  stlink_write_option_control_register32@Base 1.7.0
  stlink_write_otp@Base 1.8.0
  stlink_write_reg@Base 1.5.0
- stlink_write_uint16@Base 1.9.1
- stlink_write_uint32@Base 1.9.1
  stlink_write_unsupported_reg@Base 1.5.0
  stm32l1_write_half_pages@Base 1.5.0
  time_ms@Base 1.7.0
@@ -258,7 +259,6 @@ libstlink.so.1 libstlink1 #MINVER#
  unlock_flash_option_if@Base 1.8.0
  unmap_file@Base 1.8.0
  wait_flash_busy@Base 1.8.0
-#MISSING: 1.9.0# write_buffer_to_sram@Base 1.5.0
  write_flash_cr_psiz@Base 1.8.0
  write_uint16@Base 1.5.0
  write_uint32@Base 1.5.0

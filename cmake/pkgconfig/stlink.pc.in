@@ -1,4 +1,4 @@
-prefix=@CMAKE_INSTALL_PREFIX@
+prefix=@STLINK_PC_PREFIX@
 includedir=@STLINK_PC_INCLUDEDIR@
 libdir=@STLINK_PC_LIBDIR@
 
@@ -6,5 +6,5 @@ Name: stlink
 Description: @PROJECT_DESCRIPTION@
 Version: @STLINK_SHARED_VERSION@
 Requires.private: libusb-1.0
-Libs: -L${libdir} -lstlink
+Libs: -L${libdir} -lstlink@STLINK_PC_LIBS_PRIVATE_FIELD@
 Cflags: -I${includedir}

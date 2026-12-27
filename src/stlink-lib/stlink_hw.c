@@ -135,8 +135,8 @@ int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_for
         version->stlink_v = reply[0];
         version->swim_v = reply[1];
         version->jtag_v = reply[2];
-        version->st_vid = stlink_read_uint16(reply, 8);
-        version->stlink_pid = stlink_read_uint16(reply, 10);
+        version->st_vid = stlink_buf_read_u16(reply, 8);
+        version->stlink_pid = stlink_buf_read_u16(reply, 10);
         version->jtag_api = STLINK_JTAG_API_V3;
         return (0);
     }
@@ -150,8 +150,8 @@ int32_t stlink_hw_decode_version(const uint8_t *reply, uint32_t len, bool v3_for
     version->stlink_v = (reply[0] & 0xf0) >> 4;
     version->jtag_v = ((reply[0] & 0x0f) << 2) | ((reply[1] & 0xc0) >> 6);
     version->swim_v = reply[1] & 0x3f;
-    version->st_vid = stlink_read_uint16(reply, 2);
-    version->stlink_pid = stlink_read_uint16(reply, 4);
+    version->st_vid = stlink_buf_read_u16(reply, 2);
+    version->stlink_pid = stlink_buf_read_u16(reply, 4);
 
     if(version->stlink_v == 1) {
         version->jtag_api = (version->jtag_v >= STLINK_HW_V1_J_API_V2) ? STLINK_JTAG_API_V2 : STLINK_JTAG_API_V1;

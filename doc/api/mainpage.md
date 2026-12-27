@@ -17,7 +17,7 @@ STM32 targets through them.
 | @ref api_adapter | version, mode, SWD clock and target voltage of the ST-LINK |
 | @ref api_target | connect, identify, halt, run, step and reset the target |
 | @ref api_target_info | target description and options of a handle (accessors of stlink_t) |
-| @ref api_memory | memory and core register access |
+| @ref api_memory | memory, core register and DAP register access |
 | @ref api_flash | erase, program and verify flash and OTP memory |
 | @ref api_sram_file | files, Intel HEX, SRAM download |
 | @ref api_option_bytes | option bytes and option control registers |
@@ -63,10 +63,24 @@ int main(void) {
 }
 ```
 
-Build against the installed library, e.g.
-`cc example.c -I/usr/local/include/stlink $(pkg-config --cflags --libs libusb-1.0) -lstlink`
-(the headers are installed into the `stlink` subdirectory of the include directory, except on
-Windows; `usb.h` needs the libusb headers).
+Build against the installed library with pkg-config (`stlink.pc`; for linking the static library,
+`--static` adds libusb-1.0 and, where the library was linked with them, the thread library and
+librt, on Windows `-static -lssp` and the Winsock libraries wsock32 and ws2_32):
+
+```sh
+cc example.c $(pkg-config --cflags --libs stlink)
+```
+
+or with CMake (package `stlink`, imported targets `stlink::stlink-shared` and
+`stlink::stlink-static`):
+
+```cmake
+find_package(stlink CONFIG REQUIRED)
+target_link_libraries(example PRIVATE stlink::stlink-shared)
+```
+
+Both give the include directory of the installed headers (the `stlink` subdirectory of the
+include directory, except on Windows) and the libusb headers, which `usb.h` needs.
 
 ## Conventions
 
@@ -87,19 +101,21 @@ Windows; `usb.h` needs the libusb headers).
   invalid parameter, file); call stlink_clear_error() before the operation.
   Error codes in the return values themselves are planned for version 2.0.0.
 - **Handles:** a stlink_t handle comes from stlink_open_usb(),
-  stlink_open_remote(), stlink_open_remote_str() or stlink_probe_usb() and is
-  released with stlink_close(). Applications read the target description
+  stlink_open_usb_at(), stlink_open_remote(), stlink_open_remote_str() or
+  stlink_probe_usb() and is released with stlink_close(). Applications read the target description
   (flash base and size, page size, SRAM, chip id, ...) with the functions of
   @ref api_target_info, e.g. stlink_get_flash_size(), and set the verbosity,
-  skipping of trailing erased bytes and the flash size with stlink_set_verbose(),
-  stlink_set_skip_erased_tail() and stlink_set_flash_size(). New code should
+  skipping of trailing erased bytes, the flash size and the flash page size with
+  stlink_set_verbose(), stlink_set_skip_erased_tail(), stlink_set_flash_size()
+  and stlink_set_flash_pagesize(). New code should
   not access the fields of stlink_t directly: this still works for
   compatibility, but a future major version may make stlink_t opaque. Other
   fields must not be changed.
 - **Data buffer:** stlink_read_mem32(), stlink_write_mem32() and
   stlink_write_mem8() transfer their data through stlink_t::q_buf.
-  stlink_read_mem() reads into a buffer of the application and takes any
-  address and length; it overwrites stlink_t::q_buf as well.
+  stlink_read_mem() reads into a buffer of the application,
+  stlink_write_mem() writes from one; both take any address and length and
+  overwrite stlink_t::q_buf as well.
 - **Side effects:** the stlink_mwrite_* and stlink_fwrite_* functions start
   the target at the reset vector of the written image when they are done.
 - **Threads:** a handle must not be used by more than one thread at a time.
@@ -111,8 +127,8 @@ Windows; `usb.h` needs the libusb headers).
   handler for each device (stlink_set_progress_handler()). Exceptions: libusb
   messages on FreeBSD and the deprecated md5_calculate() and stlink_checksum().
 - **Errors on the target:** the USB backend checks whether memory reads and
-  writes succeeded on the target (except with an ST-LINK/V1), see
-  stlink_read_mem32().
+  writes succeeded on the target (except with an ST-LINK/V1) and repeats an
+  access the target answered with WAIT, see stlink_read_mem32().
 
 ## Generating this documentation
 
@@ -124,4 +140,3 @@ cmake --build . --target doc-api
 The HTML pages are written to `doc/api/html` in the build directory.
 `-DSTLINK_API_DOCS_INTERNAL=ON` adds the functions that are not part of the
 public API ("Internal functions"), for working on the library itself.
-Known defects found while documenting are collected on the @ref bug page.

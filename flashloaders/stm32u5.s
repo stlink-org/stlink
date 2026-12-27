@@ -7,7 +7,7 @@
      * Arguments:
      *   r0 - source memory ptr (SRAM staging buffer)
      *   r1 - target memory ptr (flash)
-     *   r2 - count of bytes (padded to a multiple of 8 by the host)
+     *   r2 - count of bytes (padded to a multiple of 16 by the host)
      *   r3 - flash register base (used to check for secure state)
      *
      * The U5 NVM is programmed one 128-bit quad-word (16 bytes) (regular programming) or 8
@@ -131,7 +131,7 @@ program_regular_wait:
     bne exit
 
     # loop while bytes remain
-    subs r2, r2, #8
+    subs r2, r2, #16
     bgt check_burst_possible
 
 exit:

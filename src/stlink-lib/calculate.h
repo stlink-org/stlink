@@ -33,9 +33,10 @@ extern "C" {
 /**
  * @brief  Sector number of a flash address on STM32F2/F4 with the layout of the
  *         2 MiB dual-bank devices.
- * @deprecated Use calculate_F4_device_sectornum(), which takes the flash layout
- *         of the connected device into account. Kept with the signature and the
- *         behaviour of v1.9.0 for binary compatibility.
+ * @deprecated Wrong for devices with another flash layout: the address alone
+ *         does not tell the layout of the device. No longer used by the
+ *         library; kept with the signature and the behaviour of v1.9.0 for
+ *         binary compatibility.
  * @note   Sectors of 16, 64 and 128 KiB; an address from 1 MiB on is taken as
  *         bank 2, starting with sector 12. The result is wrong for devices with
  *         another layout, e.g. the single-bank STM32F413/F423 and devices with
@@ -47,20 +48,23 @@ uint32_t calculate_F4_sectornum(uint32_t flashaddr);
 
 /**
  * @brief  Sector number of a flash address on STM32F2/F4 (sectors of 16, 64 and 128 KiB).
- * @note   Single-bank flash is numbered without a gap from sector 0. With two
+ * @note   Library internal, not exported (new in v1.9.1).
+ *         Single-bank flash is numbered without a gap from sector 0. With two
  *         banks (CHIP_F_HAS_DUAL_BANK set) bank 2 starts at half the flash size
  *         with sector 12, also when bank 1 ends with sector 7 on 1 MiB devices.
  * @param  sl device handle
  * @param  flashaddr address inside the flash
  * @retval sector number
  */
+STLINK_LOCAL
 uint32_t calculate_F4_device_sectornum(stlink_t *sl, uint32_t flashaddr);
 
 /**
  * @brief  Sector number of a flash address on STM32F7 with the single-bank layout.
- * @deprecated Use calculate_F7_device_sectornum(), which also handles the
- *         dual-bank mode of F76x/F77x. Kept with the signature and the
- *         behaviour of v1.9.0 for binary compatibility.
+ * @deprecated Wrong for F76x/F77x in dual-bank mode: the address alone does
+ *         not tell the bank mode of the device. No longer used by the library;
+ *         kept with the signature and the behaviour of v1.9.0 for binary
+ *         compatibility.
  * @note   Sectors of 32, 128 and 256 KiB, numbered 0 to 11.
  * @param  flashaddr address inside the flash
  * @retval sector number
@@ -69,7 +73,8 @@ uint32_t calculate_F7_sectornum(uint32_t flashaddr);
 
 /**
  * @brief  Sector number of a flash address on STM32F7 devices.
- * @note   Single-bank layout: sectors of 32, 128 and 256 KiB, numbered 0 to 11.
+ * @note   Library internal, not exported (new in v1.9.1).
+ *         Single-bank layout: sectors of 32, 128 and 256 KiB, numbered 0 to 11.
  *         F76x/F77x in dual-bank mode (CHIP_F_HAS_DUAL_BANK set): two banks of
  *         half the flash size with sectors of 16, 64 and 128 KiB; bank 2 starts
  *         with sector 12.
@@ -77,6 +82,7 @@ uint32_t calculate_F7_sectornum(uint32_t flashaddr);
  * @param  flashaddr address inside the flash
  * @retval sector number
  */
+STLINK_LOCAL
 uint32_t calculate_F7_device_sectornum(stlink_t *sl, uint32_t flashaddr);
 
 /**
@@ -84,7 +90,8 @@ uint32_t calculate_F7_device_sectornum(stlink_t *sl, uint32_t flashaddr);
  * @param sl        device handle
  * @param flashaddr address in flash
  * @param bank      BANK_1 or BANK_2
- * @return          the sector number within the bank
+ * @return          the sector number within the bank; 0 if stlink_t::flash_pgsz
+ *                  is 0 (logged)
  */
 uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank);
 
@@ -95,18 +102,35 @@ uint32_t calculate_H7_sectornum(stlink_t *sl, uint32_t flashaddr, uint32_t bank)
  *         L4P/L4Q) and DB1M on the L4+ parts with half of it. An L4+ in
  *         single-bank mode has pages of 8 KiB instead of 4 KiB.
  * @param  sl device handle
- * @retval true  the flash is split into two banks of half the flash size
- * @retval false single-bank mode, or a device without a second bank
+ * @param  dual_bank receives true if the flash is split into two banks of half
+ *         the flash size; false in single-bank mode, for a device without a
+ *         second bank and if FLASH_OPTR cannot be read
+ * @retval 0 on success, -1 if FLASH_OPTR cannot be read (logged)
  */
 STLINK_LOCAL
-bool calculate_L4_dualbank(stlink_t *sl);
+int32_t calculate_L4_dualbank(stlink_t *sl, bool *dual_bank);
+
+/**
+ * @brief  Page number of a flash address on STM32L4 and similar devices, taking the
+ *         dual bank configuration (FLASH_OPTR) into account.
+ * @note   Library internal, not exported (new in v1.9.1).
+ * @param  sl device handle
+ * @param  flashaddr address in flash
+ * @param  page receives the page number as expected by FLASH_CR.PNB (incl. the bank bit)
+ * @retval 0 on success, -1 if stlink_t::flash_pgsz is 0 or FLASH_OPTR cannot be read
+ *         (logged); the page number must not be used then
+ */
+STLINK_LOCAL
+int32_t calculate_L4_device_page(stlink_t *sl, uint32_t flashaddr, uint32_t *page);
 
 /**
  * Page number of a flash address on STM32L4 and similar devices, taking the
  * dual bank configuration (FLASH_OPTR) into account.
  * @param sl        device handle
  * @param flashaddr address in flash
- * @return          the page number as expected by FLASH_CR.PNB (incl. the bank bit)
+ * @return          the page number as expected by FLASH_CR.PNB (incl. the bank bit);
+ *                  0 if stlink_t::flash_pgsz is 0 (logged), the page number of
+ *                  single-bank mode if FLASH_OPTR cannot be read (logged)
  */
 uint32_t calculate_L4_page(stlink_t *sl, uint32_t flashaddr);
 

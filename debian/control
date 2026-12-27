@@ -1,6 +1,6 @@
 Source: stlink
 Maintainer: Luca Boccassi <bluca@debian.org>
-Build-Depends: debhelper, debhelper-compat (= 14), pkgconf, systemd-dev, cmake (>= 3.20.0), libusb-1.0-0-dev (>= 1.0.24), libgtk-4-dev (>= 4.6)
+Build-Depends: debhelper, debhelper-compat (= 14), pkgconf, systemd-dev, cmake (>= 3.21.0), libusb-1.0-0-dev (>= 1.0.24), libgtk-4-dev (>= 4.6)
 Standards-Version: 4.7.4
 Section: electronics
 Homepage: https://github.com/stlink-org/stlink
@@ -11,7 +11,7 @@ Package: libstlink-dev
 Section: libdevel
 Architecture: linux-any
 Multi-Arch: same
-Depends: libstlink1 (= ${binary:Version}),
+Depends: libstlink1 (= ${binary:Version}), ${misc:Depends},
 Description: OpenSource ST-Link tools replacement.
  Flashing tools for STMicroelectronics STM32VL and STM32L. The transport layers
  STLINKv1 and STLINKv2 are supported.
@@ -22,6 +22,7 @@ Package: libstlink1
 Section: libs
 Architecture: linux-any
 Multi-Arch: same
+Depends: ${shlibs:Depends}, ${misc:Depends},
 Description: OpenSource ST-Link tools replacement.
  Flashing tools for STMicroelectronics STM32VL and STM32L. The transport layers
  STLINKv1 and STLINKv2 are supported.
@@ -30,7 +31,7 @@ Description: OpenSource ST-Link tools replacement.
 
 Package: stlink-tools
 Architecture: linux-any
-Depends: libstlink1 (= ${binary:Version}),
+Depends: libstlink1 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends},
 Description: OpenSource ST-Link tools replacement.
  Flashing tools for STMicroelectronics STM32VL and STM32L. The transport layers
  STLINKv1 and STLINKv2 are supported.
@@ -40,7 +41,7 @@ Description: OpenSource ST-Link tools replacement.
 
 Package: stlink-gui
 Architecture: linux-any
-Depends: libstlink1 (= ${binary:Version}), stlink-tools (= ${binary:Version}),
+Depends: libstlink1 (= ${binary:Version}), stlink-tools (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends},
 Description: OpenSource ST-Link tools replacement.
  Flashing tools for STMicroelectronics STM32VL and STM32L. The transport layers
  STLINKv1 and STLINKv2 are supported.

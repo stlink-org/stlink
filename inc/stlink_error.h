@@ -51,13 +51,16 @@ enum stlink_error {
     STLINK_ERR_TRANSPORT = 1,   ///< the communication with the ST-LINK (USB transfer) or with st-server (TCP) failed,
                                 ///< or a reply had the wrong length
     STLINK_ERR_TARGET = 2,      ///< the ST-LINK reported an error status: e.g. no target answered, a fault of the
-                                ///< debug or access port, a failed memory access on the target (bus fault)
+                                ///< debug or access port, a failed memory access on the target (bus fault); or
+                                ///< the target did not identify itself (no ARM CPUID, chip id 0)
     STLINK_ERR_TIMEOUT = 3,     ///< the target did not finish in time: reset, flash loader, flash controller
     STLINK_ERR_FLASH = 4,       ///< the flash controller reported an error (error flags in the flash status
                                 ///< register), or the flash loader did not program all data
-    STLINK_ERR_UNSUPPORTED = 5, ///< not supported by the backend or by the ST-LINK firmware
-    STLINK_ERR_PARAM = 6,       ///< invalid parameter: address range outside the flash or OTP area, unaligned
-                                ///< address or length, unknown reset type
+    STLINK_ERR_UNSUPPORTED = 5, ///< not supported by the backend or by the ST-LINK firmware, or a chip id that is
+                                ///< not in the chip database
+    STLINK_ERR_PARAM = 6,       ///< invalid parameter: address range outside the flash, OTP or option byte area,
+                                ///< unaligned address or length, unknown reset type, register index out of range,
+                                ///< buffer too small
     STLINK_ERR_FILE = 7,        ///< a file could not be opened, mapped or written
 };
 
@@ -80,11 +83,19 @@ enum stlink_error {
  * @retval the category of the last error detected on @p sl since it was opened
  *         or since the last stlink_clear_error(); STLINK_ERR_NONE if none was
  *         recorded; STLINK_ERR_PARAM if @p sl is NULL
+ * @note   A handle returned by stlink_open_usb(), stlink_open_usb_at(),
+ *         stlink_probe_usb(), stlink_open_remote(), stlink_open_remote_str()
+ *         or stlink_v1_open() starts with STLINK_ERR_NONE: the failures that
+ *         the open sequence tolerates (e.g. the SWD clock on firmware without
+ *         STLINK_F_HAS_SWD_SET_FREQ, or no target connected) are not kept.
  * @note   Successful calls do not reset the value, and failures the library
  *         tolerates (logged as a warning) record their category as well.
  *         Call stlink_clear_error() before an operation and stlink_last_error()
- *         after it failed. A failure that records no category leaves the
- *         previous value (STLINK_ERR_NONE after stlink_clear_error()).
+ *         after it failed: a failed call records the category of the failure it
+ *         reports, also if it accesses the target afterwards (e.g. the register
+ *         reads for the log after a flash loader timeout). A failure that
+ *         records no category leaves the previous value (STLINK_ERR_NONE after
+ *         stlink_clear_error()).
  * @note   With a handle from stlink_open_remote() the categories detected on
  *         the server side are not transferred: a failed command of the
  *         ST-LINK there is only seen as -1. Failures of the connection itself

@@ -16,19 +16,23 @@ if (NOT WIN32)
     else ()
         message(STATUS "Found GTK4 version: ${GTK4_VERSION}")
 
+        # The install destinations are relative to the installation prefix and so follow
+        # `cmake --install --prefix` and the prefix of the packages. stlink-gui finds the UI file
+        # relative to itself; STLINK_UI_DIR below, the path at configure time, is the second choice.
+
         # Install desktop application entry
         install(FILES stlink-gui.desktop
-                DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/applications)
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
         # Install icons
         install(FILES icons/stlink-gui.svg
-                DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/scalable/apps)
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
         set(GUI_SOURCES gui.c gui.h)
 
         ## stlink-gui
         add_executable(stlink-gui ${GUI_SOURCES})
-        install(FILES stlink-gui.ui DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/${PROJECT_NAME})
+        install(FILES stlink-gui.ui DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME})
 
         target_compile_definitions(stlink-gui PRIVATE
                 STLINK_UI_DIR="${CMAKE_INSTALL_FULL_DATADIR}/${PROJECT_NAME}"

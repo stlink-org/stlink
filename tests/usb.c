@@ -99,17 +99,17 @@ int32_t main(int32_t ac, char** av) {
         // stlink_read_mem32(sl, 0x4001100c, 4);
 
         /* Test 32 bit write */
-        stlink_write_uint32(sl->q_buf, 0x01234567);
+        stlink_buf_write_u32(sl->q_buf, 0x01234567);
         stlink_write_mem32(sl, 0x200000a8, 4);
-        stlink_write_uint32(sl->q_buf, 0x89abcdef);
+        stlink_buf_write_u32(sl->q_buf, 0x89abcdef);
         stlink_write_mem32(sl, 0x200000ac, 4);
         stlink_read_mem32(sl, 0x200000a8, 4);
         stlink_read_mem32(sl, 0x200000ac, 4);
 
         /* Test 8 bit write */
-        stlink_write_uint32(sl->q_buf, 0x01234567);
+        stlink_buf_write_u32(sl->q_buf, 0x01234567);
         stlink_write_mem8(sl, 0x200001a8, 3);
-        stlink_write_uint32(sl->q_buf, 0x89abcdef);
+        stlink_buf_write_u32(sl->q_buf, 0x89abcdef);
         stlink_write_mem8(sl, 0x200001ac, 3);
         stlink_read_mem32(sl, 0x200001a8, 4);
         stlink_read_mem32(sl, 0x200001ac, 4);

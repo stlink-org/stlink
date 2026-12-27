@@ -43,10 +43,6 @@ extern "C" {
  * @return   0 on success, -1 on error
  */
 int32_t stlink_flash_loader_init(stlink_t *sl, flash_loader_t* fl);
-// static int32_t loader_v_dependent_assignment(stlink_t *sl,
-//                                             const uint8_t **loader_code, uint32_t *loader_size,
-//                                             const uint8_t *high_v_loader, uint32_t high_v_loader_size,
-//                                             const uint8_t *low_v_loader, uint32_t low_v_loader_size);
 
 /**
  * Copy the flash loader for the device to the start of the SRAM.
@@ -70,9 +66,6 @@ int32_t stlink_flash_loader_write_to_sram(stlink_t *sl, stm32_addr_t* addr, uint
  */
 int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t target, const uint8_t* buf, uint32_t size);
 
-
-/* === Functions from old header file flashloader.h === */
-
 /**
  * Program STM32L0/L1 flash in half pages, with the flash loader or, if it
  * fails on the first half page, with direct memory writes. Only whole half
@@ -86,8 +79,6 @@ int32_t stlink_flash_loader_run(stlink_t *sl, flash_loader_t* fl, stm32_addr_t t
  * @return         0 on success, -1 on error
  */
 int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len, uint32_t pagesize);
-// static void set_flash_cr_pg(stlink_t *sl, uint32_t bank);
-// static void set_dma_state(stlink_t *sl, flash_loader_t *fl, int32_t bckpRstr);
 
 /** @} */
 /** @endcond */
@@ -100,10 +91,10 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
 /**
  * Prepare the flash for programming.
  *
- * Disables the DMA of the target (except on STM32H5), waits for the flash
+ * Disables the DMA of the target, waits for the flash
  * controller, clears its error flags and unlocks the flash. Depending on the
  * device it halts the core with interrupts masked and loads a flash loader into
- * SRAM (STM32F0/F1/F3, F2/F4/F7, L0/L1, L4, H5, WB0), and sets the controller up
+ * SRAM (STM32F0/F1/F3, F2/F4/F7, L0/L1, L4, L5, H5, U3, U5, WB0), and sets the controller up
  * for programming (e.g. the programming parallelism from the target voltage on
  * STM32F2/F4/F7). On the other devices a running core keeps running: halt it
  * before with stlink_force_debug().
@@ -113,7 +104,8 @@ int32_t stm32l1_write_half_pages(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
  *
  * @param sl device handle
  * @param fl storage for the state of the flash loader, used by the next calls
- * @return   0 on success, -1 on error (e.g. target voltage too low, unknown device)
+ * @return   0 on success, -1 on error (e.g. the flash stays locked, target voltage
+ *           too low, unknown device)
  */
 STLINK_API
 int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
@@ -130,7 +122,8 @@ int32_t stlink_flashloader_start(stlink_t *sl, flash_loader_t *fl);
  * @param base data, @p len bytes; no byte behind it is read
  * @param len  number of bytes; a partial last programming unit of the device
  *             is completed with the erased value (stlink_get_erased_pattern())
- * @return     0 on success, -1 on error
+ * @return     0 on success, -1 on error, also if the page size of the device is
+ *             unknown (stlink_t::flash_pgsz 0)
  */
 STLINK_API
 int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t addr, uint8_t *base, uint32_t len);
@@ -144,7 +137,9 @@ int32_t stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_addr_t 
  *
  * @param sl device handle
  * @param fl state from stlink_flashloader_start()
- * @return   0
+ * @return   0 on success, -1 if the flash of an STM32L0/L1 could not be locked
+ *           again because FLASH_PECR cannot be read (the interrupts and the DMA
+ *           state are restored in every case)
  */
 STLINK_API
 int32_t stlink_flashloader_stop(stlink_t *sl, flash_loader_t *fl);

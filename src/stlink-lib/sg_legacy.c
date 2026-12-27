@@ -12,9 +12,6 @@
   */
 
 
-// TODO: CONTENT AND USE OF THIS SOURCE FILE IS TO BE VERIFIED
-// This file should be split up into new or existing modules
-
 /*
  * Copyright (c) 2010 "Capt'ns Missing Link" Authors. All rights reserved.
  * Use of this source code is governed by a BSD-style
@@ -97,6 +94,7 @@
 
 #include "logging.h"
 #include "read_write.h"
+#include "stlink_error_internal.h"
 #include "usb.h"
 
 
@@ -150,9 +148,9 @@ static int32_t get_usb_mass_storage_status(libusb_device_handle *handle, uint8_t
         return (-1);
     }
 
-    uint32_t rsig = stlink_read_uint32(csw, 0);
-    uint32_t rtag = stlink_read_uint32(csw, 4);
-    /* uint32_t residue = stlink_read_uint32(csw, 8); */
+    uint32_t rsig = stlink_buf_read_u32(csw, 0);
+    uint32_t rtag = stlink_buf_read_u32(csw, 4);
+    /* uint32_t residue = stlink_buf_read_u32(csw, 8); */
 
 #define USB_CSW_SIGNATURE 0x53425355 // 'U' 'S' 'B' 'S' (reversed)
 
@@ -206,14 +204,14 @@ int32_t send_usb_mass_storage_command(libusb_device_handle *handle, uint8_t endp
     int32_t i = 0;
 
     uint8_t c_buf[STLINK_SG_SIZE];
-    // tag is allegedly ignored... TODO - verify
+    // tag is allegedly ignored
     c_buf[i++] = 'U';
     c_buf[i++] = 'S';
     c_buf[i++] = 'B';
     c_buf[i++] = 'C';
-    stlink_write_uint32(&c_buf[i], tag);
+    stlink_buf_write_u32(&c_buf[i], tag);
     uint32_t this_tag = tag++;
-    stlink_write_uint32(&c_buf[i + 4], expected_rx_size);
+    stlink_buf_write_u32(&c_buf[i + 4], expected_rx_size);
     i += 8;
     c_buf[i++] = flags;
     c_buf[i++] = lun;
@@ -360,8 +358,7 @@ int32_t send_usb_data_only(libusb_device_handle *handle, unsigned char endpoint_
 
 int32_t stlink_q(stlink_t *sl) {
     struct stlink_libsg* sg = sl->backend_data;
-    // uint8_t cdb_len = 6;  // FIXME varies!!!
-    uint8_t cdb_len = 10; // FIXME varies!!!
+    uint8_t cdb_len = 10;
     uint8_t lun = 0; // always zero...
     uint32_t tag = send_usb_mass_storage_command(sg->usb_handle, sg->ep_req,
                                                  sg->cdb_cmd_blk, cdb_len, lun,
@@ -425,7 +422,6 @@ int32_t stlink_q(stlink_t *sl) {
     return (0);
 }
 
-// TODO: thinking, cleanup
 void stlink_stat(stlink_t *stl, char *txt) {
     if(stl->q_len <= 0) { return; }
 
@@ -555,7 +551,7 @@ int32_t _stlink_sg_core_id(stlink_t *sl) {
 
     if(ret) { return (ret); }
 
-    sl->core_id = stlink_read_uint32(sl->q_buf, 0);
+    sl->core_id = stlink_buf_read_u32(sl->q_buf, 0);
     return (0);
 }
 
@@ -633,21 +629,19 @@ int32_t _stlink_sg_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
 
     stlink_print_data(sl);
 
-    // TODO: most of this should be re-extracted up....
-
     // 0-3 | 4-7 | ... | 60-63 | 64-67 | 68-71   | 72-75      | 76-79 | 80-83
     // r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
     for(int32_t i = 0; i < 16; i++) {
-        regp->r[i] = stlink_read_uint32(sl->q_buf, 4 * i);
+        regp->r[i] = stlink_buf_read_u32(sl->q_buf, 4 * i);
 
         if(sl->verbose > 1) { DLOG("r%2d = 0x%08x\n", i, regp->r[i]); }
     }
 
-    regp->xpsr = stlink_read_uint32(sl->q_buf, 64);
-    regp->main_sp = stlink_read_uint32(sl->q_buf, 68);
-    regp->process_sp = stlink_read_uint32(sl->q_buf, 72);
-    regp->rw = stlink_read_uint32(sl->q_buf, 76);
-    regp->rw2 = stlink_read_uint32(sl->q_buf, 80);
+    regp->xpsr = stlink_buf_read_u32(sl->q_buf, 64);
+    regp->main_sp = stlink_buf_read_u32(sl->q_buf, 68);
+    regp->process_sp = stlink_buf_read_u32(sl->q_buf, 72);
+    regp->rw = stlink_buf_read_u32(sl->q_buf, 76);
+    regp->rw2 = stlink_buf_read_u32(sl->q_buf, 80);
 
     if(sl->verbose < 2) { return (0); }
 
@@ -660,11 +654,22 @@ int32_t _stlink_sg_read_all_regs(stlink_t *sl, struct stlink_reg *regp) {
     return (0);
 }
 
-// read an arm-core register, the index must be in the range 0..20.
-//  0  |  1  | ... |  15   |  16   |   17    |   18       |  19   |  20
-// r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
-
+/**
+  * @brief  Read one core register (legacy ST-LINK/V1 backend,
+  *         stlink_backend_t::read_reg).
+  * @param  sl    Pointer to the stlink context
+  * @param  r_idx Register index 0..20, see struct stlink_reg
+  * @param  regp  Receives the value in the matching field, unchanged on error
+  * @retval 0 on success, -1 on error or if @p r_idx is out of range (recorded as
+  *         STLINK_ERR_PARAM, see stlink_last_error())
+  */
 int32_t _stlink_sg_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp) {
+    if(r_idx < 0 || r_idx > 20) {
+        ELOG("Register index must be in [0..20]\n");
+        stlink_set_error(sl, STLINK_ERR_PARAM);
+        return (-1);
+    }
+
     struct stlink_libsg *sg = sl->backend_data;
     clear_cdb(sg);
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV1_READREG;
@@ -679,7 +684,7 @@ int32_t _stlink_sg_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp
     // r0  | r1  | ... | r15   | xpsr  | main_sp | process_sp | rw    | rw2
     stlink_print_data(sl);
 
-    uint32_t r = stlink_read_uint32(sl->q_buf, 0);
+    uint32_t r = stlink_buf_read_u32(sl->q_buf, 0);
     DLOG("r_idx (%2d) = 0x%08x\n", r_idx, r);
 
     switch (r_idx) {
@@ -693,10 +698,10 @@ int32_t _stlink_sg_read_reg(stlink_t *sl, int32_t r_idx, struct stlink_reg *regp
         regp->process_sp = r;
         break;
     case 19:
-        regp->rw = r; // XXX ?(primask, basemask etc.)
+        regp->rw = r;
         break;
     case 20:
-        regp->rw2 = r; // XXX ?(primask, basemask etc.)
+        regp->rw2 = r;
         break;
     default:
         regp->r[r_idx] = r;
@@ -716,7 +721,7 @@ int32_t _stlink_sg_write_reg(stlink_t *sl, uint32_t reg, int32_t idx) {
     //   2: reg index
     // 3-6: reg content
     sg->cdb_cmd_blk[2] = idx;
-    stlink_write_uint32(sg->cdb_cmd_blk + 3, reg);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 3, reg);
     sl->q_len = 2;
     sg->q_addr = 0;
 
@@ -727,8 +732,6 @@ int32_t _stlink_sg_write_reg(stlink_t *sl, uint32_t reg, int32_t idx) {
 }
 
 // write a register of the debug module of the core.
-// XXX ?(atomic writes)
-// TODO: test
 void stlink_write_dreg(stlink_t *sl, uint32_t reg, uint32_t addr) {
     struct stlink_libsg *sg = sl->backend_data;
     DLOG("\n*** stlink_write_dreg ***\n");
@@ -736,8 +739,8 @@ void stlink_write_dreg(stlink_t *sl, uint32_t reg, uint32_t addr) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV1_WRITEDEBUGREG;
     // 2-5: address of reg of the debug module
     // 6-9: reg content
-    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
-    stlink_write_uint32(sg->cdb_cmd_blk + 6, reg);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 2, addr);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 6, reg);
     sl->q_len = 2;
     sg->q_addr = addr;
     stlink_q(sl);
@@ -774,7 +777,6 @@ int32_t _stlink_sg_step(stlink_t *sl) {
     return (0);
 }
 
-// TODO: test and make delegate!
 // see Cortex-M3 Technical Reference Manual
 void stlink_set_hw_bp(stlink_t *sl, int32_t fp_nr, uint32_t addr, int32_t fp) {
     DLOG("\n*** stlink_set_hw_bp ***\n");
@@ -785,7 +787,7 @@ void stlink_set_hw_bp(stlink_t *sl, int32_t fp_nr, uint32_t addr, int32_t fp) {
     // 3-6: Address of the breakpoint (LSB)
     // 7: FP_ALL (0x02) / FP_UPPER (0x01) / FP_LOWER (0x00)
     sl->q_buf[2] = fp_nr;
-    stlink_write_uint32(sl->q_buf, addr);
+    stlink_buf_write_u32(sl->q_buf, addr);
     sl->q_buf[7] = fp;
 
     sl->q_len = 2;
@@ -793,7 +795,6 @@ void stlink_set_hw_bp(stlink_t *sl, int32_t fp_nr, uint32_t addr, int32_t fp) {
     stlink_stat(sl, "set flash breakpoint");
 }
 
-// TODO: test and make delegate!
 void stlink_clr_hw_bp(stlink_t *sl, int32_t fp_nr) {
     struct stlink_libsg *sg = sl->backend_data;
     DLOG("\n*** stlink_clr_hw_bp ***\n");
@@ -813,8 +814,8 @@ int32_t _stlink_sg_read_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_READMEM_32BIT;
     // 2-5: addr
     // 6-7: len
-    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
-    stlink_write_uint16(sg->cdb_cmd_blk + 6, len);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 2, addr);
+    stlink_buf_write_u16(sg->cdb_cmd_blk + 6, len);
 
     // data_in 0-0x40-len
     // !!! len _and_ q_len must be max 6k,
@@ -839,8 +840,8 @@ int32_t _stlink_sg_write_mem8(stlink_t *sl, uint32_t addr, uint16_t len) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_WRITEMEM_8BIT;
     // 2-5: addr
     // 6-7: len (>0x40 (64) -> aboard)
-    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
-    stlink_write_uint16(sg->cdb_cmd_blk + 6, len);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 2, addr);
+    stlink_buf_write_u16(sg->cdb_cmd_blk + 6, len);
 
     // this sends the command...
     ret = send_usb_mass_storage_command(sg->usb_handle,
@@ -867,8 +868,8 @@ int32_t _stlink_sg_write_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_WRITEMEM_32BIT;
     // 2-5: addr
     // 6-7: len "unlimited"
-    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
-    stlink_write_uint16(sg->cdb_cmd_blk + 6, len);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 2, addr);
+    stlink_buf_write_u16(sg->cdb_cmd_blk + 6, len);
 
     // this sends the command...
     ret = send_usb_mass_storage_command(sg->usb_handle,
@@ -892,8 +893,8 @@ int32_t _stlink_sg_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
     clear_cdb(sg);
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV2_WRITEDEBUGREG;
     // 2-5: addr
-    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
-    stlink_write_uint32(sg->cdb_cmd_blk + 6, data);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 2, addr);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 6, data);
     sl->q_len = 2;
     return (stlink_q(sl));
 }
@@ -904,12 +905,12 @@ int32_t _stlink_sg_read_debug32(stlink_t *sl, uint32_t addr, uint32_t *data) {
     clear_cdb(sg);
     sg->cdb_cmd_blk[1] = STLINK_DEBUG_APIV2_READDEBUGREG;
     // 2-5: addr
-    stlink_write_uint32(sg->cdb_cmd_blk + 2, addr);
+    stlink_buf_write_u32(sg->cdb_cmd_blk + 2, addr);
     sl->q_len = 8;
 
     if(stlink_q(sl)) { return (-1); }
 
-    *data = stlink_read_uint32(sl->q_buf, 4);
+    *data = stlink_buf_read_u32(sl->q_buf, 4);
     return (0);
 }
 
@@ -930,7 +931,6 @@ int32_t _stlink_sg_exit_debug_mode(stlink_t *stl) {
 // 2) wait 5s until the kernel driver stops reseting the broken device
 // 3) reopen the device
 // 4) the device driver is now ready for a switch to jtag/swd mode
-// TODO thinking, better error handling, wait until the kernel driver stops reseting the plugged-in device
 
 static stlink_backend_t _stlink_sg_backend = {
     _stlink_sg_close,
@@ -989,11 +989,7 @@ static stlink_t* stlink_open(const int32_t verbose) {
         return (NULL);
     }
 
-#if LIBUSB_API_VERSION < 0x01000106
-    libusb_set_debug(slsg->libusb_ctx, ugly_libusb_log_level(verbose));
-#else
     libusb_set_option(slsg->libusb_ctx, LIBUSB_OPTION_LOG_LEVEL, ugly_libusb_log_level(verbose));
-#endif
 
     slsg->usb_handle = libusb_open_device_with_vid_pid(slsg->libusb_ctx, STLINK_USB_VID_ST, STLINK_USB_PID_STLINK);
 
@@ -1100,7 +1096,6 @@ stlink_t* stlink_v1_open_inner(const int32_t verbose) {
     case STLINK_DEV_MASS_MODE:
         return (sl);
     case STLINK_DEV_DEBUG_MODE:
-        // TODO go to mass?
         return (sl);
     default:
         ILOG("Current mode unusable, trying to get back to a useful state...\n");
@@ -1121,6 +1116,14 @@ stlink_t* stlink_v1_open_inner(const int32_t verbose) {
     return (sl);
 }
 
+/**
+  * @brief  Open the first ST-LINK/V1 with the legacy backend and identify the target.
+  * @param  verbose Log level, see stlink_open_usb()
+  * @param  reset   Non-zero to reset the target before loading its parameters
+  * @retval the device handle, NULL if no ST-LINK/V1 was found or it could not be opened
+  * @note   The error category of the returned handle is STLINK_ERR_NONE (see
+  *         stlink_last_error()), as with stlink_open_usb().
+  */
 stlink_t* stlink_v1_open(const int32_t verbose, int32_t reset) {
     stlink_t *sl = stlink_v1_open_inner(verbose);
 
@@ -1134,5 +1137,8 @@ stlink_t* stlink_v1_open(const int32_t verbose, int32_t reset) {
 
     stlink_load_device_params(sl);
     ILOG("Successfully opened a stlink v1 debugger\n");
+
+    // a new handle reports no error, as with stlink_open_usb(), see stlink_last_error()
+    stlink_clear_error(sl);
     return (sl);
 }

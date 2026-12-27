@@ -36,7 +36,6 @@ enum stlink_gui_pages_t {
 
 struct progress_t {
     GtkProgressBar *bar;
-    guint timer;
     gboolean activity_mode;
     gdouble fraction;
 };
@@ -54,7 +53,6 @@ struct _STlinkGUI {
     GtkWindow      *window;
     GtkTreeView    *devmem_treeview;
     GtkTreeView    *filemem_treeview;
-    GtkSpinner     *spinner;
     GtkStatusbar   *statusbar;
     GtkInfoBar     *infobar;
     GtkLabel       *infolabel;
@@ -66,7 +64,6 @@ struct _STlinkGUI {
     GtkLabel       *ram_size_label;
     GtkBox         *devmem_box;
     GtkEntry       *devmem_jmp_entry;
-    GtkBox         *filemem_box;
     GtkEntry       *filemem_jmp_entry;
     GtkButton      *open_button;
     GtkButton      *connect_button;
@@ -78,18 +75,15 @@ struct _STlinkGUI {
 
     /* Flash dialog */
     GtkDialog  *flash_dialog;
-    GtkButton  *flash_dialog_ok;
-    GtkButton  *flash_dialog_cancel;
     GtkEntry   *flash_dialog_entry;
 
     /* Erase dialog */
     GtkDialog  *erase_dialog;
-    GtkButton  *erase_dialog_ok;
-    GtkButton  *erase_dialog_cancel;
 
     struct progress_t progress;
     struct mem_t flash_mem;
     struct mem_t file_mem;
+    guint32 flash_address; /* address entered in the flash dialog, where the file is written */
 
     gchar    *error_message;
     gchar    *filename;
@@ -103,6 +97,5 @@ struct _STlinkGUIClass {
 };
 
 GType stlink_gui_get_type(void);
-int32_t export_to_file(const char*filename, const struct mem_t flash_mem);
 
 #endif // GUI_H
