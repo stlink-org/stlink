@@ -35,8 +35,12 @@ static ssize_t read_stdin(void *buffer, size_t len) {
 
     if(len == 0) { return (0); }
 
+    /* Do not wait for readiness on nonblocking stdin. Let read() return EAGAIN. */
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if(flags == -1) { return (-1); }
+
     while (!gdb_stop_signal) {
-        if(ready > 0) { return (read(STDIN_FILENO, buffer, len)); } // also for hangup and errors
+        if(ready > 0 || (flags & O_NONBLOCK) != 0) { return (read(STDIN_FILENO, buffer, len)); }
         ready = poll(&input, 1, STDIN_POLL_MS);
         if(ready < 0 && errno != EINTR) { return (-1); }
     }
