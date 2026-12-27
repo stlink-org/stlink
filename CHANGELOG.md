@@ -1,8 +1,8 @@
 # stlink Changelog
 
-# v1.9.1
+# v1.9.1-rc1
 
-Release date: 2026-12-31 (RC)
+Release date: 2026-12-27
 
 Please note before updating:
 - `st-util` only accepts local connections now. For GDB on another computer start it with `--bind=0.0.0.0`, in a trusted network only, or use an SSH tunnel.
