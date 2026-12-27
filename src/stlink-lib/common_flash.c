@@ -158,14 +158,17 @@ static const struct flash_ctrl flash_ctrl[STM32_FLASH_TYPE_U3 + 1] = {
     // commands instead of a control register, no lock; "busy" is derived from the interrupt flags
     [STM32_FLASH_TYPE_WB0] =
         {.sr = STM32_FLASH_WB0_IRQRAW, .sr_clr = STM32_FLASH_WB0_IRQRAW, .err_mask = STM32_FLASH_WB0_IRQ_ERR_MASK},
-    // NSSR is read-only, the flags are cleared through NSCCR
+    // NSSR is read-only, the flags are cleared through NSCCR; an operation is only finished when both internal
+    // buffers are empty as well (ST HAL: FLASH_WaitForLastOperation())
     [STM32_FLASH_TYPE_H5] =
         {.cr = STM32_FLASH_H5_NSCR, .sr = STM32_FLASH_H5_NSSR, .sr_clr = STM32_FLASH_H5_NSCCR,
          .keyr = STM32_FLASH_H5_NSKEYR, .optcr = STM32_FLASH_H5_OPTCR, .optkeyr = STM32_FLASH_H5_OPTKEYR,
          .err_mask = STM32_FLASH_H5_NSSR_ERROR_MASK, .wrperr = 1u << STM32_FLASH_H5_NSSR_WRPERR,
          .progerr = 1u << STM32_FLASH_H5_NSSR_PGSERR, .pgaerr = 1u << STM32_FLASH_H5_NSSR_STRBERR,
-         .sr_busy = 1u << STM32_FLASH_H5_NSSR_BSY, .cr_mer = 1u << STM32_FLASH_H5_NSCR_MER,
-         .cr_lock = STM32_FLASH_H5_NSCR_LOCK, .cr_pg = STM32_FLASH_H5_NSCR_PG, .cr_strt = STM32_FLASH_H5_NSCR_STRT,
+         .sr_busy = (1u << STM32_FLASH_H5_NSSR_BSY) | (1u << STM32_FLASH_H5_NSSR_WBNE) |
+                    (1u << STM32_FLASH_H5_NSSR_DBNE),
+         .cr_mer = 1u << STM32_FLASH_H5_NSCR_MER, .cr_lock = STM32_FLASH_H5_NSCR_LOCK,
+         .cr_pg = STM32_FLASH_H5_NSCR_PG, .cr_strt = STM32_FLASH_H5_NSCR_STRT,
          .optcr_lock = STM32_FLASH_H5_OPTCR_OPTLOCK},
     // SR is read-only, the flags are cleared through CCR; a new operation may only start when the controller
     // and both internal buffers are idle (RM0522 single-write sequence)

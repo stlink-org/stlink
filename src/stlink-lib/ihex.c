@@ -66,6 +66,9 @@ static uint8_t stlink_parse_hex(const char *hex) {
     return ((d[0] << 4) | (d[1]));
 }
 
+/** Largest image of stlink_parse_ihex() in bytes; the largest supported flash has 4 MiB */
+#define IHEX_MAX_SIZE (64U * 1024U * 1024U)
+
 /**
   * @brief  Load an Intel HEX file into a contiguous memory image.
   * @param  path           Intel HEX file
@@ -79,8 +82,10 @@ static uint8_t stlink_parse_hex(const char *hex) {
   *         extend the range: at address 0 the end of the range would wrap to
   *         0xffffffff and the size to 0, and the image would be written out of
   *         bounds. For the same reason a record that exceeds the 32 bit address
-  *         space and an image of 4 GiB, whose size does not fit into 32 bit, are
-  *         rejected.
+  *         space is rejected.
+  * @note   An image of more than IHEX_MAX_SIZE is rejected. The gaps are part of the
+  *         image, so a small file with data in the flash and in the option bytes
+  *         took hundreds of megabytes, and a damaged address up to 4 GiB.
   */
 int32_t stlink_parse_ihex(const char *path, uint8_t erased_pattern, uint8_t **mem,
                       uint32_t *size, uint32_t *begin) {
@@ -106,8 +111,9 @@ int32_t stlink_parse_ihex(const char *path, uint8_t erased_pattern, uint8_t **me
                 break;
             }
 
-            if(end - *begin == UINT32_MAX) {
-                ELOG("Data range of 4 GiB is too large\n");
+            if(end - *begin >= IHEX_MAX_SIZE) {
+                ELOG("Data range %#010x to %#010x is too large (more than %u MiB)\n", *begin, end,
+                     IHEX_MAX_SIZE / (1024U * 1024U));
                 res = -1;
                 break;
             }

@@ -260,8 +260,9 @@ install(TARGETS ${STLINK_LIB_STATIC} EXPORT stlinkTargets ARCHIVE DESTINATION ${
 # prefix:
 # - Windows: relative to ${pcfiledir}, the directory pkg-config found the file in, if the file is
 #   installed below the prefix; the binary packages (ZIP) can be unpacked anywhere.
-# - otherwise: the installation prefix of the install step ($<INSTALL_PREFIX> in install(CODE)),
-#   so that it also holds for `cmake --install --prefix`; DESTDIR is not part of it. A relative
+# - otherwise: the installation prefix of the install step (CMAKE_INSTALL_PREFIX of the install
+#   script; $<INSTALL_PREFIX> in install(CODE) needs CMake 3.27), so that it also holds for
+#   `cmake --install --prefix`; DESTDIR is not part of it. A relative
 #   --prefix is made absolute, the root directory is the empty prefix. The file is configured in
 #   two steps: everything but prefix now, prefix at install time. An installation moved as a
 #   whole needs `pkg-config --define-prefix`.
@@ -307,7 +308,7 @@ endif()
 configure_file("${CMAKE_SOURCE_DIR}/cmake/pkgconfig/stlink.pc.in"
                "${CMAKE_BINARY_DIR}/cmake/pkgconfig/stlink.pc.in" @ONLY)
 install(CODE "
-    set(STLINK_PC_PREFIX \"$<INSTALL_PREFIX>\")
+    set(STLINK_PC_PREFIX \"\${CMAKE_INSTALL_PREFIX}\")
     if (NOT STLINK_PC_PREFIX STREQUAL \"\" AND NOT IS_ABSOLUTE \"\${STLINK_PC_PREFIX}\")
         cmake_path(ABSOLUTE_PATH STLINK_PC_PREFIX) # relative to the working directory
     endif()
