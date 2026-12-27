@@ -28,6 +28,9 @@
  *  - monitor commands, R, k, vKill
  *  - Cortex-M7: caches are cleaned before the core runs if memory was written
  *  - end of a connection with and without --multi, exit codes
+ *  - SIGINT and SIGTERM while waiting for GDB, running the core and resuming it after disconnect
+ *  - SIGTERM during flash programming, SIGINT during a semihosting read from stdin
+ *  - GDB closes the connection before st-util sends and repeats a reply (SIGPIPE is ignored)
  *  - --bind: only 127.0.0.1 without it, an invalid address
  *  - malformed packets: error reply, no access to the target
  */
@@ -113,6 +116,10 @@ struct mock_device {
     uint32_t polls;
     uint32_t run_pc;           // program counter when the core was started
     bool running;
+    bool in_run;               // inside mock_run()
+    uint32_t run_delay;        // time in mock_run() in microseconds
+    uint32_t write_delay;      // time in stlink_flashloader_write() in microseconds
+    uint32_t n_overlap;        // calls to mock_run() while another call is in progress
     bool programming;          // between stlink_flashloader_start() and stlink_flashloader_stop()
     // numbers of calls
     uint32_t n_open, n_close, n_connect, n_halt, n_run, n_step, n_reset, n_hard_reset, n_access;
@@ -340,6 +347,15 @@ static int32_t mock_run(stlink_t *sl, enum run_type type) {
     dev->running = true;
     dev->run_pc = dev->regs.r[15];
     dev->polls = 0;
+
+    if(dev->in_run) { dev->n_overlap++; }
+
+    dev->in_run = true;
+
+    if(dev->run_delay) { usleep(dev->run_delay); }
+
+    dev->in_run = false;
+
     return (called(&dev->n_run, FAIL_RUN));
 }
 
@@ -524,6 +540,7 @@ int32_t __wrap_stlink_flashloader_write(stlink_t *sl, flash_loader_t *fl, stm32_
     (void) fl;
 
     if(called(&dev->n_write, FAIL_WRITE)) { return (-1); }
+    if(dev->write_delay) { usleep(dev->write_delay); }
 
     if(mem == NULL || !dev->programming) {
         dev->n_bad_write++;
@@ -634,14 +651,24 @@ static void start_server(const char *option) {
     fflush(stderr);
     server = fork();
 
+    if(server < 0) {
+        perror("fork");
+        exit(EXIT_FAILURE);
+    }
+
     if(server == 0) {
         char *argv[] = { "st-util", "-p", port_str, (char *) option, NULL };
 
         alarm(SECONDS);
+        signal(SIGPIPE, SIG_DFL); // may be ignored by the parent process: st-util has to ignore it itself
+        if(option && !strcmp(option, "--semihosting")) {
+            // Keep the write end open so SYS_READC blocks until a signal interrupts getchar().
+            int input[2];
+            if(pipe(input) < 0 || dup2(input[0], STDIN_FILENO) < 0) { exit(99); }
+        }
+
         exit(freopen("/dev/null", "w", stdout) != NULL ? st_util_main(option != NULL ? 4 : 3, argv) : 99);
     }
-
-    CHECK(server > 0);
 }
 
 /**
@@ -1366,6 +1393,76 @@ static void check_connections(void) {
 
 /**
   * @brief  Private Helper Function
+  *         Check the exit code and that SIGINT and SIGTERM never cause overlapping ST-LINK accesses;
+  *         SIGPIPE does not end st-util.
+  * @retval None
+  * @note   The first pair waits for a GDB packet. The delay in mock_run() lets the test send
+  *         a signal while the server is still resuming the core after a disconnect.
+  */
+static void check_signals(void) {
+    for(uint32_t i = 0; i < 8; i++) { // four states of st-util, SIGINT and SIGTERM
+        start_session("--multi");
+
+        if(i / 2 == 1) { // the core runs after 'c'
+            CHECK(send_packet("c", 1, 0) == '+');
+            for(uint32_t n = 0; n < SECONDS * 100 && !dev->running; n++) { usleep(10000); }
+        } else if(i / 2 == 2) { // access to the ST-LINK after the end of the connection
+            dev->run_delay = 900000; // the signal ends the delay
+            close(gdb);
+            for(uint32_t n = 0; n < SECONDS * 1000 && !dev->in_run; n++) { usleep(1000); }
+            CHECK(dev->in_run);
+        } else if(i / 2 == 3) { // waits for the next connection
+            close(gdb);
+            for(uint32_t n = 0; n < SECONDS * 100 && !dev->running; n++) { usleep(10000); }
+            usleep(50000);
+        }
+
+        CHECK(kill(server, i % 2 == 0 ? SIGINT : SIGTERM) == 0);
+        check_exit(__LINE__, i % 2 == 0 ? 1 : 0);
+        CHECK(dev->running && dev->n_overlap == 0);
+
+        if(i / 2 < 2) { close(gdb); }
+    }
+
+    // Signal during the first of two pages: stop the loader before writing the second page.
+    start_session(NULL);
+    REPLY("vFlashErase:08000400,00000800", "OK");
+    dev->write_delay = 900000;
+    CHECK(send_packet("vFlashDone", 10, 0) == '+');
+    for(uint32_t n = 0; n < SECONDS * 1000 && !dev->n_write; n++) { usleep(1000); }
+    CHECK(dev->n_write == 1 && dev->programming);
+    CHECK(kill(server, SIGTERM) == 0);
+    check_exit(__LINE__, 0);
+    CHECK(dev->n_write == 1 && dev->n_stop == 1 && !dev->programming && dev->running);
+    close(gdb);
+
+    // Signal while the target waits for a character from stdin.
+    start_session("--semihosting");
+    dev->stops[0] = BKPT_ADDR;
+    dev->n_stops = 1;
+    dev->regs.r[0] = 0x07; // SYS_READC
+    CHECK(send_packet("c", 1, 0) == '+');
+    for(uint32_t n = 0; n < SECONDS * 100 && dev->n_stops; n++) { usleep(10000); }
+    usleep(50000); // let the server read the instruction and enter getchar()
+    CHECK(!dev->running && dev->regs.r[15] == BKPT_ADDR);
+    CHECK(kill(server, SIGINT) == 0);
+    check_exit(__LINE__, 1);
+    CHECK(dev->running); // the call has ended, the core runs again
+    close(gdb);
+
+    /* GDB sends 16 rejects ('-') in advance and closes the connection while st-util programs a page. The first
+     * copy of the reply is answered with a TCP reset, sending the next one must not end st-util by SIGPIPE. */
+    start_session(NULL);
+    REPLY("vFlashErase:08000400,00000400", "OK");
+    dev->write_delay = 900000;
+    CHECK(send_packet("vFlashDone", 10, 0) == '+');
+    for(uint32_t n = 0; n < SECONDS * 1000 && !dev->n_write; n++) { usleep(1000); }
+    CHECK(dev->n_write == 1 && send(gdb, "----------------", 16, MSG_NOSIGNAL) == 16);
+    end_session(__LINE__);
+}
+
+/**
+  * @brief  Private Helper Function
   *         Address the GDB server listens on: 127.0.0.1, or the one of --bind.
   * @retval None
   * @note   127.0.0.2 is another address of the loopback interface on Linux. The
@@ -1449,6 +1546,7 @@ int main(void) {
     check_monitor_commands();
     check_cache();
     check_connections();
+    check_signals();
     check_bind();
 
     return (test_result("test-gdb-server", stdout));
