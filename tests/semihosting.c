@@ -37,6 +37,9 @@
 #include <logging.h>
 #include <read_write.h>
 
+#if !defined(_WIN32)
+#include "gdb-remote.h"
+#endif
 #include "semihosting.h"
 #include "test_util.h"
 
@@ -55,6 +58,11 @@
 
 
 /* === Variables === */
+
+#if !defined(_WIN32)
+/** Stop request read by semihosting.c; st-util defines it in gdb-remote.c, which is not part of this test. */
+volatile sig_atomic_t gdb_stop_signal = 0;
+#endif
 
 static uint8_t ram[RAM_SIZE];
 
