@@ -37,6 +37,9 @@
 #include <logging.h>
 #include <read_write.h>
 
+#if !defined(_WIN32)
+#include "gdb-remote.h"
+#endif
 #include "semihosting.h"
 #include "test_util.h"
 
@@ -55,6 +58,11 @@
 
 
 /* === Variables === */
+
+#if !defined(_WIN32)
+/** Stop request read by semihosting.c; st-util defines it in gdb-remote.c, which is not part of this test. */
+volatile sig_atomic_t gdb_stop_signal = 0;
+#endif
 
 static uint8_t ram[RAM_SIZE];
 
@@ -284,6 +292,72 @@ static void check_name_length(stlink_t *sl) {
     CHECK(do_semihosting(sl, SEMIHOST_SYS_REMOVE, ARGS, &ret) == -1 && ret == (uint32_t)-1);
 }
 
+#if !defined(_WIN32)
+static int32_t mock_write_stdin(stlink_t *sl, uint32_t addr, uint16_t len) {
+    if(addr < RAM_BASE || (uint64_t)addr + len > (uint64_t)RAM_BASE + RAM_SIZE) { return (-1); }
+    memcpy(&ram[addr - RAM_BASE], sl->q_buf, len);
+    return (0);
+}
+
+static void check_stdin(stlink_t *sl) {
+    int input[2];
+    int original = dup(STDIN_FILENO);
+    if(pipe(input) == -1) {
+        CHECK(false);
+        if(original != -1) { close(original); }
+        return;
+    }
+    if(input[0] != STDIN_FILENO) {
+        if(dup2(input[0], STDIN_FILENO) == -1) {
+            CHECK(false);
+            close(input[0]);
+            close(input[1]);
+            if(original != -1) { close(original); }
+            return;
+        }
+        close(input[0]);
+    }
+
+    /* The write end stays open. Bound the test if a regression blocks on stdin. */
+    alarm(5);
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    CHECK(flags != -1);
+    CHECK(fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) == 0);
+    CHECK(sys_call(sl, SEMIHOST_SYS_READ, STDIN_FILENO, BUFFER, 1) == 1);
+    CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == EAGAIN);
+    CHECK(sys_call(sl, SEMIHOST_SYS_READC, 0, 0, 0) == (uint8_t)EOF);
+    CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == EAGAIN);
+    CHECK(fcntl(STDIN_FILENO, F_SETFL, flags) == 0);
+
+    /* A pending stop must leave the byte for the next request. */
+    CHECK(write(input[1], "A", 1) == 1);
+    gdb_stop_signal = SIGINT;
+    CHECK(sys_call(sl, SEMIHOST_SYS_READC, 0, 0, 0) == (uint8_t)EOF);
+    CHECK(sys_call(sl, SEMIHOST_SYS_ERRNO, 0, 0, 0) == EINTR);
+    gdb_stop_signal = 0;
+    CHECK(sys_call(sl, SEMIHOST_SYS_READ, STDIN_FILENO, BUFFER, 0) == 0);
+    CHECK(write(input[1], "bc", 2) == 2);
+    close(input[1]);
+
+    /* Mix READC and READ on the same pipe, then check EOF. */
+    CHECK(sys_call(sl, SEMIHOST_SYS_READC, 0, 0, 0) == 'A');
+    ram[BUFFER - RAM_BASE + 2] = 0x55;
+    CHECK(sys_call(sl, SEMIHOST_SYS_READ, STDIN_FILENO, BUFFER, 4) == 2);
+    CHECK(memcmp(&ram[BUFFER - RAM_BASE], "bc", 2) == 0);
+    CHECK(ram[BUFFER - RAM_BASE + 2] == 0x55);
+    CHECK(sys_call(sl, SEMIHOST_SYS_READ, STDIN_FILENO, BUFFER, 4) == 4);
+    CHECK(sys_call(sl, SEMIHOST_SYS_READC, 0, 0, 0) == (uint8_t)EOF);
+
+    alarm(0);
+    if(original != -1) {
+        CHECK(dup2(original, STDIN_FILENO) == STDIN_FILENO);
+        close(original);
+    } else {
+        close(STDIN_FILENO);
+    }
+}
+#endif
+
 /**
   * @brief  Run the checks.
   * @param  None
@@ -308,6 +382,11 @@ int32_t main(void) {
     check_name_length(sl);
     check_names(sl);
     check_handles(sl);
+#if !defined(_WIN32)
+    backend.write_mem8 = mock_write_stdin;
+    backend.write_mem32 = mock_write_stdin;
+    check_stdin(sl);
+#endif
 
     free(sl);
 

@@ -263,7 +263,7 @@ int32_t main(int32_t argc, char** argv) {
     memset(&sa, 0, sizeof(sa));
     sigemptyset(&sa.sa_mask);
     sa.sa_handler = request_stop;
-    /* Interrupt a semihosting read from stdin. With --remote, restart an interrupted
+    /* Do not restart an interrupted system call. With --remote, restart an interrupted
      * recv() so the exchange with st-server stays in sync. */
     sa.sa_flags = (state.remote != NULL) ? SA_RESTART : 0;
     if(sigaction(SIGINT, &sa, NULL) || sigaction(SIGTERM, &sa, NULL)) {

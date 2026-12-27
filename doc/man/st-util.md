@@ -77,7 +77,7 @@ flash loader. This step is skipped with \--no-reset and \--connect-under-reset.
 On Unix, *SIGINT* (Ctrl+C) and *SIGTERM* ask *st-util* to shut down.
 It lets the current ST-LINK access finish, tries to resume the core and
 closes the ST-LINK. It exits with status 1 for *SIGINT* and 0 for *SIGTERM*.
-With \--remote, a blocking read may delay shutdown until data arrives.
+With \--remote, shutdown may be delayed until st-server replies.
 *SIGPIPE* is ignored: if GDB closes the connection during a reply, *st-util*
 handles it like any other disconnect. It tries to resume the core, then waits
 for the next connection with \--multi or in extended mode, or else closes the

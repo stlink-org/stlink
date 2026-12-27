@@ -58,7 +58,9 @@
 #include <common_flash.h>
 #include <flash_loader.h>
 #include <logging.h>
+#include <read_write.h>
 
+#include "semihosting.h"
 #include "test_util.h"
 
 
@@ -113,6 +115,7 @@ struct mock_device {
     uint32_t fail;             // FAIL_...
     uint32_t stops[2];         // addresses at which the running core halts, one after another
     uint32_t n_stops;
+    bool interrupt_read;       // send SIGINT while fetching the arguments of SYS_READ
     uint32_t polls;
     uint32_t run_pc;           // program counter when the core was started
     bool running;
@@ -136,6 +139,7 @@ static pid_t server;     // process of st-util
 static int gdb;          // socket of the client
 static uint16_t port;    // TCP port of st-util
 static int reserved;     // socket that keeps the port from other processes until st-util has ended
+static int input_fd = -1; // write end of the pipe to the stdin of st-util (--semihosting), -1 otherwise
 static char reply[2 * FL_SIZE + 16];
 
 
@@ -199,6 +203,11 @@ static int32_t mock_read_mem32(stlink_t *sl, uint32_t addr, uint16_t len) {
 
     memcpy(sl->q_buf, mem, len);
     sl->q_len = len;
+    if(dev->interrupt_read && addr == SR_BASE) {
+        dev->interrupt_read = false;
+        raise(SIGINT); // after the check in semihosting_call(), before the host read
+    }
+
     return (0);
 }
 
@@ -638,6 +647,8 @@ static void start_server(const char *option) {
     struct sockaddr_in addr = { .sin_family = AF_INET };
     socklen_t len = sizeof(addr);
     char port_str[8];
+    int input[2];
+    const bool semihosting = option && !strcmp(option, "--semihosting");
     const int reuse = !(dev->fail & FAIL_PORT); // st-util sets SO_REUSEADDR as well: it can use the port, too
 
     reserved = socket(AF_INET, SOCK_STREAM, 0);
@@ -647,6 +658,11 @@ static void start_server(const char *option) {
     port = ntohs(addr.sin_port);
 
     snprintf(port_str, sizeof(port_str), "%u", port);
+    if(semihosting && pipe(input) < 0) {
+        perror("pipe");
+        exit(EXIT_FAILURE);
+    }
+
     fflush(stdout);
     fflush(stderr);
     server = fork();
@@ -661,13 +677,18 @@ static void start_server(const char *option) {
 
         alarm(SECONDS);
         signal(SIGPIPE, SIG_DFL); // may be ignored by the parent process: st-util has to ignore it itself
-        if(option && !strcmp(option, "--semihosting")) {
-            // Keep the write end open so SYS_READC blocks until a signal interrupts getchar().
-            int input[2];
-            if(pipe(input) < 0 || dup2(input[0], STDIN_FILENO) < 0) { exit(99); }
+        if(semihosting) {
+            close(input[1]);
+            if(dup2(input[0], STDIN_FILENO) < 0) { exit(99); }
+            if(input[0] != STDIN_FILENO) { close(input[0]); }
         }
 
         exit(freopen("/dev/null", "w", stdout) != NULL ? st_util_main(option != NULL ? 4 : 3, argv) : 99);
+    }
+
+    if(semihosting) {
+        close(input[0]);
+        input_fd = input[1];
     }
 }
 
@@ -683,6 +704,10 @@ static void check_exit(int32_t line, int32_t exit_code) {
 
     waitpid(server, &status, 0);
     close(reserved);
+    if(input_fd >= 0) {
+        close(input_fd);
+        input_fd = -1;
+    }
 
     if(!WIFEXITED(status) || WEXITSTATUS(status) != exit_code || dev->n_open != dev->n_close) {
         fprintf(stderr, "FAILED line %d: st-util ended with status 0x%x, opened %u, closed %u\n",
@@ -1436,19 +1461,45 @@ static void check_signals(void) {
     CHECK(dev->n_write == 1 && dev->n_stop == 1 && !dev->programming && dev->running);
     close(gdb);
 
-    // Signal while the target waits for a character from stdin.
+    // Signal while waiting on an empty pipe, then just before SYS_READ with a byte already available.
+    for(uint32_t i = 0; i < 3; i++) {
+        start_session("--semihosting");
+        dev->stops[0] = BKPT_ADDR;
+        dev->n_stops = 1;
+        dev->regs.r[0] = i == 0 ? SEMIHOST_SYS_READC : SEMIHOST_SYS_READ;
+        dev->regs.r[1] = SR_BASE;
+        stlink_buf_write_u32(dev->sram, STDIN_FILENO);
+        stlink_buf_write_u32(dev->sram + 4, SR_BASE + 12);
+        stlink_buf_write_u32(dev->sram + 8, 1);
+        if(i == 2) {
+            dev->interrupt_read = true;
+            CHECK(write(input_fd, "X", 1) == 1); // a read that misses the signal would succeed
+        }
+
+        CHECK(send_packet("c", 1, 0) == '+');
+        if(i != 2) {
+            for(uint32_t n = 0; n < SECONDS * 100 && dev->n_stops; n++) { usleep(10000); }
+            usleep(500000); // allow time to enter the wait for stdin
+            CHECK(!dev->running && dev->regs.r[15] == BKPT_ADDR);
+            CHECK(kill(server, SIGINT) == 0);
+        }
+
+        check_exit(__LINE__, 1);
+        CHECK(dev->running && dev->regs.r[15] == BKPT_ADDR + 2);
+        CHECK(dev->regs.r[0] == (i == 0 ? (uint8_t) EOF : 1));
+        close(gdb);
+    }
+
+    // A character on the pipe reaches R0 and the core continues to the next stop.
     start_session("--semihosting");
     dev->stops[0] = BKPT_ADDR;
-    dev->n_stops = 1;
-    dev->regs.r[0] = 0x07; // SYS_READC
-    CHECK(send_packet("c", 1, 0) == '+');
-    for(uint32_t n = 0; n < SECONDS * 100 && dev->n_stops; n++) { usleep(10000); }
-    usleep(50000); // let the server read the instruction and enter getchar()
-    CHECK(!dev->running && dev->regs.r[15] == BKPT_ADDR);
-    CHECK(kill(server, SIGINT) == 0);
-    check_exit(__LINE__, 1);
-    CHECK(dev->running); // the call has ended, the core runs again
-    close(gdb);
+    dev->stops[1] = STOP_ADDR;
+    dev->n_stops = 2;
+    dev->regs.r[0] = SEMIHOST_SYS_READC;
+    CHECK(write(input_fd, "A", 1) == 1);
+    REPLY("c", "S05");
+    CHECK(dev->regs.r[0] == 'A' && dev->regs.r[15] == STOP_ADDR);
+    end_session(__LINE__);
 
     /* GDB sends 16 rejects ('-') in advance and closes the connection while st-util programs a page. The first
      * copy of the reply is answered with a TCP reset, sending the next one must not end st-util by SIGPIPE. */
