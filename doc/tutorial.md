@@ -163,15 +163,15 @@ In the first two cases `st-info --probe` displays `chipid: 0x000`. The following
 
 ### d) Understanding hardware and software reset functionality for `st-flash` and reset-related device recovery
 
-Typically a reset signal is sent via the reset pin `NRST`. Unless `--hot-plug` or `--connect-under-reset` is given, `st-flash` resets the target once through `NRST` while connecting. The commands then result in the following behaviour:
+Typically a reset signal is sent via the reset pin `NRST`. `st-flash` connects without a reset, so the reset signals on the `NRST` line depend on the command:
 
-- `st-flash write` to the flash or the SRAM: no further reset signal on the `NRST` line (one in total); the core is reset by software and halted before writing (not with `--hot-plug` or `--connect-under-reset`). With the `--reset` option a second reset signal follows after writing (two in total).
-- `st-flash write` to the OTP area or of a file into the option bytes: a second reset signal follows after writing (two in total), as the written data holds no firmware to start. The `--reset` option adds no further reset.
-- `st-flash erase`: a second reset signal follows after erasing (two in total). The `--reset` option adds no further reset.
-- `st-flash reset`: a second reset signal (two in total). The `--reset` option adds no further reset.
-- `st-flash read`: no further reset signal (one in total), a second one with the `--reset` option.
+- `st-flash write` to the flash or the SRAM: no reset signal; the core is reset by software and halted before writing (not with `--hot-plug` or `--connect-under-reset`). With the `--reset` option one reset signal follows after writing.
+- `st-flash write` to the OTP area or of a file into the option bytes: one reset signal after writing, as the written data holds no firmware to start. The `--reset` option adds no further reset.
+- `st-flash erase`: one reset signal after erasing. The `--reset` option adds no further reset.
+- `st-flash reset`: one reset signal. The `--reset` option adds no further reset.
+- `st-flash read`: no reset signal, one after reading with the `--reset` option.
 
-With `--hot-plug` the reset signal while connecting is omitted, with `--connect-under-reset` the `NRST` line is held low while connecting instead.
+With `--connect-under-reset` the `NRST` line is additionally held low while connecting. `--hot-plug` only omits the software reset before writing.
 
 Depending on the used programmer the hardware reset line is not always connected.
 This is especially the case for low-cost STLINK/V2 clone programmers.
