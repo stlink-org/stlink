@@ -56,6 +56,9 @@
  *    FLASH_OPTSR_CUR cannot be read
  *  - stlink_write_otp(): the programming is ended after a failed write
  *  - stlink_mwrite_sram(): SRAM that does not read back as written is an error
+ *  - start of a written image: stack pointer and program counter from its
+ *    vector table, Thread mode, main stack and no masked interrupts, whatever
+ *    state the core was in (after an erase, in an exception, running)
  *  - option bytes of STM32WB/WL and L5: after a flash error of a word the
  *    programming is not started and the error is returned
  *  - STM32H7: a failed block write ends stlink_flashloader_write()
@@ -145,6 +148,7 @@
 #define CPUID_CM4   0x410fc241U
 #define DHCSR_KEY   0xa05f0000U
 #define AIRCR_KEY   0x05fa0000U
+#define XPSR_IPSR   0x1ffU        // exception number in xPSR
 #define ERASED      0xa5U         // SRAM content before a test
 
 #define GUARD_SECONDS 30          // a check that takes longer is taken as an endless loop
@@ -163,6 +167,8 @@ struct mock_target {
     uint8_t otp[OTP_SIZE];
     uint8_t otp_prog[OTP_SIZE];    ///< 1: byte programmed by the flash loader
     uint32_t regs[21];             ///< core registers
+    uint8_t special[4];            ///< CONTROL, FAULTMASK, BASEPRI, PRIMASK
+    uint32_t bad_core_writes;      ///< writes of core registers or VECTCLRACTIVE while the core runs
     bool halted;                   ///< core in Debug state
     bool c_halt;                   ///< DHCSR.C_HALT
     bool c_debugen;                ///< DHCSR.C_DEBUGEN
@@ -336,9 +342,15 @@ static uint8_t *mock_map(uint32_t addr, uint32_t len) {
   * @note   With DEMCR.VC_CORERESET and C_DEBUGEN set the core halts at the
   *         reset vector (vector catch, DFSR.VCATCH). With C_HALT and C_DEBUGEN
   *         set it halts only if mt.halt_persists is set.
+  * @note   MSP and PC are loaded from the vector table at the start of the
+  *         flash, so an erased flash gives the MSP 0xfffffffc.
   */
 static void mock_reset(void) {
     mt.reset_st = true;
+    mt.regs[15] = stlink_buf_read_u32(mt.flash, 4) & ~1U;
+    mt.regs[16] = 1U << 24;
+    mt.regs[17] = stlink_buf_read_u32(mt.flash, 0) & ~3U;
+    memset(mt.special, 0, sizeof(mt.special));
 
     if(mt.c_debugen && (mt.demcr & STM32_REG_CM3_DEMCR_VC_CORERESET)) {
         mt.halted = true;
@@ -453,6 +465,14 @@ static int32_t mock_write_debug32(stlink_t *sl, uint32_t addr, uint32_t data) {
         mt.dfsr &= ~data;
     } else if(addr == STM32_REG_AIRCR) {
         if((data & 0xffff0000U) == AIRCR_KEY && (data & STM32_REG_AIRCR_SYSRESETREQ)) { mock_reset(); }
+
+        if((data & 0xffff0000U) == AIRCR_KEY && (data & STM32_REG_AIRCR_VECTCLRACTIVE)) {
+            if(mt.halted) {
+                mt.regs[16] &= ~XPSR_IPSR; // no active exception, Thread mode
+            } else {
+                mt.bad_core_writes++;
+            }
+        }
     } else if(addr == REG_L4_CR) {
         if(data & mt.stop_cr) {
             mt.stop_cr = 0;
@@ -571,6 +591,9 @@ static int32_t mock_read_reg(stlink_t *sl, int32_t idx, struct stlink_reg *regp)
   * @param  idx Register index
   * @retval 0 on success, -1 for an injected failure (mt.fail_write_reg), the
   *         register keeps its value then
+  * @note   A write while the core runs has no effect and is counted. The
+  *         exception number in xPSR is only changed by VECTCLRACTIVE and a
+  *         reset, so that no check relies on writing it.
   */
 static int32_t mock_write_reg(stlink_t *sl, uint32_t val, int32_t idx) {
     if(idx == mt.fail_write_reg) {
@@ -578,8 +601,41 @@ static int32_t mock_write_reg(stlink_t *sl, uint32_t val, int32_t idx) {
         return (-1);
     }
 
+    if(!mt.halted) {
+        mt.bad_core_writes++;
+        return (0);
+    }
+
+    if(idx == 16) { val = (val & ~XPSR_IPSR) | (mt.regs[16] & XPSR_IPSR); }
+
     if(idx >= 0 && idx < 21) { mt.regs[idx] = val; }
 
+    return (0);
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Mock of stlink_backend_t::write_unsupported_reg: CONTROL, FAULTMASK,
+  *         BASEPRI and PRIMASK.
+  * @param  sl    Pointer to the stlink context
+  * @param  val   Value in bits 31..24
+  * @param  r_idx Register index 0x1C..0x1F
+  * @param  regp  Not used
+  * @retval 0 on success, -1 for another register
+  * @note   A write while the core runs has no effect and is counted.
+  */
+static int32_t mock_write_unsupported_reg(stlink_t *sl, uint32_t val, int32_t r_idx, struct stlink_reg *regp) {
+    (void) sl;
+    (void) regp;
+
+    if(r_idx < 0x1C || r_idx > 0x1F) { return (-1); }
+
+    if(!mt.halted) {
+        mt.bad_core_writes++;
+        return (0);
+    }
+
+    mt.special[r_idx - 0x1C] = (uint8_t) (val >> 24);
     return (0);
 }
 
@@ -2593,6 +2649,124 @@ static void check_mwrite_sram_verify(void) {
 
 /**
   * @brief  Private Helper Function
+  *         Start of a written image: MSP and PC from its vector table, Thread
+  *         mode with the main stack and no masked interrupt.
+  * @retval None
+  * @note   st-flash runs after st-flash erase, which leaves the core in
+  *         HardFault with the MSP 0xffffffd8. Only the PC was set, so the image
+  *         started with the MSP of the erased flash or, without a reset before
+  *         the write, in HardFault.
+  * @note   The functions of the library are also called with a running core (as
+  *         stlink-gui does) and with a core halted in an interrupt of a firmware
+  *         that uses the process stack and masks interrupts. No core register
+  *         is written while the core runs.
+  */
+static void check_image_start(void) {
+    static const char *const options[] = {"", "--hot-plug ", "--connect-under-reset "};
+    static const uint8_t none[sizeof(mt.special)] = {0};
+    const uint32_t sram_addr = SR_BASE + 0x1000;
+    uint8_t data[64] = {0};
+    char args[256];
+
+    stlink_buf_write_u32(data, 0x20000450U);
+    stlink_buf_write_u32(data + 4, 0x08001019U);
+    write_file(tmp_path("start.bin"), data, sizeof(data));
+
+    for(uint32_t i = 0; i < 2 * sizeof(options) / sizeof(options[0]); i++) {
+        const uint32_t addr = (i % 2) ? sram_addr : FL_BASE;
+        int32_t failures_before = failures;
+
+        mock_setup();
+        CHECK(run_st_flash("erase") == 0);
+        CHECK(mt.regs[17] == 0xfffffffcU); // the erased flash
+        mt.regs[16] = (1U << 24) | 3;      // HardFault, 8 words stacked
+        mt.regs[17] = 0xffffffd8U;
+        snprintf(args, sizeof(args), "%swrite %s 0x%08x", options[i / 2], tmp_path("start.bin"), addr);
+        CHECK(run_st_flash(args) == 0);
+        CHECK(!mt.halted);
+        CHECK(mt.regs[15] == 0x08001019U);
+        CHECK(mt.regs[16] == 1U << 24);
+        CHECK(mt.regs[17] == 0x20000450U);
+        CHECK(mt.bad_core_writes == 0);
+
+        if(failures != failures_before) { fprintf(stderr, "  st-flash %s\n", args); }
+    }
+
+    for(uint32_t i = 0; i < 4; i++) {
+        const bool in_sram = (i % 2) != 0;
+        const bool running = (i / 2) != 0;
+        int32_t failures_before = failures;
+        stlink_t *sl;
+
+        mock_setup();
+        sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        if(!running) { mock_force_debug(sl); }
+
+        // without the flash loader, whose registers can only be written while the core is halted
+        sl->flash_type = STM32_FLASH_TYPE_G0;
+        sl->chip_id = STM32_CHIPID_G0_CAT1;
+        mt.regs[16] = 0x0600fc00U | (16 + 5); // IT/ICI bits, interrupt 5, no Thumb bit
+        mt.regs[17] = SR_BASE + 0x40;
+        memset(mt.special, 1, sizeof(mt.special));
+        mt.special[0] = 3; // process stack, unprivileged
+
+        CHECK((in_sram ? stlink_mwrite_sram(sl, data, sizeof(data), sram_addr)
+                       : stlink_mwrite_flash(sl, data, sizeof(data), FL_BASE, NO_ERASE)) == 0);
+        CHECK(!mt.halted);
+        CHECK(mt.regs[15] == 0x08001019U);
+        CHECK(mt.regs[16] == 1U << 24);
+        CHECK(mt.regs[17] == 0x20000450U);
+        CHECK(memcmp(mt.special, none, sizeof(none)) == 0);
+        CHECK(mt.bad_core_writes == 0);
+
+        if(failures != failures_before) {
+            fprintf(stderr, "  %s(), core %s\n", in_sram ? "stlink_mwrite_sram" : "stlink_mwrite_flash",
+                    running ? "running" : "halted");
+        }
+
+        stlink_close(sl);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Failed accesses before the start of a written image: the core is not
+  *         started, the result of the write is returned.
+  * @retval None
+  */
+static void check_image_start_failure(void) {
+    const uint32_t addr = SR_BASE + 0x1000;
+    // failed read of the stack pointer and the reset vector, failed write of PC, xPSR and MSP
+    const uint32_t fail_read[] = {addr, addr + 4, 0, 0, 0};
+    const int32_t fail_write[] = {-1, -1, 15, 16, 17};
+    uint8_t data[64] = {0};
+
+    for(uint32_t i = 0; i < sizeof(fail_read) / sizeof(fail_read[0]); i++) {
+        int32_t failures_before = failures;
+        stlink_t *sl;
+
+        mock_setup();
+        sl = __wrap_stlink_open_usb(UDEBUG, CONNECT_NORMAL, NULL, 0);
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        mock_force_debug(sl);
+        mt.fail_read_addr = fail_read[i];
+        mt.fail_write_reg = fail_write[i];
+        CHECK(stlink_mwrite_sram(sl, data, sizeof(data), addr) == 0);
+        CHECK(mt.halted);
+
+        if(failures != failures_before) { fprintf(stderr, "  failure %u\n", i); }
+
+        stlink_close(sl);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
   *         Option bytes of STM32WB/WL and L5: after a flash error of a word the
   *         programming is not started and the error is returned.
   * @retval None
@@ -4108,6 +4282,7 @@ int main(void) {
     mock_backend.read_all_regs = mock_read_all_regs;
     mock_backend.read_reg = mock_read_reg;
     mock_backend.write_reg = mock_write_reg;
+    mock_backend.write_unsupported_reg = mock_write_unsupported_reg;
     mock_backend.step = mock_ok;
     mock_backend.current_mode = mock_current_mode;
     mock_backend.force_debug = mock_force_debug;
@@ -4157,6 +4332,8 @@ int main(void) {
     run_guarded("STM32H7 option bytes, read of FLASH_OPTSR_CUR", check_h7_opt_busy_read);
     run_guarded("stlink_write_otp() failed write", check_otp_write_failure);
     run_guarded("stlink_mwrite_sram() verification", check_mwrite_sram_verify);
+    run_guarded("start of a written image", check_image_start);
+    run_guarded("failed start of a written image", check_image_start_failure);
     run_guarded("option bytes STM32WB/L5, flash error of a word", check_option_word_error);
     run_guarded("STM32H7 failed block write", check_h7_write_failure);
     run_guarded("STM32L0 without a flash loader", check_l0_without_loader);
@@ -4187,7 +4364,7 @@ int main(void) {
                            "tail.hex", "tail.bin", "pg0.bin", "ob_gap.hex", "ob.hex", "ob_tail.hex",
                            "ob_tail.bin", "ob_byte1.hex", "ob_short.bin", "ob_byte1.bin", "chk.bin",
                            "chk_bad.bin", "chk_end.bin", "fs.bin", "ob_rd.bin", "msg.hex", "msg.bin",
-                           "sram_img.bin", "ob_g4.bin", "stop.bin", "range.hex"};
+                           "sram_img.bin", "ob_g4.bin", "stop.bin", "range.hex", "start.bin"};
 
     for(uint32_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) { remove(tmp_path(files[i])); }
 

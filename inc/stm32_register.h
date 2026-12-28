@@ -169,6 +169,7 @@ extern "C" {
 #define STM32_REG_AIRCR                       ((uint32_t) 0xe000ed0c)
 #define STM32_REG_AIRCR_VECTKEY               ((uint32_t) 0x05fa0000)
 #define STM32_REG_AIRCR_SYSRESETREQ           ((uint32_t) 0x00000004)
+#define STM32_REG_AIRCR_VECTCLRACTIVE         ((uint32_t) 0x00000002)
 #define STM32_REG_AIRCR_VECTRESET             ((uint32_t) 0x00000001)
 
 /* ARM Cortex-M7 Processor Technical Reference Manual */

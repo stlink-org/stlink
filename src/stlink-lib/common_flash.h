@@ -269,10 +269,12 @@ int32_t stlink_erase_flash_mass(stlink_t *sl);
  * Program a buffer into flash and start the target.
  *
  * Runs stlink_write_flash() (erase as requested, program, verify). If writing
- * succeeded, it sets the program counter to the word at @p addr + 4 (the reset
- * vector of a vector table at @p addr) and runs the core. If writing failed,
- * the core is not started. A failure to start the core is logged and does not
- * change the return value.
+ * succeeded, it halts the core and starts it as after a reset: in Thread mode,
+ * with the main stack pointer from the word at @p addr and the program counter
+ * from the word at @p addr + 4 (a vector table at @p addr). The target itself is
+ * not reset: peripherals, the interrupt controller and VTOR keep their state,
+ * see stlink_reset(). If writing failed, the core is not started. A failure to
+ * start the core is logged and does not change the return value.
  *
  * An address inside the OTP area of the device is programmed with
  * stlink_write_otp() instead (no erase), and the core is not started, as with
@@ -415,10 +417,10 @@ int32_t stlink_write_otp(stlink_t *sl, stm32_addr_t addr, uint8_t *base,
 
 /** @cond STLINK_INTERNAL */
 /**
- * Start the written image: set the program counter to the word at @p addr + 4 and run the core.
- * Called by stlink_mwrite_flash(), stlink_fwrite_flash() (not for the OTP area), stlink_mwrite_sram()
- * and stlink_fwrite_sram() after a successful write. If the word at @p addr + 4 cannot be read, the
- * program counter is not changed and the core is not started; errors are logged.
+ * Start the written image with the stack pointer and the program counter from its vector table, see
+ * stlink_mwrite_flash(). Called by stlink_mwrite_flash(), stlink_fwrite_flash() (not for the OTP area),
+ * stlink_mwrite_sram() and stlink_fwrite_sram() after a successful write. If the vector table cannot be
+ * read, the core registers are not changed and the core is not started; errors are logged.
  * @ingroup api_internal
  * @param sl   device handle
  * @param addr address of the vector table of the image

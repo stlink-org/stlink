@@ -1973,30 +1973,65 @@ int32_t stlink_erase_flash_mass(stlink_t *sl) {
     return (err);
 }
 
+// xPSR after a reset: Thread mode, Thumb state
+#define XPSR_RESET (1U << 24)
+
 /**
   * @brief  Private Helper Function
-  *         Start a written image: set the program counter to the reset vector
-  *         at @p addr + 4 and run the core.
+  *         Start a written image as the core does after a reset: in Thread mode,
+  *         with the main stack pointer and the program counter from the vector
+  *         table at @p addr.
   * @param  sl   Pointer to the stlink context
   * @param  addr Address of the vector table of the image
-  * @retval 0 on success, -1 if the reset vector could not be read, the program
-  *         counter could not be set or the core could not be started (logged)
-  * @note   Without the reset vector the new program counter is unknown, so the
-  *         program counter is not changed and the core is not started. Running
+  * @retval 0 on success, -1 if the vector table could not be read, the core could
+  *         not be halted, its registers could not be set or it could not be
+  *         started (logged)
+  * @note   Without the vector table the new program counter is unknown, so the
+  *         core registers are not changed and the core is not started. Running
   *         the core without a new program counter would continue where it was
   *         halted, e.g. at the end of the flash loader.
+  * @note   Only the program counter was set. The image then used the stack
+  *         pointer of the previous one (0xfffffffc after a reset with an erased
+  *         flash), or it was started in the exception the core was halted in, and
+  *         ended in HardFault.
+  * @note   The target is not reset: a reset starts the image at the boot address
+  *         instead of the one at @p addr (e.g. in the SRAM), and st-flash
+  *         --hot-plug is used to avoid it. Peripherals, the interrupt controller
+  *         and VTOR keep their state.
+  * @note   AIRCR.VECTCLRACTIVE ends the active exceptions. It is only defined for
+  *         a halted core, and the stack pointer has to be set afterwards (ARMv7-M
+  *         Architecture Reference Manual, AIRCR). The core still runs here if the
+  *         caller has not halted it and the flash is programmed without a loader.
+  * @note   CONTROL, FAULTMASK, BASEPRI and PRIMASK are 0 unless the previous
+  *         firmware has changed them, so a failed access is only logged as a
+  *         warning: the backend of stlink_v1_open() does not implement it.
   */
 static int32_t fwrite_finalize_checked(stlink_t *sl, stm32_addr_t addr) {
-    uint32_t val = 0;
+    struct stlink_reg scratch = {0};
+    uint32_t sp = 0;
+    uint32_t pc = 0;
 
-    // set PC to the reset routine
-    if(stlink_read_debug32(sl, addr + 4, &val)) {
-        ELOG("Failed to read the reset vector at %#010x, the core is not started\n", addr + 4);
+    if(stlink_read_debug32(sl, addr, &sp) || stlink_read_debug32(sl, addr + 4, &pc)) {
+        ELOG("Failed to read the vector table at %#010x, the core is not started\n", addr);
         return (-1);
     }
 
-    if(stlink_write_reg(sl, val, 15)) {
-        ELOG("Failed to set the program counter to %#010x, the core is not started\n", val);
+    if(stlink_force_debug(sl) ||
+       stlink_write_debug32(sl, STM32_REG_AIRCR, STM32_REG_AIRCR_VECTKEY | STM32_REG_AIRCR_VECTCLRACTIVE)) {
+        ELOG("Failed to halt the core and end its exceptions, the core is not started\n");
+        return (-1);
+    }
+
+    if(stlink_write_unsupported_reg(sl, 0, 0x1C, &scratch) || // CONTROL: main stack, privileged
+       stlink_write_unsupported_reg(sl, 0, 0x1D, &scratch) || // FAULTMASK
+       stlink_write_unsupported_reg(sl, 0, 0x1E, &scratch) || // BASEPRI
+       stlink_write_unsupported_reg(sl, 0, 0x1F, &scratch)) { // PRIMASK
+        WLOG("Failed to clear CONTROL, FAULTMASK, BASEPRI and PRIMASK\n");
+    }
+
+    if(stlink_write_reg(sl, XPSR_RESET, 16) || stlink_write_reg(sl, sp, 17) || stlink_write_reg(sl, pc, 15)) {
+        ELOG("Failed to set the stack pointer to %#010x and the program counter to %#010x, "
+             "the core is not started\n", sp, pc);
         return (-1);
     }
 
@@ -2391,15 +2426,14 @@ int32_t stlink_write_otp(stlink_t *sl, stm32_addr_t addr, uint8_t *base, uint32_
 }
 
 /**
-  * @brief  Start a written image: set the program counter to the reset vector
-  *         at @p addr + 4 and run the core.
+  * @brief  Start a written image with the stack pointer and the program counter
+  *         from its vector table.
   * @param  sl   Pointer to the stlink context
   * @param  addr Address of the vector table of the image
   * @retval None
   * @note   The signature is part of the ABI of libstlink.so.1 and stays void.
-  *         Errors are logged by fwrite_finalize_checked(); if the reset vector
-  *         cannot be read, the program counter is not changed and the core is
-  *         not started.
+  *         Errors are logged by fwrite_finalize_checked(); the core is not
+  *         started then.
   */
 void stlink_fwrite_finalize(stlink_t *sl, stm32_addr_t addr) {
     (void) fwrite_finalize_checked(sl, addr);

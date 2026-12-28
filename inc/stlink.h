@@ -752,9 +752,8 @@ int32_t stlink_fread(stlink_t* sl, const char* path, bool is_ihex, stm32_addr_t 
  * Write a binary file into SRAM, verify it and start it.
  *
  * The file must fit into the SRAM of the target and @p addr must be word
- * aligned. After the verification the core is started at the reset vector of
- * the written image: the program counter is set to the word at @p addr + 4 and
- * the core runs (see stlink_mwrite_sram()).
+ * aligned. After the verification the core is started with the stack pointer and
+ * the reset vector of the written image (see stlink_mwrite_sram()).
  *
  * @param sl   device handle
  * @param path binary file to write
@@ -768,10 +767,11 @@ int32_t stlink_fwrite_sram(stlink_t *sl, const char* path, stm32_addr_t addr);
 /**
  * Write a buffer into SRAM and start it.
  *
- * Writes @p length bytes to @p addr, then sets the program counter to the word
- * at @p addr + 4 (the reset vector of a vector table at @p addr) and runs the
- * core. The written data is read back and compared as by stlink_fwrite_sram();
- * a difference is an error, as a failed transfer is.
+ * Writes @p length bytes to @p addr, then starts the core with the stack pointer
+ * and the program counter from the words at @p addr and @p addr + 4 (a vector
+ * table at @p addr) as stlink_mwrite_flash() does. The written data is read back
+ * and compared as by stlink_fwrite_sram(); a difference is an error, as a failed
+ * transfer is.
  *
  * @param sl     device handle
  * @param data   data to write
