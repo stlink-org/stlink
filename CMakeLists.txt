@@ -435,7 +435,7 @@ add_subdirectory(doc/api)         # contains subordinate CMakeLists to generate 
 
 # Optional build components
 add_subdirectory(src/stlink-gui)  # contains subordinate CMakeLists to build GUI
-add_subdirectory(cmake/packaging) # contains subordinate CMakeLists to build packages
+include(${CMAKE_MODULE_PATH}/cpack_config.cmake) # the binary packages; their files are in cmake/packaging
 add_subdirectory(tests)           # contains subordinate CMakeLists to build test executables
 
 
