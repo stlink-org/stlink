@@ -14,6 +14,8 @@
 
 #include "common_flash.h"
 
+#include <unistd.h>                 // usleep()
+
 #include "calculate.h"
 #include "common_flash_internal.h"
 #include "flash_loader.h"

@@ -1,5 +1,10 @@
 # stlink Changelog
 
+# a-michelis/libstlink:testing
+
+Please note before updating:
+- The installed headers no longer include `<unistd.h>` (`common_flash.h`, `flash_loader.h`, `map_file.h`, `remote.h` used nothing of it): applications that use `unistd.h` include it themselves. On MSVC this keeps the `unistd.h` replacement header and its macros (`access`, `unlink`, ...) out of applications.
+
 # v1.9.1-rc1
 
 Release date: 2026-12-27
