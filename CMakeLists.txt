@@ -160,11 +160,10 @@ list(REMOVE_ITEM STLINK_INSTALL_HEADERS ${STLINK_LIB_PRIVATE_HEADERS})
 install(FILES ${STLINK_INSTALL_HEADERS} DESTINATION ${STLINK_INCLUDE_PATH})
 
 if (MSVC)
-    # libusb_settings.h and unistd.h (both installed above) include these,
-    # so downstream consumers of stlink-static.lib need them too - v1.8.0
-    # shipped them, the vcpkg switch stopped bundling them (issue #2).
+    # libusb_settings.h (installed above) includes libusb.h, so downstream consumers of
+    # stlink-static.lib need it too - v1.8.0 shipped it, the vcpkg switch stopped bundling it
+    # (issue #2).
     install(FILES "${LIBUSB_INCLUDE_DIR}/libusb.h" DESTINATION "${STLINK_INCLUDE_PATH}/libusb-1.0")
-    install(FILES src/stlink-env/getopt/getopt.h DESTINATION ${STLINK_INCLUDE_PATH})
 endif()
 
 
