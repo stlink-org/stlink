@@ -208,7 +208,7 @@ endif()
 # libusb (STLINK_THREAD_LIBRARY and STLINK_RT_LIBRARY are empty on Windows)
 set(STLINK_LIB_DEPENDENCIES libusb::libusb ${STLINK_THREAD_LIBRARY} ${STLINK_RT_LIBRARY} ${SSP_LIB})
 if (WIN32)
-    list(APPEND STLINK_LIB_DEPENDENCIES wsock32 ws2_32)
+    list(APPEND STLINK_LIB_DEPENDENCIES ws2_32)
 endif()
 target_link_libraries(${STLINK_LIB_SHARED} ${STLINK_LIB_DEPENDENCIES})
 
@@ -254,8 +254,8 @@ install(TARGETS ${STLINK_LIB_STATIC} EXPORT stlinkTargets ARCHIVE DESTINATION ${
 # the installed headers include libusb.h, but applications need not link libusb.
 # Libs.private lists the other link dependencies of the static library: the thread library
 # (CMAKE_THREAD_LIBS_INIT of FindThreads, empty where the C library provides the threads) and rt
-# where clock_gettime() needs it (STLINK_RT_LIBRARY); on Windows SSP_LIB, wsock32 and ws2_32
-# (Winsock: remote.c, win32_socket.c) as the static library links them (see above).
+# where clock_gettime() needs it (STLINK_RT_LIBRARY); on Windows SSP_LIB and ws2_32
+# (Winsock 2: remote.c, win32_socket.c) as the static library links them (see above).
 # prefix:
 # - Windows: relative to ${pcfiledir}, the directory pkg-config found the file in, if the file is
 #   installed below the prefix; the binary packages (ZIP) can be unpacked anywhere.
@@ -278,7 +278,7 @@ if (STLINK_RT_LIBRARY)
     list(APPEND STLINK_PC_LIBS_PRIVATE "-l${STLINK_RT_LIBRARY}")
 endif()
 if (WIN32)
-    foreach(STLINK_PC_LIB ${SSP_LIB} wsock32 ws2_32)
+    foreach(STLINK_PC_LIB ${SSP_LIB} ws2_32)
         if (NOT STLINK_PC_LIB MATCHES "^-") # library names only: -static of SSP_LIB would make the
             list(APPEND STLINK_PC_LIBS_PRIVATE "-l${STLINK_PC_LIB}") # whole application link static
         endif()

@@ -5,6 +5,7 @@
 Please note before updating:
 - The installed headers no longer include `<unistd.h>` (`common_flash.h`, `flash_loader.h`, `map_file.h`, `remote.h` used nothing of it): applications that use `unistd.h` include it themselves. On MSVC this keeps the `unistd.h` replacement header and its macros (`access`, `unlink`, ...) out of applications.
 - MSVC: `getopt.h` is no longer installed. The `unistd.h` replacement header no longer includes it, and the tools have their own copy built in; applications that use `getopt()` bring their own.
+- Windows: the library no longer links `wsock32` (Winsock 1), only `ws2_32`: the DLL no longer imports `WSOCK32.dll`, and `stlink.pc` lists only `-lws2_32`.
 
 # v1.9.1-rc1
 
