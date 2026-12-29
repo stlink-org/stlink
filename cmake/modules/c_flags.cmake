@@ -64,10 +64,16 @@ if (NOT WIN32)
 endif()
 
 
-# Debugging mode:
+# Debugging mode: -ggdb in Debug builds, -Werror in all others. Generator expressions, decided per
+# configuration: CMAKE_BUILD_TYPE is empty in multi-config generators (Visual Studio, Ninja
+# Multi-Config), where an if() on it gave every configuration -Werror and none -ggdb.
 
-if (${CMAKE_BUILD_TYPE} MATCHES "Debug")
-    add_cflag_if_supported("-ggdb")
-else ()
-    add_cflag_if_supported("-Werror")
+check_c_compiler_flag(-ggdb C_SUPPORTS_GGDB)
+if (C_SUPPORTS_GGDB)
+    add_compile_options($<$<CONFIG:Debug>:-ggdb>)
+endif()
+
+check_c_compiler_flag(-Werror C_SUPPORTS_WERROR)
+if (C_SUPPORTS_WERROR)
+    add_compile_options($<$<NOT:$<CONFIG:Debug>>:-Werror>)
 endif()
