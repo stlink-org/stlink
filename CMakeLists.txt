@@ -35,10 +35,6 @@ include(GNUInstallDirs) # Define GNU standard installation directories
 # (https://cmake.org/cmake/help/latest/command/add_test.html)
 include(CTest)
 
-# Check operating system
-cmake_host_system_information(RESULT OS_NAME QUERY OS_NAME)
-message(STATUS "Checking for OS_NAME: ${OS_NAME}")
-
 # Threading support
 # pthreads on Unix; on Windows the Win32 API is used directly, so that neither
 # PThreads4W (MSVC) nor winpthread (MinGW) has to be found, linked or shipped.
@@ -451,7 +447,7 @@ if (NOT TARGET uninstall)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
         "${CMAKE_CURRENT_BINARY_DIR}/cmake/cmake_uninstall.cmake"
-        IMMEDIATE @ONLY
+        @ONLY
         )
     add_custom_target(
         uninstall COMMAND ${CMAKE_COMMAND}
