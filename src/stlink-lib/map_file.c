@@ -14,6 +14,8 @@
 
 #include "map_file.h" // mmap(), O_BINARY
 
+#include <unistd.h>                 // close()
+
 #include "logging.h"
 #include "read_write.h"
 

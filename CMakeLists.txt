@@ -35,10 +35,6 @@ include(GNUInstallDirs) # Define GNU standard installation directories
 # (https://cmake.org/cmake/help/latest/command/add_test.html)
 include(CTest)
 
-# Check operating system
-cmake_host_system_information(RESULT OS_NAME QUERY OS_NAME)
-message(STATUS "Checking for OS_NAME: ${OS_NAME}")
-
 # Threading support
 # pthreads on Unix; on Windows the Win32 API is used directly, so that neither
 # PThreads4W (MSVC) nor winpthread (MinGW) has to be found, linked or shipped.
@@ -160,11 +156,10 @@ list(REMOVE_ITEM STLINK_INSTALL_HEADERS ${STLINK_LIB_PRIVATE_HEADERS})
 install(FILES ${STLINK_INSTALL_HEADERS} DESTINATION ${STLINK_INCLUDE_PATH})
 
 if (MSVC)
-    # libusb_settings.h and unistd.h (both installed above) include these,
-    # so downstream consumers of stlink-static.lib need them too - v1.8.0
-    # shipped them, the vcpkg switch stopped bundling them (issue #2).
+    # libusb_settings.h (installed above) includes libusb.h, so downstream consumers of
+    # stlink-static.lib need it too - v1.8.0 shipped it, the vcpkg switch stopped bundling it
+    # (issue #2).
     install(FILES "${LIBUSB_INCLUDE_DIR}/libusb.h" DESTINATION "${STLINK_INCLUDE_PATH}/libusb-1.0")
-    install(FILES src/stlink-env/getopt/getopt.h DESTINATION ${STLINK_INCLUDE_PATH})
 endif()
 
 
@@ -209,7 +204,7 @@ endif()
 # libusb (STLINK_THREAD_LIBRARY and STLINK_RT_LIBRARY are empty on Windows)
 set(STLINK_LIB_DEPENDENCIES libusb::libusb ${STLINK_THREAD_LIBRARY} ${STLINK_RT_LIBRARY} ${SSP_LIB})
 if (WIN32)
-    list(APPEND STLINK_LIB_DEPENDENCIES wsock32 ws2_32)
+    list(APPEND STLINK_LIB_DEPENDENCIES ws2_32)
 endif()
 target_link_libraries(${STLINK_LIB_SHARED} ${STLINK_LIB_DEPENDENCIES})
 
@@ -255,8 +250,8 @@ install(TARGETS ${STLINK_LIB_STATIC} EXPORT stlinkTargets ARCHIVE DESTINATION ${
 # the installed headers include libusb.h, but applications need not link libusb.
 # Libs.private lists the other link dependencies of the static library: the thread library
 # (CMAKE_THREAD_LIBS_INIT of FindThreads, empty where the C library provides the threads) and rt
-# where clock_gettime() needs it (STLINK_RT_LIBRARY); on Windows SSP_LIB, wsock32 and ws2_32
-# (Winsock: remote.c, win32_socket.c) as the static library links them (see above).
+# where clock_gettime() needs it (STLINK_RT_LIBRARY); on Windows SSP_LIB and ws2_32
+# (Winsock 2: remote.c, win32_socket.c) as the static library links them (see above).
 # prefix:
 # - Windows: relative to ${pcfiledir}, the directory pkg-config found the file in, if the file is
 #   installed below the prefix; the binary packages (ZIP) can be unpacked anywhere.
@@ -279,7 +274,7 @@ if (STLINK_RT_LIBRARY)
     list(APPEND STLINK_PC_LIBS_PRIVATE "-l${STLINK_RT_LIBRARY}")
 endif()
 if (WIN32)
-    foreach(STLINK_PC_LIB ${SSP_LIB} wsock32 ws2_32)
+    foreach(STLINK_PC_LIB ${SSP_LIB} ws2_32)
         if (NOT STLINK_PC_LIB MATCHES "^-") # library names only: -static of SSP_LIB would make the
             list(APPEND STLINK_PC_LIBS_PRIVATE "-l${STLINK_PC_LIB}") # whole application link static
         endif()
@@ -440,7 +435,7 @@ add_subdirectory(doc/api)         # contains subordinate CMakeLists to generate 
 
 # Optional build components
 add_subdirectory(src/stlink-gui)  # contains subordinate CMakeLists to build GUI
-add_subdirectory(cmake/packaging) # contains subordinate CMakeLists to build packages
+include(${CMAKE_MODULE_PATH}/cpack_config.cmake) # the binary packages; their files are in cmake/packaging
 add_subdirectory(tests)           # contains subordinate CMakeLists to build test executables
 
 
@@ -452,7 +447,7 @@ if (NOT TARGET uninstall)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
         "${CMAKE_CURRENT_BINARY_DIR}/cmake/cmake_uninstall.cmake"
-        IMMEDIATE @ONLY
+        @ONLY
         )
     add_custom_target(
         uninstall COMMAND ${CMAKE_COMMAND}

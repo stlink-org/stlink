@@ -1,5 +1,22 @@
 # stlink Changelog
 
+# v1.9.1-rc2
+
+Release date: TBD
+
+Please note before updating:
+- The installed headers `common_flash.h`, `flash_loader.h`, `map_file.h` and `remote.h` no longer include `<unistd.h>`: applications that use `unistd.h` include it themselves. On MSVC this keeps the `unistd.h` replacement header and its macros (`access`, `unlink`, ...) out of applications.
+- MSVC: `getopt.h` is no longer installed. Applications that use `getopt()` bring their own.
+- Windows: the library no longer links `wsock32` (Winsock 1), only `ws2_32`: the DLL no longer imports `WSOCK32.dll`, and `stlink.pc` lists only `-lws2_32`.
+
+Updates & changes:
+
+- [general] Unused CMake checks, definitions and branches removed, `cpack_config.cmake` included from the root ([#1542](https://github.com/stlink-org/stlink/pull/1542))
+
+Fixes:
+
+- [general] Multi-config generators (Ninja Multi-Config, Visual Studio): `-ggdb` and `-Werror` follow the configuration, Debug builds no longer get `-Werror` ([#1542](https://github.com/stlink-org/stlink/pull/1542))
+
 # v1.9.1-rc1
 
 Release date: 2026-12-27

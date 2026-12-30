@@ -34,7 +34,6 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
-#include <unistd.h>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/select.h>

@@ -35,8 +35,6 @@
     #include <sys_mmap.h> // implemented fallback
 #endif // STLINK_HAVE_SYS_MMAN_H || !_WIN32
 
-#include <unistd.h>
-
 #include <fcntl.h>
 #include <sys/stat.h>
 

@@ -6,10 +6,8 @@
 # Set toolchain and configure target environment on the build host system
 ###
 
-# Set cross compilers to use for C and C++
+# Set cross compiler to use for C (the project is C only)
 set(CMAKE_C_COMPILER ${TOOLCHAIN_PREFIX}-gcc)
-set(CMAKE_CXX_COMPILER ${TOOLCHAIN_PREFIX}-g++)
-set(CMAKE_RC_COMPILER ${TOOLCHAIN_PREFIX}-windres)
 
 # Set path to directory with headers and libraries of the cross compiler
 set(CMAKE_FIND_ROOT_PATH /usr/${TOOLCHAIN_PREFIX})

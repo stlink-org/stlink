@@ -35,6 +35,10 @@
 #include <win32_socket.h>
 #endif
 
+#if !defined(_WIN32)
+#include <unistd.h>                 // close()
+#endif // _WIN32
+
 #include "remote.h"
 #include "stlink_error_internal.h"
 

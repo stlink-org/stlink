@@ -34,9 +34,8 @@ endif()
 
 ## Additional fixes for MSVC
 if (MSVC)
-    # Use string.h rather than strings.h and disable annoying warnings
+    # Disable annoying warnings
     list(APPEND STLINK_DEFINITIONS
-        -DHAVE_STRING_H
         -D_CRT_SECURE_NO_WARNINGS
         -D_CRT_NONSTDC_NO_WARNINGS
         )
@@ -134,20 +133,6 @@ elseif (WIN32)
     list(APPEND STLINK_HEADERS src/stlink-env/win32/unistd.h)
 endif()
 
-
-### Check for non C standard library include files [POSIX]
-
-if (NOT WIN32)
-    CHECK_INCLUDE_FILE(dirent.h STLINK_HAVE_DIRENT_H)
-    if (STLINK_HAVE_DIRENT_H)
-        list(APPEND STLINK_DEFINITIONS -DSTLINK_HAVE_DIRENT_H)
-    else ()
-        message(FATAL_ERROR "dirent.h not found! init_chipids can not be compiled for Unix/Linux.")
-    endif()
-else () # WIN32
-    message(STATUS "Windows platform detected. Using Windows API for init_chipids.")
-    list(APPEND STLINK_DEFINITIONS -DSTLINK_HAVE_WINDOWS_H)
-endif()
 
 # ====================================================================================================
 

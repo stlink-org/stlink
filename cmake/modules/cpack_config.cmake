@@ -12,7 +12,6 @@ set(CPACK_PACKAGE_VENDOR "stlink-org")
 set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/stlink-org/stlink")
 
 set(CPACK_SET_DESTDIR "ON")
-file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/dist)
 set(CPACK_OUTPUT_FILE_PREFIX "${CMAKE_BINARY_DIR}/dist")
 
 if (WIN32 AND (NOT EXISTS "/etc/debian_version"))                           # Windows
@@ -25,7 +24,7 @@ elseif (WIN32)                                                              # Wi
     set(CPACK_PACKAGE_FILE_NAME "${PROJECT_NAME}-${PROJECT_VERSION}-${TOOLCHAIN_PREFIX}")
     set(CPACK_INSTALL_PREFIX "")
 
-elseif (EXISTS "/etc/debian_version" AND (NOT EXISTS WIN32))                # Package-build on Debian/Ubuntu
+elseif (EXISTS "/etc/debian_version")                                       # Package-build on Debian/Ubuntu
     message(STATUS "Debian-based Linux OS detected")
 
     set(CPACK_GENERATOR "DEB;RPM") # RPM requires package `rpm`

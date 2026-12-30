@@ -65,7 +65,7 @@ int main(void) {
 
 Build against the installed library with pkg-config (`stlink.pc`; for linking the static library,
 `--static` adds libusb-1.0 and, where the library was linked with them, the thread library and
-librt, on Windows `-static -lssp` and the Winsock libraries wsock32 and ws2_32):
+librt, on Windows `-static -lssp` and the Winsock 2 library ws2_32):
 
 ```sh
 cc example.c $(pkg-config --cflags --libs stlink)

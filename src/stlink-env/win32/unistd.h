@@ -11,8 +11,8 @@
   * https://stackoverflow.com/a/826027 (answered 2009-05-05; the revision taken over into stlink in
   * 2017 dates from 2013 or later), licensed under CC BY-SA 3.0:
   * https://creativecommons.org/licenses/by-sa/3.0/
-  * Modified for stlink: include guard, ssize_t, fixed-width integer types, usleep(), getopt
-  * reference, comments and code style. This modified version is licensed under CC BY-SA 3.0 as well.
+  * Modified for stlink: include guard, ssize_t, fixed-width integer types, usleep(), comments and
+  * code style. This modified version is licensed under CC BY-SA 3.0 as well.
   ******************************************************************************
   */
 
@@ -47,7 +47,6 @@ typedef SSIZE_T ssize_t;
 #pragma warning(pop)
 #endif
 
-#include <getopt.h>  // getopt_port, see src/stlink-env/getopt/README.md
 #include <process.h> // for getpid() and the exec..() family
 #include <direct.h>  // for _getcwd() and _chdir()
 
