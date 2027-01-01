@@ -86,6 +86,8 @@
  *    stlink_read_option_bytes_f7() without an option byte word
  *  - Ctrl+C: a write is completed, a mass erase is not followed by the write, before the first access
  *    nothing is erased; the ST-LINK is closed once and the exit code is an error
+ *  - option bytes of STM32F0/F1/F3 that are not written keep their values,
+ *    nothing is erased if these cannot be read
  *  - byte order: the option bytes of STM32F0/F1/F3 written with the option
  *    control register and the OTP words of STM32WB0, as the target holds them;
  *    the emulated memory is little endian on every host
@@ -2103,7 +2105,7 @@ static void check_ob_written(const struct ob_family *f, uint32_t addr, uint32_t 
         }
         break;
     case OB_F0:
-        CHECK(mt.loader_runs == 1 && mt.loader_target == addr && mt.loader_count == len);
+        CHECK(mt.loader_runs == 1 && mt.loader_target == addr && mt.loader_count == f->size);
         break;
     }
 
@@ -2130,6 +2132,7 @@ static void check_option_family(void) {
     } else if(f->layout == OB_F0) {
         check_ob_written(f, base, 16);
         check_ob_written(f, base, 12);
+        check_ob_written(f, base, 4);
     } else {
         check_ob_written(f, base, 4);
     }
@@ -4163,6 +4166,86 @@ static void check_f0_option_register(void) {
 
 /**
   * @brief  Private Helper Function
+  *         STM32F0/F1/F3: a write of 4 or 12 option bytes programs the others
+  *         again with the values of FLASH_OBR and FLASH_WRPR. If one of them
+  *         cannot be read, nothing is erased.
+  * @retval None
+  * @note   stlink_write_option_bytes32() (st-flash --area=option write) always
+  *         failed, as fewer than 12 bytes were rejected.
+  * @note   The mock does not map the option byte area: like STM32F1 with an
+  *         active read protection, it cannot be read.
+  */
+static void check_f0_option_bytes_kept(void) {
+    static const uint8_t kept[16] = {0, 0, 0, 0, 0x34, 0xcb, 0x56, 0xa9,               // Data0, Data1
+                                     0x91, 0x6e, 0xd5, 0x2a, 0xb3, 0x4c, 0xf7, 0x08};  // WRP0 to WRP3
+    static const uint8_t written[12] = {0x00, 0xff, 0x0f, 0xf0, 0x11, 0xee, 0x22, 0xdd, 0x33, 0xcc, 0x44, 0xbb};
+    static const struct {
+        uint32_t chip_id;
+        uint32_t obr;       // FLASH_OBR with Data0 0x34 and Data1 0x56
+        uint32_t len;
+        uint32_t fail_addr; // register that cannot be read, 0 for none
+    } cases[] = {
+        {STM32_CHIPID_F1_HD, 0x5634U << 10, 4, 0},
+        {STM32_CHIPID_F1_HD, 0x5634U << 10, 12, 0},
+        {STM32_CHIPID_F0, 0x5634U << 16, 4, 0},
+        {STM32_CHIPID_F3, 0x5634U << 16, 4, 0},
+        {STM32_CHIPID_F1_HD, 0x5634U << 10, 4, FLASH_OBR},
+        {STM32_CHIPID_F1_HD, 0x5634U << 10, 4, FLASH_WRPR},
+    };
+    const struct ob_family *f = find_ob_family("F0/F1/F3");
+
+    CHECK(f != NULL);
+    if(f == NULL) { return; }
+
+    for(uint32_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const uint32_t len = cases[i].len;
+        uint8_t expected[sizeof(kept)];
+        uint8_t data[sizeof(written)];
+        const uint8_t *buf;
+        int32_t ret;
+        stlink_t *sl = open_ob_family(f);
+
+        CHECK(sl != NULL);
+        if(sl == NULL) { return; }
+
+        sl->chip_id = cases[i].chip_id;
+        mt.reg_read_addr[1] = FLASH_OBR;
+        mt.reg_read_val[1] = cases[i].obr;
+        mt.reg_read_addr[2] = FLASH_WRPR;
+        mt.reg_read_val[2] = 0xf7b3d591U;
+        mt.n_reg_reads = 3;
+        mt.fail_read_addr = cases[i].fail_addr;
+        mt.n_reg_writes = 0;
+
+        memcpy(data, written, sizeof(written));
+        memcpy(expected, kept, sizeof(kept));
+        memcpy(expected, written, len);
+
+        if(len == 4) {
+            ret = stlink_write_option_bytes32(sl, stlink_buf_read_u32(written, 0));
+        } else {
+            ret = stlink_write_option_bytes(sl, f->base, data, len);
+        }
+
+        if(cases[i].fail_addr != 0) {
+            CHECK(ret == -1 && mt.loader_runs == 0);
+
+            for(uint32_t j = 0; j < mt.n_reg_writes && j < MAX_REG_WRITES; j++) {
+                CHECK(mt.reg_write_addr[j] != FLASH_CR || !(mt.reg_write_val[j] & (1U << FLASH_CR_OPTER)));
+            }
+        } else {
+            CHECK(ret == 0 && mt.loader_runs == 1 && mt.loader_target == f->base);
+            CHECK(mt.loader_count == sizeof(expected));
+            buf = mock_map(mt.regs[0] - (uint32_t) sizeof(expected), sizeof(expected)); // r0: end of the loader buffer
+            CHECK(buf != NULL && memcmp(buf, expected, sizeof(expected)) == 0);
+        }
+
+        stlink_close(sl);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
   *         STM32WB0: the OTP area is written word by word, the bytes in front
   *         of and behind the data as 0xff.
   * @retval None
@@ -4355,6 +4438,7 @@ int main(void) {
     run_guarded("STM32F1 XL bank 2, STM32L4 bank mode, STM32F0 lock", check_bank2_pg_l4_optr_f0_lock);
     run_guarded("STM32F7 option bytes without a word", check_f7_option_size);
     run_guarded("STM32F1 option control register", check_f0_option_register);
+    run_guarded("STM32F0/F1/F3 option bytes kept", check_f0_option_bytes_kept);
     run_guarded("STM32WB0 OTP area", check_wb0_otp);
     run_guarded("Ctrl+C during a write", check_stop_write);
     run_guarded("Ctrl+C during a mass erase", check_stop_mass_erase);

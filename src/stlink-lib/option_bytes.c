@@ -95,26 +95,96 @@ int32_t stlink_read_option_control_register_f0(stlink_t *sl, uint32_t *option_by
     return stlink_read_debug32(sl, FLASH_OBR, option_byte);
 }
 
+// half word of an option byte and its complement
+#define VAL_WITH_COMPLEMENT(v) (uint16_t) (((v)&0xFF) | ((~(v)&0xFF)<<8))
+
+/**
+  * @brief  Private Helper Function
+  *         Tell STM32F0/F3 from STM32F1, whose FLASH_OBR has another layout.
+  * @param  sl Pointer to the stlink context
+  * @retval true for STM32F0/F3, false for STM32F1
+  */
+static bool is_f0_or_f3(const stlink_t *sl) {
+    switch(sl->chip_id) {
+    case 0x422: /* STM32F30x */
+    case 0x432: /* STM32F37x */
+    case 0x438: /* STM32F303x6/8 and STM32F328 */
+    case 0x446: /* STM32F303xD/E and STM32F398xE */
+    case 0x439: /* STM32F302x6/8 */
+    case 0x440: /* STM32F05x */
+    case 0x444: /* STM32F03x */
+    case 0x445: /* STM32F04x */
+    case 0x448: /* STM32F07x */
+    case 0x442: /* STM32F09x */
+        return (true);
+    default:
+        return (false);
+    }
+}
+
+/**
+  * @brief  Private Helper Function
+  *         Read the user data and write protection option bytes of STM32F0/F1/F3
+  *         from FLASH_OBR and FLASH_WRPR.
+  * @param  sl   Pointer to the stlink context
+  * @param  data Receives Data0, Data1 and WRP0 to WRP3 as they are in the
+  *              option byte area, each followed by its complement
+  * @retval 0 on success, -1 if a register cannot be read
+  * @note   The registers hold the values loaded at the last reset. The option
+  *         byte area itself cannot be read by the debugger on STM32F1 while the
+  *         read protection is active (seen on STM32F103xC).
+  */
+static int32_t read_data_wrp_f0(stlink_t *sl, uint8_t data[12]) {
+    uint32_t obr, wrpr;
+
+    if(stlink_read_debug32(sl, FLASH_OBR, &obr) || stlink_read_debug32(sl, FLASH_WRPR, &wrpr)) {
+        return (-1);
+    }
+
+    obr >>= is_f0_or_f3(sl) ? 16 : 10; // Data0, Data1
+
+    for(uint32_t i = 0; i < 2; i++) { stlink_buf_write_u16(&data[2 * i], VAL_WITH_COMPLEMENT(obr >> (8 * i))); }
+
+    for(uint32_t i = 0; i < 4; i++) { stlink_buf_write_u16(&data[4 + 2 * i], VAL_WITH_COMPLEMENT(wrpr >> (8 * i))); }
+
+    return (0);
+}
+
 /**
   * @brief  Private Helper Function
   *         Write the option bytes of STM32F0/F1/F3.
   * @param  sl   Pointer to the stlink context
   * @param  addr Address of the memory mapped option bytes, must be STM32_OPTION_BYTES_BASE_F0
   * @param  base Option bytes, half words of value and complement
-  * @param  len  Number of bytes, at least 12
+  * @param  len  Number of bytes, at least 4 (RDP and USER)
   * @retval 0 on success, -1 on failure
-  * @note   The option bytes are erased and programmed as a whole, so only a
-  *         write from the start of the area with at least 12 bytes is accepted;
-  *         another range is recorded as STLINK_ERR_PARAM (see
-  *         stlink_last_error()). The flash loader reads exactly @p len bytes.
+  * @note   Only a write from the start of the area with at least 4 bytes is
+  *         accepted; another range is recorded as STLINK_ERR_PARAM (see
+  *         stlink_last_error()).
+  * @note   The option bytes can only be erased as a whole. Those behind
+  *         @p len, e.g. the write protection, are programmed again with the
+  *         values read before the erase, see read_data_wrp_f0().
   */
 static int32_t stlink_write_option_bytes_f0(stlink_t *sl, stm32_addr_t addr, uint8_t* base, uint32_t len) {
     int32_t ret = 0;
+    uint8_t data[16]; // the whole option byte area
 
-    if(len < 12 || addr != STM32_OPTION_BYTES_BASE_F0) {
-        WLOG("Only full write of option bytes area is supported\n");
+    if(len < 4 || addr != STM32_OPTION_BYTES_BASE_F0) {
+        ELOG("Option bytes %#010x (%u bytes): at least 4 bytes from %#010x on have to be written\n",
+             addr, len, STM32_OPTION_BYTES_BASE_F0);
         stlink_set_error(sl, STLINK_ERR_PARAM);
         return -1;
+    }
+
+    if(len < sizeof(data)) {
+        if(read_data_wrp_f0(sl, &data[4])) {
+            ELOG("Failed to read the current option bytes, nothing is erased\n");
+            return -1;
+        }
+
+        memcpy(data, base, len);
+        base = data;
+        len = sizeof(data);
     }
 
     clear_flash_error(sl);
@@ -194,32 +264,18 @@ static int32_t stlink_write_option_control_register_f0(stlink_t *sl, uint32_t op
      * F0: RM0091, Option byte description, pp. 75-78
      * F1: PM0075, Option byte description, pp. 19-22
      * F3: RM0316, Option byte description, pp. 85-87 */
-    switch(sl->chip_id) {
-    case 0x422: /* STM32F30x */
-    case 0x432: /* STM32F37x */
-    case 0x438: /* STM32F303x6/8 and STM32F328 */
-    case 0x446: /* STM32F303xD/E and STM32F398xE */
-    case 0x439: /* STM32F302x6/8 */
-    case 0x440: /* STM32F05x */
-    case 0x444: /* STM32F03x */
-    case 0x445: /* STM32F04x */
-    case 0x448: /* STM32F07x */
-    case 0x442: /* STM32F09x */
+    if(is_f0_or_f3(sl)) {
         option_offset = 6;
         user_data_offset = 16;
         rdp = 0x55AA;
-        break;
-    default:
+    } else {
         option_offset = 0;
         user_data_offset = 10;
         rdp = 0x5AA5;
-        break;
     }
 
     user_options = (option_cr >> option_offset >> 2) & 0xFFFF;
     user_data = (option_cr >> user_data_offset) & 0xFFFF;
-
-#define VAL_WITH_COMPLEMENT(v) (uint16_t) (((v)&0xFF) | ((~(v)&0xFF)<<8))
 
     opt_val[0] = (option_cr & (1 << 1/*OPT_READOUT*/)) ? 0xFFFF : rdp;
     opt_val[1] = VAL_WITH_COMPLEMENT(user_options);
@@ -229,8 +285,6 @@ static int32_t stlink_write_option_control_register_f0(stlink_t *sl, uint32_t op
     opt_val[5] = VAL_WITH_COMPLEMENT(protection >> 8);
     opt_val[6] = VAL_WITH_COMPLEMENT(protection >> 16);
     opt_val[7] = VAL_WITH_COMPLEMENT(protection >> 24);
-
-#undef VAL_WITH_COMPLEMENT
 
     for(uint32_t i = 0; i < STLINK_ARRAY_SIZE(opt_val); i++) { stlink_buf_write_u16(&data[2 * i], opt_val[i]); }
 
